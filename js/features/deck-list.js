@@ -104,7 +104,8 @@ export function autoClearRemovedCards(newCards) {
   for (const rc of openRemovals(state.currentPrism)) {
     const newCard = newByName.get(normalizeCardName(rc.cardName));
     if (!newCard) continue; // still absent — keep the row
-    if (rc.stillInDeck) continue; // never left (#423): trackStaleChildMarks closes it
+    // Never left (#423), or a group's parent stripe (#509): trackStaleChildMarks closes it
+    if (rc.stillInDeck || rc.parentStripe) continue;
     // Quantity-decrease rows (#151) only clear once the quantity is fully
     // restored — otherwise the very save that created the row would clear it.
     // Legacy rows without quantity fields keep the present-in-list rule.

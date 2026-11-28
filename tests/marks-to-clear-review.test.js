@@ -34,7 +34,7 @@ globalThis.fetch = async () => new Response('{}', { status: 500 });
 const { createPrism, createDeck, createSplitGroup, processCards } = await import('../js/modules/processor.js');
 const { isCardDone } = await import('../js/core/utils.js');
 const { applySwap, openRemovals, removalOpenCopies } = await import('../js/modules/swap.js');
-const { planSleeveReuse } = await import('../js/modules/sleeve-reuse.js');
+const { planSleeveReuse, completeReuse } = await import('../js/modules/sleeve-reuse.js');
 const { mergeRemovedCards } = await import('../js/modules/storage.js');
 const { state } = await import('../js/core/state.js');
 const { handleEditClick, handleEditConfirm, handleDeleteConfirm, handleUnsplit } = await import('../js/features/deck-list.js');
@@ -105,21 +105,22 @@ async function editDeck(prism, deckId, list, commander = 'Ayula, Queen Among Bea
 // Split groups: the parent Side A stripe (leads 1 and 3 from #415)
 // ---------------------------------------------------------------------------
 
-test('a card leaving the only variant that held it lists the parent stripe too', { skip: '#509' }, () => {
+test('a card leaving the only variant that held it lists the parent stripe too', () => {
 	// Sol Ring is painted with G's Side A stripe (1) and G1's Side B stripe (48).
 	const prism = group([[card('Sol Ring')], [card('Opt')]]);
 	const next = swap(prism, 'Sol Ring', 'Island', ['G1']);
 	assert.deepEqual(solMarks(next), [[1, '#AAAAAA', 1], [48, '#000001', 1]]);
 });
 
-test('a card leaving every variant that held it (some, not all) lists the parent stripe too', { skip: '#509' }, () => {
+test('a card leaving every variant that held it (some, not all) lists the parent stripe too', () => {
 	const prism = group([[card('Sol Ring')], [card('Sol Ring')], [card('Opt')]]);
 	const next = swap(prism, 'Sol Ring', 'Island', ['G1', 'G2']);
-	// One copy per variant, each painted with the parent stripe and its own child stripe.
-	assert.deepEqual(solMarks(next), [[1, '#AAAAAA', 2], [47, '#000002', 1], [48, '#000001', 1]]);
+	// Variants share copies: one sleeve carried slots 1, 47 and 48, and Sleeve reuse frees one.
+	assert.deepEqual(solMarks(next), [[1, '#AAAAAA', 1], [47, '#000002', 1], [48, '#000001', 1]]);
+	assert.equal(solFreed(next), 1);
 });
 
-test('Unsplit: a card only a dropped variant held lists the parent stripe too', { skip: '#509' }, () => {
+test('Unsplit: a card only a dropped variant held lists the parent stripe too', () => {
 	state.currentPrism = group([[card('Opt')], [card('Sol Ring')]]);
 	handleUnsplit('G');
 	assert.deepEqual(solMarks(state.currentPrism), [[1, '#AAAAAA', 1], [47, '#000002', 1]]);
@@ -136,6 +137,36 @@ test('a card leaving one variant while another still runs it lists only the chil
 	const prism = group([[card('Sol Ring')], [card('Sol Ring')], [card('Opt')]]);
 	const next = swap(prism, 'Sol Ring', 'Island', ['G1']);
 	assert.deepEqual(solMarks(next), [[48, '#000001', 1]]);
+});
+
+test('Sleeve reuse frees one sleeve with both marks, and completing it clears both rows', () => {
+	const next = swap(markAll(group([[card('Sol Ring')], [card('Opt')]])), 'Sol Ring', 'Island', ['G1']);
+	const [match] = planSleeveReuse(next).matches;
+	// Island in G1 needs exactly the marks the Sol Ring sleeve carries.
+	assert.deepEqual(match.freedSleeves.map((s) => s.marks.map((m) => m.position)), [[1, 48]]);
+	assert.deepEqual(match.marksToClear, []);
+	assert.deepEqual(solMarks(completeReuse(next, match.id).prism), []);
+});
+
+test('a card back in the variant it left closes the parent stripe row and stays Done', () => {
+	const away = swap(markAll(group([[card('Sol Ring')], [card('Opt')]])), 'Sol Ring', 'Island', ['G1']);
+	const back = swap(away, 'Island', 'Sol Ring', ['G1']);
+	assert.deepEqual(solMarks(back), []);
+	assert.ok(solDone(back));
+});
+
+test('editing another deck that runs the card keeps the parent stripe listed', async () => {
+	const prism = group([[card('Sol Ring')], [card('Opt')]]);
+	prism.decks.push(createDeck({ id: 'X', name: 'X', bracket: 3, color: '#FF0000', stripePosition: 2, cards: [card('Sol Ring')] }));
+	const next = await editDeck(swap(prism, 'Sol Ring', 'Island', ['G1']), 'X', 'Deck\n1 Sol Ring\n1 Opt');
+	assert.ok(solMarks(next).some(([slot]) => slot === 1));
+});
+
+test('a card leaving every variant that shared it lists the parent stripe once, freed as its own sleeve', () => {
+	const next = swap(markAll(group([[card('Sol Ring')], [card('Sol Ring')]])), 'Sol Ring', 'Island', ['G1', 'G2']);
+	assert.deepEqual(solRows(next).map((r) => [r.deckId, r.stripePosition, removalOpenCopies(r)]), [['G', 1, 1]]);
+	const plan = planSleeveReuse(next);
+	assert.deepEqual(plan.freedSleeves.filter((s) => s.cardName === 'Sol Ring').map((s) => s.marks.map((m) => m.position)), [[1]]);
 });
 
 // ---------------------------------------------------------------------------

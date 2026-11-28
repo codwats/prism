@@ -210,5 +210,6 @@ test('Unsplit lists the survivor\'s stale child marks and the cards of the varia
 	state.currentPrism = group([[card('Sol Ring'), card('Opt')], [card('Opt'), card('Island')], [card('Opt')]]);
 	handleUnsplit('G');
 	const rows = openRemovals(state.currentPrism).map((r) => [r.cardName, r.deckId, r.stripePosition, !!r.stillInDeck]);
-	assert.deepEqual(rows, [['Island', 'G2', 47, false], ['Sol Ring', 'G1', 48, true]]);
+	// Island's parent stripe (slot 1) is stale too: the kept deck at slot 1 doesn't run it (#509).
+	assert.deepEqual(rows, [['Island', 'G2', 47, false], ['Sol Ring', 'G1', 48, true], ['Island', 'G', 1, false]]);
 });
