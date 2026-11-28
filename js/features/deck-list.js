@@ -762,6 +762,13 @@ function getDeckActionsKebabHtml(deck, isInGroup) {
   `;
 }
 
+// Main-deck card total (sideboard excluded, #537); Commander decks aim at 100
+export function getDeckCardCount(deck) {
+  const count = (deck.cards || []).reduce((n, c) => n + (c.isSideboard ? 0 : c.quantity || 1), 0);
+  const target = isConstructedDeck(deck) ? null : 100;
+  return { count, target, warn: target !== null && count !== target };
+}
+
 // Commander names, then counts; a deck with no commander has no leading separator
 function deckMetaLine(deck, processedCards) {
   const counts = processedCards
@@ -792,6 +799,9 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
     ? `<wa-tag size="s" variant="brand">Dot variant</wa-tag>`
     : `<wa-tag size="s" variant="${isInGroup ? "brand" : "neutral"}">${formatSlotLabel(deck.stripePosition)}</wa-tag>`;
 
+  const { count, target, warn } = getDeckCardCount(deck);
+  const countTag = `<wa-tag size="s" variant="${warn ? "warning" : "neutral"}">${count}${target ? `/${target}` : ""} cards</wa-tag>`;
+
   return `
     <div class="deck-card-inner ${isInGroup ? "split-child-card" : ""}" data-deck-id="${deck.id}">
       ${deckRowHtml({
@@ -800,7 +810,7 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
         nameClass: isInGroup ? "wa-heading-s" : "wa-heading-m",
         name: escapeHtml(deck.name),
         // A Constructed deck (no commander, #29) has no bracket to show
-        tags: `${slotTagHtml}${isConstructedDeck(deck) ? "" : `<wa-tag size="s" variant="neutral">Bracket ${deck.bracket}</wa-tag>`}`,
+        tags: `${slotTagHtml}${countTag}${isConstructedDeck(deck) ? "" : `<wa-tag size="s" variant="neutral">Bracket ${deck.bracket}</wa-tag>`}`,
         meta: escapeHtml(deckMetaLine(deck, processedCards)),
         actions: showActions
           ? `${iconButton("btn-edit-deck", "data-deck-id", deck.id, "Edit deck", `Edit ${escapeHtml(deck.name)}`, "pen-to-square")}
