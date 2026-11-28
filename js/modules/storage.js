@@ -979,7 +979,9 @@ async function savePrismToSupabase(prism) {
       }
     }
 
-    // Replace all cards per deck atomically via RPC. Continue on per-deck failure
+    // Replace all cards per deck atomically via RPC, which stamps the deck's real
+    // updated_at in the same transaction and writes nothing if another device
+    // saved the deck since stage 1 (#513). Continue on per-deck failure
     // so a single failing deck doesn't leave all subsequent decks without cards.
     // If the RPC is missing from the project (schema migration not yet run),
     // fall back to a non-atomic DELETE + INSERT for the rest of this session.
@@ -992,7 +994,7 @@ async function savePrismToSupabase(prism) {
       let cardError = null;
 
       if (!rpcUnavailable) {
-        const { error: replaceCardsError } = await supabase.rpc('replace_deck_cards', {
+        const { data: cardsSaved, error: replaceCardsError } = await supabase.rpc('replace_deck_cards', {
           p_deck_id: deck.id,
           p_cards: localCards.map(card => ({
             card_name: card.name,
@@ -1002,7 +1004,9 @@ async function savePrismToSupabase(prism) {
             sleeve: card.sleeve || null,
             is_sideboard: !!card.isSideboard
           })),
-          p_created_at: deckUpdatedAt
+          p_created_at: deckUpdatedAt,
+          p_updated_at: deckUpdatedAt,
+          p_expected_updated_at: stagedUpdatedAt(deck)
         });
 
         if (replaceCardsError) {
@@ -1012,6 +1016,9 @@ async function savePrismToSupabase(prism) {
           } else {
             cardError = replaceCardsError;
           }
+        } else if (cardsSaved === false) {
+          // The next sync merges the other device's version in and writes again.
+          cardError = { message: 'deck saved on another device during this save; retrying next sync' };
         }
       }
 
@@ -1023,11 +1030,13 @@ async function savePrismToSupabase(prism) {
         console.error('Error replacing cards for deck', deck.name, ':', cardError);
         anyCardFailed = true;
         // Continue rather than bailing — other decks should still be saved.
-      } else if (Date.parse(deckUpdatedAt) !== Date.parse(stagedUpdatedAt(deck))) {
+      } else if (rpcUnavailable && Date.parse(deckUpdatedAt) !== Date.parse(stagedUpdatedAt(deck))) {
         cardsSavedDecks.push(deckRow(deck, deckUpdatedAt));
       }
     }
 
+    // The fallback can't stamp inside its write: decks it saved get their real
+    // updated_at here, unconditionally (#513's race stays open on that path).
     if (cardsSavedDecks.length > 0) {
       const { error: stampError } = await supabase
         .from('decks')

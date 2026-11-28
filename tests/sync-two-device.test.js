@@ -5,7 +5,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failCardsOnce, beforeCardWrite } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -768,6 +768,36 @@ test('a card upload that failed once still converges both devices on the edit', 
 
 	for (const name of ['A', 'B']) {
 		await on(name, T(16), () => assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Alpha New', 'Sol Ring'], name));
+	}
+});
+
+test('a deck B saved while A was saving is not written over, and both devices converge', async () => {
+	const id = await seed();
+	const alphaId = await on('A', T(2), () => deck(prism(), 'Alpha').id);
+	await on('A', T(10), () => editCards('Beta', [card('Sol Ring'), card('Beta New')]));
+	// A's deck rows are up, its Alpha cards not yet: B edits Alpha and saves.
+	beforeCardWrite.set(alphaId, async () => {
+		await on('B', T(11), () => editCards('Alpha', [card('Sol Ring'), card('Alpha New')]));
+		await on('B', T(11), sync);
+		await on('A', T(11), () => {});
+	});
+	const statuses = [];
+	const stop = S.onSyncStatusChange((status) => statuses.push(status));
+	await on('A', T(11), sync);
+	stop();
+
+	assert.equal(statuses.at(-1), 'failed', 'A reported its save as done');
+	const cloudAlpha = cloudRow(id).decks.find((d) => d.id === alphaId);
+	assert.deepEqual(cloudAlpha.deck_cards.map((c) => c.card_name).sort(), ['Alpha New', 'Sol Ring'], 'A wrote over B\'s Alpha cards');
+	assert.equal(cloudAlpha.updated_at, await on('B', T(12), () => deck(prism(), 'Alpha').updatedAt), 'A wrote over B\'s Alpha timestamp');
+
+	await on('A', T(13), load);
+	await on('B', T(14), load);
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => {
+			assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Alpha New', 'Sol Ring'], `Alpha on ${name}`);
+			assert.deepEqual(cardNames(deck(prism(), 'Beta')), ['Beta New', 'Sol Ring'], `Beta on ${name}`);
+		});
 	}
 });
 
