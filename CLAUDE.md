@@ -69,7 +69,7 @@ Feature modules import circularly (`deck-form ↔ deck-list`, `deck-list → ini
 
 ```
 Prism: { id, name, decks[], splitGroups[], markedCards[], markTimes{}, removedCards[], plannedSwaps[], tokenChoices[],
-         useDedicatedCommanderCopies, useDedicatedCommanderCopiesUpdatedAt, createdAt, updatedAt }
+         useDedicatedCommanderCopies, useDedicatedCommanderCopiesUpdatedAt, nameUpdatedAt, createdAt, updatedAt }
 TokenChoice: { kind ('added'|'paired'|'hidden'), oracleId, updatedAt, deckId+name+included | pairedWith | hidden }  (#412, one per kind+oracleId+deckId)
 Deck:  { id, name, bracket (1-5), color (hex), stripePosition (1-48), cards[], splitGroupId?, sourceUrl?, cardsUpdatedAt? }
 SplitGroup: { id, name, sideAPosition, sideAColor, childDeckIds[], splitStyle ('stripes'|'dots'), createdAt?, updatedAt? }
