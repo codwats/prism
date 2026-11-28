@@ -10,7 +10,7 @@ import { on, reset, cloudRow, failCardsOnce } from './helpers/two-devices.mjs';
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
 const P = await import('../js/modules/processor.js');
-const { trackRemovedCard, removalMark, openRemovals, closeRemoval, applySwap } = await import('../js/modules/swap.js');
+const { trackRemovedCard, removalMark, openRemovals, closeRemoval, applySwap, removalOpenCopies } = await import('../js/modules/swap.js');
 const { planSleeveReuse, completeReuse } = await import('../js/modules/sleeve-reuse.js');
 const { queueSwap, removeSwap } = await import('../js/modules/swap-queue.js');
 const Tk = await import('../js/modules/tokens.js');
@@ -399,6 +399,84 @@ test('clock skew: a deck delete on the device whose clock is behind sticks', asy
 	await on('A', T(12), load);
 
 	await on('A', T(13), () => assert.equal(deck(prism(), 'Alpha'), undefined));
+});
+
+test('clock skew: a Dedicated commander copies toggle on the device whose clock is behind sticks', async () => {
+	await seed();
+	await on('B', T(65), () => setDedicated(true)); // real T(5)
+	await on('B', T(66), sync);
+	await on('A', T(7), load);
+	await on('A', T(10), () => setDedicated(false));
+	await on('A', T(11), sync);
+
+	await on('A', T(12), () => assert.equal(prism().useDedicatedCommanderCopies, false));
+});
+
+test('clock skew: a PRISM rename on the device whose clock is behind sticks', async () => {
+	await seed();
+	await on('B', T(65), () => rename('From B')); // real T(5)
+	await on('B', T(66), sync);
+	await on('A', T(7), load);
+	await on('A', T(10), () => rename('From A'));
+	await on('A', T(11), sync);
+
+	await on('A', T(12), () => assert.equal(prism().name, 'From A'));
+});
+
+test('clock skew: a Planned swap edit on the device whose clock is behind sticks', async () => {
+	await seed();
+	const queue = (note) => S.savePrism(queueSwap(prism(), { incoming: 'Arcane Signet', deckId: deck(prism(), 'Alpha').id, note }));
+	await on('B', T(65), () => queue('From B')); // real T(5)
+	await on('B', T(66), sync);
+	await on('A', T(7), load);
+	await on('A', T(10), () => queue('From A'));
+	await on('A', T(11), sync);
+
+	await on('A', T(12), () => assert.deepEqual(prism().plannedSwaps.map((s) => s.note), ['From A']));
+});
+
+test('clock skew: a Token choice on the device whose clock is behind sticks', async () => {
+	await seed();
+	await on('B', T(65), () => choose((p) => Tk.setTokenHidden(p, 'o-treasure', true))); // real T(5)
+	await on('B', T(66), sync);
+	await on('A', T(7), load);
+	await on('A', T(10), () => choose((p) => Tk.setTokenHidden(p, 'o-treasure', false)));
+	await on('A', T(11), sync);
+
+	await on('A', T(12), () => assert.deepEqual(tokenNames(), ['Dinosaur', 'Treasure']));
+});
+
+test('clock skew: a Marks to Clear row on the device whose clock is behind sticks', async () => {
+	await seed();
+	// A deck edit that leaves Beta with `quantity` Beta Cards, with its row.
+	const keep = (quantity) => {
+		const p = prism();
+		const d = deck(p, 'Beta');
+		trackRemovedCard(p, { cardName: 'Beta Card', deckId: d.id, stripePosition: 2, color: d.color, removedAt: new Date().toISOString(), previousQuantity: 3, newQuantity: quantity, isCommander: false });
+		S.savePrism(P.updateDeckInPrism(p, d.id, { cards: [card('Sol Ring'), ...(quantity ? [card('Beta Card', quantity)] : [])] }));
+	};
+	await on('A', T(2), () => editCards('Beta', [card('Sol Ring'), card('Beta Card', 3)]));
+	await on('A', T(3), sync);
+	await on('B', T(4), load);
+	await on('B', T(65), () => keep(1)); // real T(5)
+	await on('B', T(66), sync);
+	await on('A', T(7), load);
+	await on('A', T(10), () => keep(0));
+	await on('A', T(11), sync);
+
+	await on('A', T(12), () => assert.equal(removalOpenCopies(openRemovals(prism()).find((r) => r.cardName === 'Beta Card')), 3));
+});
+
+test('a malformed Marks to Clear row (from a restored backup) does not break the next save', async () => {
+	await seed();
+	await on('A', T(2), () => {
+		const p = prism();
+		p.removedCards.push({ cardName: 42, deckId: 'd', removedAt: T(2) });
+		S.savePrism(p);
+	});
+	await on('A', T(3), () => rename('Still saves'));
+
+	await on('A', T(4), () => assert.equal(prism().name, 'Still saves'));
 });
 
 // ---------------------------------------------------------------------------
