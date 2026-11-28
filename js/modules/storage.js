@@ -363,22 +363,33 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   const nextDeckIds = new Set((nextPrism.decks || []).map(deck => deck.id));
   const previousGroupIds = new Set((previousPrism?.splitGroups || []).map(group => group.id));
   const nextGroupIds = new Set((nextPrism.splitGroups || []).map(group => group.id));
-  const deletedAt = nextPrism.updatedAt || new Date().toISOString();
-
   // A local change is stamped after the version it replaces, whichever clock
   // wrote that one, so a device whose clock is behind still reads as
-  // "edited since the last sync" and its change is not reverted (#502).
-  // Rewrites updatedAt on the caller's decks and groups, so its next save starts from them.
-  const previousDecks = new Map((previousPrism?.decks || []).map(deck => [deck.id, deck]));
-  const previousGroups = new Map((previousPrism?.splitGroups || []).map(group => [group.id, group]));
-  for (const [items, previousById] of [[nextPrism.decks, previousDecks], [nextPrism.splitGroups, previousGroups]]) {
+  // "edited since the last sync", or newer than the other device's version,
+  // and its change is not reverted
+  // (#502, #542). Only a time this save changed is stamped. Rewrites the
+  // caller's objects, so its next save starts from them.
+  const stampChanged = (items, previousItems, keyOf, field) => {
+    const before = new Map((previousItems || []).map(item => [keyOf(item), item]));
     for (const item of items || []) {
-      const before = previousById.get(item.id);
-      if (before && item.updatedAt && item.updatedAt !== before.updatedAt) {
-        item.updatedAt = stampAfter(item.updatedAt, before.updatedAt);
-      }
+      const old = before.get(keyOf(item));
+      if (old && item[field] && item[field] !== old[field]) item[field] = stampAfter(item[field], old[field]);
+    }
+  };
+  const byId = item => item.id;
+  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt']) {
+    if (previousPrism && nextPrism[field] && nextPrism[field] !== previousPrism[field]) {
+      nextPrism[field] = stampAfter(nextPrism[field], previousPrism[field]);
     }
   }
+  stampChanged(nextPrism.decks, previousPrism?.decks, byId, 'updatedAt');
+  stampChanged(nextPrism.splitGroups, previousPrism?.splitGroups, byId, 'updatedAt');
+  stampChanged(nextPrism.plannedSwaps, previousPrism?.plannedSwaps, byId, 'updatedAt');
+  stampChanged(nextPrism.tokenChoices, previousPrism?.tokenChoices, tokenChoiceKey, 'updatedAt');
+  stampChanged(nextPrism.removedCards, previousPrism?.removedCards, removedCardKey, 'removedAt');
+  const previousDecks = new Map((previousPrism?.decks || []).map(deck => [deck.id, deck]));
+  const previousGroups = new Map((previousPrism?.splitGroups || []).map(group => [group.id, group]));
+  const deletedAt = nextPrism.updatedAt || new Date().toISOString();
 
   for (const deckId of previousDeckIds) {
     if (!nextDeckIds.has(deckId)) {
@@ -1244,6 +1255,8 @@ function mergeMarks(local, cloud) {
  * Merge removedCards arrays via union, deduplicated by (cardName, deckId).
  * When both contain the same entry, keep the one with the later removedAt.
  */
+const removedCardKey = (row) => `${normalizeCardName(row?.cardName || '')}|${row?.deckId}`;
+
 export function mergeRemovedCards(localArr, cloudArr) {
   const map = new Map();
 
@@ -1252,13 +1265,13 @@ export function mergeRemovedCards(localArr, cloudArr) {
   // prism merge for the session.
   for (const entry of localArr) {
     if (typeof entry?.cardName !== 'string' || !entry.cardName) continue;
-    const key = `${normalizeCardName(entry.cardName)}|${entry.deckId}`;
+    const key = removedCardKey(entry);
     map.set(key, entry);
   }
 
   for (const entry of cloudArr) {
     if (typeof entry?.cardName !== 'string' || !entry.cardName) continue;
-    const key = `${normalizeCardName(entry.cardName)}|${entry.deckId}`;
+    const key = removedCardKey(entry);
     const existing = map.get(key);
     if (!existing) {
       map.set(key, entry);
