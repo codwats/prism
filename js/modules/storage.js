@@ -386,7 +386,9 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   stampChanged(nextPrism.splitGroups, previousPrism?.splitGroups, byId, 'updatedAt');
   stampChanged(nextPrism.plannedSwaps, previousPrism?.plannedSwaps, byId, 'updatedAt');
   stampChanged(nextPrism.tokenChoices, previousPrism?.tokenChoices, tokenChoiceKey, 'updatedAt');
-  stampChanged(nextPrism.removedCards, previousPrism?.removedCards, removedCardKey, 'removedAt');
+  // A restored backup can hold a malformed row; mergeRemovedCards skips it, so skip it here too.
+  stampChanged(nextPrism.removedCards?.filter(isRemovedCardRow), previousPrism?.removedCards?.filter(isRemovedCardRow),
+    removedCardKey, 'removedAt');
   const previousDecks = new Map((previousPrism?.decks || []).map(deck => [deck.id, deck]));
   const previousGroups = new Map((previousPrism?.splitGroups || []).map(group => [group.id, group]));
   const deletedAt = nextPrism.updatedAt || new Date().toISOString();
@@ -1255,7 +1257,8 @@ function mergeMarks(local, cloud) {
  * Merge removedCards arrays via union, deduplicated by (cardName, deckId).
  * When both contain the same entry, keep the one with the later removedAt.
  */
-const removedCardKey = (row) => `${normalizeCardName(row?.cardName || '')}|${row?.deckId}`;
+const isRemovedCardRow = (row) => typeof row?.cardName === 'string' && row.cardName !== '';
+const removedCardKey = (row) => `${normalizeCardName(row.cardName)}|${row.deckId}`;
 
 export function mergeRemovedCards(localArr, cloudArr) {
   const map = new Map();
@@ -1264,13 +1267,13 @@ export function mergeRemovedCards(localArr, cloudArr) {
   // bad row from the cloud or an imported backup must not abort the whole
   // prism merge for the session.
   for (const entry of localArr) {
-    if (typeof entry?.cardName !== 'string' || !entry.cardName) continue;
+    if (!isRemovedCardRow(entry)) continue;
     const key = removedCardKey(entry);
     map.set(key, entry);
   }
 
   for (const entry of cloudArr) {
-    if (typeof entry?.cardName !== 'string' || !entry.cardName) continue;
+    if (!isRemovedCardRow(entry)) continue;
     const key = removedCardKey(entry);
     const existing = map.get(key);
     if (!existing) {

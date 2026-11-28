@@ -467,6 +467,18 @@ test('clock skew: a Marks to Clear row on the device whose clock is behind stick
 	await on('A', T(12), () => assert.equal(removalOpenCopies(openRemovals(prism()).find((r) => r.cardName === 'Beta Card')), 3));
 });
 
+test('a malformed Marks to Clear row (from a restored backup) does not break the next save', async () => {
+	await seed();
+	await on('A', T(2), () => {
+		const p = prism();
+		p.removedCards.push({ cardName: 42, deckId: 'd', removedAt: T(2) });
+		S.savePrism(p);
+	});
+	await on('A', T(3), () => rename('Still saves'));
+
+	await on('A', T(4), () => assert.equal(prism().name, 'Still saves'));
+});
+
 // ---------------------------------------------------------------------------
 // useDedicatedCommanderCopies: own timestamp, not prism.updatedAt
 // ---------------------------------------------------------------------------
