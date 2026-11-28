@@ -938,6 +938,21 @@ wa-page[view='desktop'] [data-toggle-nav] {
   display: none;
 }
 
+/* Narrow phones (#535): Format buttons share one row evenly; URL input shrinks with its container */
+#deck-format::part(form-control-input),
+#deck-format::part(base) {
+  display: flex;
+  width: 100%;
+}
+#deck-format wa-radio {
+  flex: 1 1 0;
+  min-width: 0;
+}
+#deck-form #deck-url {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .deck-card {
   border-bottom: 1px solid var(--wa-color-surface-border);
 }
