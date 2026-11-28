@@ -12,7 +12,7 @@
 
 import { processCards, getColorName } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
-import { removalOpenCopies, markId } from "./swap.js";
+import { removalOpenCopies, markId, parentStripeId } from "./swap.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
 
 export const MAX_MARKS_TO_CLEAR = 2;
@@ -54,7 +54,13 @@ function restoreGroup(decks, splitGroups, painted) {
 // since is rebuilt where the mark was painted.
 // shortcut: a deleted deck without a recorded group (a standalone deck, or a
 // variant row from before groups were recorded) comes back as a standalone deck.
+// A parent-stripe row (#509) comes back as a deck at the group's slot only
+// when no variant row of its group does: a rebuilt variant paints it already.
+// shortcut: a variant that painted no child mark writes no row, so in a mixed
+// loss its copies come back through the variants with rows; record it if the
+// Freed sleeve's marks show wrong.
 function oneCardPrism(prism, normalizedName, rows = []) {
+  rows = rows.filter((r) => !r.parentStripe || !rows.some((v) => v.splitGroup?.id === r.deckId));
   const decks = prism.decks.map((d) => ({
     ...d,
     // One row per deck: main and Sideboard copies (#29) are one card
@@ -309,10 +315,12 @@ export function completeReuse(prism, matchId, { now = new Date().toISOString() }
   const match = planSleeveReuse(prism).matches.find((m) => m.id === matchId);
   if (!match) throw new Error('That Sleeve reuse is no longer available.');
   const next = clonePrism(prism);
-  for (const { cardName, deckIds, copies } of match.freedSleeves) {
+  for (const { cardName, deckIds, copies, marks } of match.freedSleeves) {
     const name = normalizeCardName(cardName);
     for (const row of next.removedCards || []) {
-      if (normalizeCardName(row.cardName) !== name || !deckIds.includes(row.deckId)) continue;
+      if (normalizeCardName(row.cardName) !== name) continue;
+      // A parent-stripe row (#509) goes with the sleeve that carries its mark.
+      if (row.parentStripe ? !marks.some((m) => m.id === parentStripeId(row)) : !deckIds.includes(row.deckId)) continue;
       row.clearedQuantity = (row.clearedQuantity || 0) + Math.min(copies, removalOpenCopies(row));
     }
   }

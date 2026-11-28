@@ -109,23 +109,65 @@ const removalRowFor = (prism, cardName, deckId) =>
 /**
  * The mark a removedCards row for `cardName` leaving `deck` points at, as
  * { deckName, deckColor, stripePosition }, or null when there is no row to
- * write (#423). A split variant's row stands for its child mark. A card every
- * variant shared had none painted: nothing to list while another variant
- * still runs as many copies (the parent stripe stays in use), else the row
- * points at the group's parent stripe. An open stillInDeck row already lists
- * the variant's stale copies while the variant keeps some. `before` is
- * processCards of the PRISM before the change; `prism` holds the other decks.
+ * write (#423). A split variant's row stands for its child mark only: a card
+ * every variant shared had none painted, so it gets no row. The group's
+ * parent stripe has its own row (trackStaleChildMarks, #509). An open
+ * stillInDeck row already lists the variant's stale copies while the variant
+ * keeps some. `before` is processCards of the PRISM before the change.
  */
 export function removalMark(prism, before, deck, cardName, previousQuantity, newQuantity) {
   const own = { deckName: deck.name, deckColor: deck.color, stripePosition: getRemovalStripePosition(prism, deck) };
   if (!deck.splitGroupId) return own;
   const flagged = removalRowFor(prism, cardName, deck.id);
   if (flagged?.stillInDeck && removalOpenCopies(flagged) > 0) return newQuantity > 0 ? null : own;
-  if (childMarkCopies(findCard(before, cardName), deck.id) > 0) return own;
-  if (prism.decks.some((d) => d.id !== deck.id && d.splitGroupId === deck.splitGroupId
-    && markingCards(d.cards).some((c) => sameName(c.name, cardName) && c.quantity >= previousQuantity))) return null;
-  const group = (prism.splitGroups || []).find((g) => g.id === deck.splitGroupId);
-  return group ? { deckName: group.name, deckColor: group.sideAColor, stripePosition: group.sideAPosition } : own;
+  return childMarkCopies(findCard(before, cardName), deck.id) > 0 ? own : null;
+}
+
+// A parentStripe row's mark (#509): the group's Side A stripe as painted.
+export const parentStripeId = (row) => markId({ side: 'a', position: row.stripePosition, color: row.deckColor });
+
+/**
+ * #509: a split group's parent Side A stripe on copies that no deck needs it
+ * on any more. Each variant's row is its child mark, so the parent stripe
+ * gets a row of its own, owned by the group: deckId = group id, parentStripe.
+ * Copies are counted by physical mark (markId), so the kept deck of an
+ * Unsplit, standing at the group's slot in its color, still needs it.
+ * previousQuantity counts the copies painted with it, newQuantity the copies
+ * that need it now. The row closes once every painted copy needs it again.
+ * Returns the closed rows still painted, for unmarkCardsWithNewStripes.
+ */
+function trackStaleParentStripes(prism, before, after, now) {
+  for (const card of before) {
+    const painted = tallyMarks([card]);
+    const needed = tallyMarks([findCard(after, card.name)]);
+    const parents = card.batches.flatMap((b) => b.stripes).filter((s) => s.side === 'a' && s.groupId);
+    for (const s of new Map(parents.map((p) => [p.groupId, p])).values()) {
+      const copies = painted.get(markId(s));
+      const left = needed.get(markId(s)) || 0;
+      if (left >= copies) continue;
+      trackRemovedCard(prism, {
+        cardName: card.name,
+        deckId: s.groupId,
+        deckName: s.deckName,
+        deckColor: s.color,
+        stripePosition: s.position,
+        removedAt: now,
+        previousQuantity: copies,
+        newQuantity: left,
+        isCommander: false, // the group's stripe, not one deck's card row
+        parentStripe: true,
+      });
+    }
+  }
+  const stillPainted = [];
+  for (const rc of openRemovals(prism)) {
+    if (!rc.parentStripe) continue;
+    if ((tallyMarks([findCard(after, rc.cardName)]).get(parentStripeId(rc)) || 0) < rc.previousQuantity) continue;
+    // As clearReturnedRemovals: a partly cleared or Sleeve-swapped row's mark isn't on every copy.
+    if (!rc.clearedQuantity && !rc.sleeveSwappedQuantity) stillPainted.push({ ...rc });
+    closeRemoval(rc);
+  }
+  return stillPainted;
 }
 
 /**
@@ -136,8 +178,10 @@ export function removalMark(prism, before, deck, cardName, previousQuantity, new
  * the stale ones. An open plain row for the variant (copies that left) folds
  * in: the row then lists every copy with a stale mark. A stillInDeck row
  * closes once the mark is needed on every copy it was painted on.
+ * Also tracks the parent stripe (trackStaleParentStripes, #509).
  * Returns the stillInDeck rows whose mark is painted where the deck now is,
- * for unmarkCardsWithNewStripes. `before` is processCards before the change.
+ * and the closed parent-stripe rows, for unmarkCardsWithNewStripes. `before`
+ * is processCards before the change.
  */
 export function trackStaleChildMarks(prism, before, now) {
   prism.removedCards ??= [];
@@ -185,7 +229,7 @@ export function trackStaleChildMarks(prism, before, now) {
     if (needed >= rc.previousQuantity) closeRemoval(rc);
     else rc.newQuantity = needed;
   }
-  return painted;
+  return [...painted, ...trackStaleParentStripes(prism, before, after, now)];
 }
 
 // Copies per physical mark, per card name: the snapshot unmarkCardsWithNewStripes
@@ -250,8 +294,11 @@ export function unmarkCardsWithNewStripes(prism, before, stillPainted = []) {
     const deckNames = new Set();
     for (const [id, { copies, stripe }] of marks) {
       // A returned row accounts for its deck's own mark and, for a split
-      // variant, the parent stripe of the group as it was painted.
-      const rows = stillPainted.filter((r) => sameName(r.cardName, card.name) && (stripe.deckId
+      // variant, the parent stripe of the group as it was painted. A
+      // parent-stripe row (#509) accounts for that physical mark.
+      const rows = stillPainted.filter((r) => sameName(r.cardName, card.name) && (r.parentStripe
+        ? parentStripeId(r) === id
+        : stripe.deckId
         ? r.deckId === stripe.deckId
         : r.splitGroup?.id === stripe.groupId
           && r.splitGroup.sideAPosition === stripe.position

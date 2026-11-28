@@ -425,9 +425,12 @@ export function renderResults({ preserveRows = false } = {}) {
     }
   }
   if (state.selectedDeckIds.size > 0) {
+    // A parent-stripe Marks to Clear row (#509) is keyed on its group: it shows for any variant.
+    const selectedGroupIds = new Set(state.currentPrism.decks
+      .filter(d => d.splitGroupId && state.selectedDeckIds.has(d.id)).map(d => d.splitGroupId));
     displayCards = displayCards.filter(card => {
       // Check if any of the card's stripes match a selected deck
-      return card.stripes.some(s => state.selectedDeckIds.has(s.deckId));
+      return card.stripes.some(s => state.selectedDeckIds.has(s.deckId) || selectedGroupIds.has(s.deckId));
     });
   }
 
