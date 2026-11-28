@@ -81,8 +81,10 @@ function setDedicated(value) {
 
 function rename(name) {
 	const p = prism();
+	const now = new Date().toISOString();
 	p.name = name;
-	p.updatedAt = new Date().toISOString();
+	p.nameUpdatedAt = now;
+	p.updatedAt = now;
 	S.savePrism(p);
 }
 
@@ -179,7 +181,7 @@ test('decks added on each device while offline get different slots', { skip: '#5
 	await on('A', T(15), () => assertStructure(prism()));
 });
 
-test('a PRISM rename on one device survives a later mark on the other', { skip: '#506' }, async () => {
+test('a PRISM rename on one device survives a later mark on the other', async () => {
 	await seed();
 	await on('A', T(10), () => rename('Renamed on A'));
 	await on('B', T(11), () => setMarked(['Sol Ring'], true));

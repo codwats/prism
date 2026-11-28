@@ -328,13 +328,18 @@ function rebaseByKey(base = [], mine = [], theirs = [], keyOf = item => item.id,
 function rebasePrism(base, mine, theirs) {
   const next = { ...theirs };
   // One record: its own timestamp decides, as in mergePrismVersions (newer wins, ties mine).
-  const dedicated = ['useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'];
-  if (dedicated.some(key => !same(mine[key], base[key])) &&
-      getTimestampMs(mine[dedicated[1]]) >= getTimestampMs(theirs[dedicated[1]])) {
-    for (const key of dedicated) next[key] = mine[key];
+  const ownTimed = [
+    ['useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'],
+    ['name', 'nameUpdatedAt'],
+  ];
+  for (const fields of ownTimed) {
+    if (fields.some(key => !same(mine[key], base[key])) &&
+        getTimestampMs(mine[fields[1]]) >= getTimestampMs(theirs[fields[1]])) {
+      for (const key of fields) next[key] = mine[key];
+    }
   }
   for (const key of new Set([...Object.keys(base), ...Object.keys(mine)])) {
-    if (dedicated.includes(key) || same(mine[key], base[key])) continue;
+    if (ownTimed.flat().includes(key) || same(mine[key], base[key])) continue;
     if (key === 'decks' || key === 'splitGroups' || key === 'plannedSwaps') {
       next[key] = rebaseByKey(base[key], mine[key], theirs[key], undefined, key !== 'plannedSwaps');
     } else if (key === 'markedCards') {
@@ -377,7 +382,7 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
     }
   };
   const byId = item => item.id;
-  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt']) {
+  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt', 'nameUpdatedAt']) {
     if (previousPrism && nextPrism[field] && nextPrism[field] !== previousPrism[field]) {
       nextPrism[field] = stampAfter(nextPrism[field], previousPrism[field]);
     }
@@ -500,6 +505,7 @@ function buildPrismFromRow(prism) {
     markTimes: prism.mark_times || {},
     useDedicatedCommanderCopies: prism.use_dedicated_commander_copies || false,
     useDedicatedCommanderCopiesUpdatedAt: prism.use_dedicated_commander_copies_updated_at || null,
+    nameUpdatedAt: prism.name_updated_at || null,
     removedCards: prism.removed_cards || [],
     plannedSwaps: (prism.planned_swaps || []).map(swap => ({
       id: swap.id,
@@ -633,6 +639,9 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
   // a toggle made on another device (#145).
   const localDCTime = getTimestampMs(localPrism.useDedicatedCommanderCopiesUpdatedAt);
   const cloudDCTime = getTimestampMs(cloudPrism.useDedicatedCommanderCopiesUpdatedAt);
+  // The name too (#506). Neither side renamed since the field shipped: basePrism's, as before.
+  const nameSource = !localPrism.nameUpdatedAt && !cloudPrism.nameUpdatedAt ? basePrism
+    : getTimestampMs(localPrism.nameUpdatedAt) >= getTimestampMs(cloudPrism.nameUpdatedAt) ? localPrism : cloudPrism;
 
   return {
     ...basePrism,
@@ -646,6 +655,8 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     useDedicatedCommanderCopiesUpdatedAt: localDCTime >= cloudDCTime
       ? localPrism.useDedicatedCommanderCopiesUpdatedAt || null
       : cloudPrism.useDedicatedCommanderCopiesUpdatedAt || null,
+    name: nameSource.name,
+    nameUpdatedAt: nameSource.nameUpdatedAt || null,
     removedCards: mergeRemovedCards(
       localPrism.removedCards || [],
       cloudPrism.removedCards || []
@@ -669,6 +680,7 @@ const PRISM_SELECT = `
   mark_times,
   use_dedicated_commander_copies,
   use_dedicated_commander_copies_updated_at,
+  name_updated_at,
   removed_cards,
   created_at,
   updated_at,
@@ -916,6 +928,7 @@ async function savePrismToSupabase(prism) {
         mark_times: prism.markTimes || {},
         use_dedicated_commander_copies: prism.useDedicatedCommanderCopies || false,
         use_dedicated_commander_copies_updated_at: prism.useDedicatedCommanderCopiesUpdatedAt || null,
+        name_updated_at: prism.nameUpdatedAt || null,
         removed_cards: prism.removedCards || [],
         created_at: prism.createdAt || prismUpdatedAt,
         updated_at: prismUpdatedAt

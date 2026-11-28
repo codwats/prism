@@ -646,7 +646,9 @@ export function hideParseErrors() {
 
 export function handlePrismNameChange(e) {
   const value = e.target.value || "Untitled PRISM";
+  const now = new Date().toISOString();
   state.currentPrism.name = value;
-  state.currentPrism.updatedAt = new Date().toISOString();
+  state.currentPrism.nameUpdatedAt = now; // own merge timestamp (#506)
+  state.currentPrism.updatedAt = now;
   savePrism(state.currentPrism);
 }

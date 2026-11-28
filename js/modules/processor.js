@@ -178,6 +178,7 @@ export function createPrism(name = "") {
 		markedCardsUpdatedAt: now,
 		useDedicatedCommanderCopies: false, // Synced per-PRISM setting (#145)
 		useDedicatedCommanderCopiesUpdatedAt: now,
+		nameUpdatedAt: now, // name merges on its own timestamp (#506)
 		removedCards: [], // Track cards removed from decks that need marks removed
 		createdAt: now,
 		updatedAt: now,

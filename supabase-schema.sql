@@ -1888,3 +1888,17 @@ BEGIN;
   ALTER TABLE prisms
     ADD COLUMN IF NOT EXISTS mark_times JSONB NOT NULL DEFAULT '{}'::jsonb;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Add prisms.name_updated_at (#506)
+-- ============================================
+-- When the PRISM was last renamed. The client merges the name on this time,
+-- not on whole-PRISM updated_at, which every mark bumps, so a later mark on
+-- another device no longer reverts a rename. NULL on existing rows: the merge
+-- keeps the old whole-PRISM rule until one side renames.
+-- Deploy before the client that selects it: PRISM_SELECT reads the column, so
+-- a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS name_updated_at TIMESTAMPTZ DEFAULT NULL;
+COMMIT;
