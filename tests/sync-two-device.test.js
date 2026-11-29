@@ -210,7 +210,7 @@ test('a deck deleted on A and edited later on B comes back with the edit', async
 	assert.ok(cloudRow(id).decks.some((d) => d.name === 'Beta'));
 });
 
-test('a deck that comes back from the other device does not keep its delete-time Marks to Clear', { skip: '#507' }, async () => {
+test('a deck that comes back from the other device does not keep its delete-time Marks to Clear', async () => {
 	await seed();
 	await on('A', T(10), () => deleteDeck('Beta'));
 	await on('A', T(11), sync);
@@ -223,7 +223,8 @@ test('a deck that comes back from the other device does not keep its delete-time
 		const beta = deck(p, 'Beta');
 		assert.ok(beta, 'Beta came back');
 		// Marks to Clear would have the user strip Beta's stripe off sleeves Beta still uses.
-		assert.deepEqual(openRemovals(p).filter((r) => r.deckId === beta.id).map((r) => r.cardName), []);
+		// Beta Card stays listed: B's edit took it out of Beta, so that stripe is stale.
+		assert.deepEqual(openRemovals(p).filter((r) => r.deckId === beta.id).map((r) => r.cardName), ['Beta Card']);
 	});
 });
 

@@ -4,7 +4,7 @@
  */
 
 import { DEFAULT_COLORS, processCards } from './processor.js';
-import { removalKey, unsplitWithRemovals } from './swap.js';
+import { removalKey, unsplitWithRemovals, clearReturnedRemovals } from './swap.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
@@ -713,6 +713,20 @@ function repairMergedStructure(prism, sides) {
     if (next === prism) next = { ...prism, removedCards: prism.removedCards.map(row => ({ ...row })) };
     next = unsplitWithRemovals(next, group.id, processCards(asPainted(next, sides, group.id)));
   }
+  return clearRestoredDeckRemovals(next, sides);
+}
+
+// #507: a deck deleted on one side and edited later on the other comes back.
+// Its delete-time Marks to Clear rows are returns, as for a local edit: its
+// marks are still on the sleeves and needed again. Only decks a side lacks: an
+// open row on a deck both hold can be one clearReturnedRemovals must not close
+// (a Sleeve swap's incoming card goes in another sleeve).
+function clearRestoredDeckRemovals(prism, sides) {
+  const restored = prism.decks.filter(deck => sides.some(side => !side.decks?.some(d => d.id === deck.id)));
+  if (!restored.some(deck => prism.removedCards.some(row => row.deckId === deck.id))) return prism;
+  // The rows may be the sides' own objects: clearReturnedRemovals closes rows in place.
+  const next = { ...prism, removedCards: prism.removedCards.map(row => ({ ...row })) };
+  for (const deck of restored) clearReturnedRemovals(next, deck);
   return next;
 }
 
