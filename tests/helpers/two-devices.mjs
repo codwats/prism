@@ -25,6 +25,10 @@ export const failCardsOnce = new Set();
 // Deck id -> async fn run once just before that deck's next replace_deck_cards
 // applies, so a scenario can let another device save in between.
 export const beforeCardWrite = new Map();
+// Async fn run once just before the next upsert to `decks` applies, so a
+// scenario can let another device save between a sync's first read and its
+// deck write.
+export const beforeDeckUpsert = { fn: null };
 // RPC names the project lacks (schema not run): calls fail as PostgREST does.
 export const missingRpcs = new Set();
 
@@ -86,7 +90,14 @@ function from(table) {
 		upsert: (r) => { action = 'upsert'; rows = [].concat(r); return q; },
 		insert: (r) => { action = 'insert'; rows = [].concat(r); return q; },
 		delete: () => { action = 'delete'; return q; },
-		then: (ok, err) => Promise.resolve().then(run).then(ok, err),
+		then: (ok, err) => Promise.resolve().then(async () => {
+			if (table === 'decks' && action === 'upsert' && beforeDeckUpsert.fn) {
+				const hook = beforeDeckUpsert.fn;
+				beforeDeckUpsert.fn = null;
+				await hook();
+			}
+			return run();
+		}).then(ok, err),
 	};
 	return q;
 }

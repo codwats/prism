@@ -333,8 +333,12 @@ function rebasePrism(base, mine, theirs) {
     ['name', 'nameUpdatedAt'],
   ];
   for (const fields of ownTimed) {
-    if (fields.some(key => !same(mine[key], base[key])) &&
-        getTimestampMs(mine[fields[1]]) >= getTimestampMs(theirs[fields[1]])) {
+    if (!fields.some(key => !same(mine[key], base[key]))) continue;
+    if (!fields.some(key => !same(theirs[key], base[key]))) {
+      // Only mine changed: it wins, stamped after storage's so a clock behind still reads newer.
+      for (const key of fields) next[key] = mine[key];
+      next[fields[1]] = stampAfter(mine[fields[1]], theirs[fields[1]]);
+    } else if (getTimestampMs(mine[fields[1]]) >= getTimestampMs(theirs[fields[1]])) {
       for (const key of fields) next[key] = mine[key];
     }
   }
@@ -1077,10 +1081,22 @@ async function savePrismToSupabase(prism) {
     };
     const stagedUpdatedAt = deck => existingDeckMap.get(deck.id)?.updated_at || new Date(0).toISOString();
 
-    if ((prism.decks || []).length > 0) {
+    // An existing deck's row goes up without updated_at, so a save another
+    // device made since the read above keeps its stamp and the RPC's expected
+    // check below sees it. A new deck gets the epoch.
+    const stagedRows = [
+      (prism.decks || []).filter(deck => existingDeckMap.has(deck.id)).map(deck => {
+        const row = deckRow(deck, null);
+        delete row.updated_at;
+        return row;
+      }),
+      (prism.decks || []).filter(deck => !existingDeckMap.has(deck.id)).map(deck => deckRow(deck, stagedUpdatedAt(deck))),
+    ];
+    for (const rows of stagedRows) {
+      if (rows.length === 0) continue;
       const { error: decksUpsertError } = await supabase
         .from('decks')
-        .upsert((prism.decks || []).map(deck => deckRow(deck, stagedUpdatedAt(deck))), { onConflict: 'id' });
+        .upsert(rows, { onConflict: 'id' });
 
       if (decksUpsertError) {
         console.error('Error upserting decks to Supabase:', decksUpsertError);

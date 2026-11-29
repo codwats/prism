@@ -5,7 +5,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce, beforeCardWrite } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -449,6 +449,27 @@ test('clock skew: a PRISM rename on the device whose clock is behind sticks', as
 	await on('A', T(12), () => assert.equal(prism().name, 'From A'));
 });
 
+test('clock skew: a rename saved from a page opened before a sync sticks on the device whose clock is behind (#506 review)', async () => {
+	await seed();
+	await on('B', T(65), () => rename('From B')); // real T(5)
+	await on('B', T(66), sync);
+	await on('A', T(7), load);
+	const held = await on('A', T(8), () => prism()); // the page's copy
+	await on('B', T(68), () => editCards('Alpha', [card('From B')])); // real T(8)
+	await on('B', T(69), sync);
+	await on('A', T(9), load); // storage moves on; the name did not
+	await on('A', T(10), () => {
+		const now = new Date().toISOString();
+		Object.assign(held, { name: 'From A', nameUpdatedAt: now, updatedAt: now });
+		S.savePrism(held);
+	});
+
+	await on('A', T(11), () => assert.equal(prism().name, 'From A'));
+	await on('A', T(11), sync);
+	await on('B', T(72), load);
+	await on('B', T(73), () => assert.equal(prism().name, 'From A'));
+});
+
 test('clock skew: a Planned swap edit on the device whose clock is behind sticks', async () => {
 	await seed();
 	const queue = (note) => S.savePrism(queueSwap(prism(), { incoming: 'Arcane Signet', deckId: deck(prism(), 'Alpha').id, note }));
@@ -848,6 +869,29 @@ test('a card upload that failed once still converges both devices on the edit', 
 
 	for (const name of ['A', 'B']) {
 		await on(name, T(16), () => assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Alpha New', 'Sol Ring'], name));
+	}
+});
+
+test('a deck B saved between A\'s first read and its deck write keeps its cards (#513 review)', async () => {
+	const id = await seed();
+	const alphaId = await on('A', T(2), () => deck(prism(), 'Alpha').id);
+	await on('A', T(10), () => editCards('Beta', [card('Sol Ring'), card('Beta New')]));
+	// A has read the cloud decks; before its deck rows go up, B saves Alpha.
+	beforeDeckUpsert.fn = async () => {
+		await on('B', T(11), () => editCards('Alpha', [card('Sol Ring'), card('Alpha New')]));
+		await on('B', T(11), sync);
+		await on('A', T(11), () => {});
+	};
+	await on('A', T(11), sync);
+
+	const cloudAlpha = cloudRow(id).decks.find((d) => d.id === alphaId);
+	assert.deepEqual(cloudAlpha.deck_cards.map((c) => c.card_name).sort(), ['Alpha New', 'Sol Ring'], 'A wrote over B\'s Alpha cards');
+	assert.equal(cloudAlpha.updated_at, await on('B', T(12), () => deck(prism(), 'Alpha').updatedAt), 'A wrote over B\'s Alpha timestamp');
+
+	await on('A', T(13), load);
+	await on('B', T(14), load);
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Alpha New', 'Sol Ring'], `Alpha on ${name}`));
 	}
 });
 

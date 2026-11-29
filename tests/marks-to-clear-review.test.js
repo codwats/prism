@@ -292,6 +292,42 @@ test('a partial return to a split variant lowers its child and parent rows alike
 	assert.equal(summary.marksToAdd, 0);
 });
 
+test('merge: a partial return beats the other device\'s row from before it, in either order', () => {
+	const now = '2026-11-01T10:00:00.000Z'; // the return lands in the same millisecond as the cut
+	const cut = applySwap(twoDecks(4), { outgoing: 'Sol Ring', incoming: 'Opt', deckIds: ['A'], copies: 2, now }).prism;
+	const partial = applySwap(cut, { outgoing: 'Opt', incoming: 'Sol Ring', deckIds: ['A'], now }).prism;
+	for (const rows of [mergeRemovedCards(cut.removedCards, partial.removedCards), mergeRemovedCards(partial.removedCards, cut.removedCards)]) {
+		assert.deepEqual(rows.filter((r) => r.cardName === 'Sol Ring').map(removalOpenCopies), [1]);
+	}
+});
+
+test('merge: a partial return to a split variant beats the older child and parent rows', () => {
+	const now = '2026-11-01T10:00:00.000Z';
+	const prism = group([[card('Sol Ring', 4), card('Opt', 4)], [card('Opt')]]);
+	const cut = applySwap(prism, { outgoing: 'Sol Ring', incoming: 'Opt', deckIds: ['G1'], copies: 2, now }).prism;
+	const partial = applySwap(cut, { outgoing: 'Opt', incoming: 'Sol Ring', deckIds: ['G1'], now }).prism;
+	for (const rows of [mergeRemovedCards(cut.removedCards, partial.removedCards), mergeRemovedCards(partial.removedCards, cut.removedCards)]) {
+		assert.deepEqual(rows.filter((r) => r.cardName === 'Sol Ring').map(removalOpenCopies), [1, 1]);
+	}
+});
+
+test('Swap summary: copies back in two decks that share them count once', () => {
+	const prism = createPrism('Q');
+	prism.decks = ['A', 'B'].map((id, i) => createDeck({ id, name: id, bracket: 3, color: `#00000${i + 1}`, stripePosition: i + 1, cards: [card('Sol Ring'), card('Opt', 4)] }));
+	const cut = swap(prism, 'Sol Ring', 'Opt', ['A', 'B']); // one pooled copy, one stale sleeve
+	const { summary } = applySwap(cut, { outgoing: 'Opt', incoming: 'Sol Ring', deckIds: ['A', 'B'], copies: 2 });
+	assert.equal(summary.copiesToBuy, 1); // 2 pooled copies needed, 1 back from the stale sleeve
+});
+
+test('Swap summary: a card back in variants that shared it buys no copy', () => {
+	const prism = group([[card('Sol Ring'), card('Opt')], [card('Sol Ring'), card('Opt')]]); // parent stripe only
+	const cut = swap(prism, 'Sol Ring', 'Opt', ['G1', 'G2']);
+	assert.deepEqual(solMarks(cut), [[1, '#AAAAAA', 1]]);
+	const { summary } = applySwap(cut, { outgoing: 'Opt', incoming: 'Sol Ring', deckIds: ['G1', 'G2'] });
+	assert.equal(summary.copiesToBuy, 0);
+	assert.equal(summary.marksToAdd, 0);
+});
+
 test('a partial return to a partly cleared row still asks for the mark it lost', () => {
 	// 4 -> 2, then Sleeve reuse took one stale sleeve: 3 sleeves painted.
 	const cut = swap(twoDecks(4), 'Sol Ring', 'Opt', ['A'], 2);

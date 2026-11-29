@@ -426,7 +426,7 @@ export async function handleEditConfirm() {
 
   // A card back in this deck whose stale mark is still on the sleeve keeps
   // its done state (#307); the auto-clear takes this deck's rest.
-  const stillPainted = clearReturnedRemovals(state.currentPrism, deck);
+  const stillPainted = clearReturnedRemovals(state.currentPrism, deck, now);
   // A partial return (#511) keeps its row open: not cleared.
   const autoClearedCount = stillPainted.filter((r) => removalOpenCopies(r) === 0).length
     + autoClearRemovedCards(deck);

@@ -10,6 +10,11 @@ import { normalizeCardName, markingCards } from "./parser.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
 
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
+// A time strictly after `floor`, so mergeRemovedCards reads a changed row as newer.
+const stampPast = (now, floor) => {
+  const floorMs = Date.parse(floor) || 0;
+  return Date.parse(now) > floorMs ? now : new Date(floorMs + 1).toISOString();
+};
 const findCard = (processed, name) => processed.find((c) => sameName(c.name, name));
 
 // A removedCards row's identity: card, deck and the mark as painted (#510).
@@ -170,13 +175,15 @@ function trackStaleParentStripes(prism, before, after, now) {
     const needed = tallyMarks([findCard(after, rc.cardName)]).get(parentStripeId(rc)) || 0;
     // As clearReturnedRemovals: a partly cleared or Sleeve-swapped row's mark isn't on every copy.
     const painted = !rc.clearedQuantity && !rc.sleeveSwappedQuantity;
+    const returnedCopies = Math.min(needed, rc.previousQuantity) - (rc.newQuantity ?? 0);
     if (needed >= rc.previousQuantity) {
-      if (painted) stillPainted.push({ ...rc });
+      if (painted) stillPainted.push({ ...rc, returnedCopies });
       closeRemoval(rc);
     } else if (painted && needed > (rc.newQuantity ?? 0)) {
       // A partial return (#511): the copies back go in stale sleeves.
       rc.newQuantity = needed;
-      stillPainted.push({ ...rc });
+      rc.removedAt = stampPast(now, rc.removedAt);
+      stillPainted.push({ ...rc, returnedCopies });
     }
   }
   return stillPainted;
@@ -297,7 +304,7 @@ export function markTallies(prism) {
 // (#511) raises newQuantity to the copies back, so the returned copies go in
 // stale sleeves, as Sleeve reuse counts them. Returns copies of the rows with
 // `returnedCopies`, for unmarkCardsWithNewStripes and the Swap summary.
-export function clearReturnedRemovals(prism, deck) {
+export function clearReturnedRemovals(prism, deck, now = new Date().toISOString()) {
   const quantities = new Map(markingCards(deck.cards).map((c) => [normalizeCardName(c.name), c.quantity]));
   const position = getRemovalStripePosition(prism, deck);
   const cleared = [];
@@ -320,7 +327,10 @@ export function clearReturnedRemovals(prism, deck) {
     if (!back) continue;
     const returnedCopies = Math.min(quantity, rc.previousQuantity ?? 1) - (rc.newQuantity ?? 0);
     if (quantity >= (rc.previousQuantity ?? 1)) closeRemoval(rc);
-    else rc.newQuantity = quantity;
+    else {
+      rc.newQuantity = quantity;
+      rc.removedAt = stampPast(now, rc.removedAt);
+    }
     cleared.push({ ...rc, returnedCopies });
   }
   return cleared;
@@ -516,7 +526,7 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
         isCommander: false, // a commander throws above
       });
     }
-    if (!sleeveBatch) returned.push(...clearReturnedRemovals(next, deck));
+    if (!sleeveBatch) returned.push(...clearReturnedRemovals(next, deck, now));
   }
   // The outgoing card's open rows rebuild its old sleeves in Sleeve reuse, but
   // this swap wrote none: they record the copies whose sleeve the incoming
@@ -538,8 +548,10 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   const unmarkedKeys = unmarkCardsWithNewStripes(next, beforeTallies, [...returned, ...stalePainted]);
 
   const after = processCards(next);
-  // A returned copy is one already owned.
-  const returnedCopies = returned.reduce((n, r) => n + r.returnedCopies, 0);
+  // A returned copy is one already owned. Copies pool across decks (the max),
+  // so a copy back in several decks, or under a variant's and its group's
+  // rows, is one copy.
+  const returnedCopies = Math.max(0, ...[...returned, ...stalePainted].map((r) => r.returnedCopies || 0));
   const outgoingAfter = findCard(after, outgoing);
   const incomingAfter = findCard(after, incoming);
 
