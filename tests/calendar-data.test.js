@@ -22,7 +22,7 @@ test('set codes are unique', () => {
   assert.equal(new Set(codes).size, codes.length);
 });
 
-const KINDS = ['release', 'prerelease', 'supplemental', 'secret-lair', 'magiccon'];
+const KINDS = ['release', 'prerelease', 'supplemental', 'secret-lair', 'magiccon', 'prism'];
 const setOf = Object.fromEntries(data.sets.map(s => [s.code, s]));
 
 test('every event has an id, a known kind, a title, real dates and https url and source', () => {
