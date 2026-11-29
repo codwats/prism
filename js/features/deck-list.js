@@ -15,7 +15,6 @@ import {
   calculateRemovedCards,
   splitDeck,
   addSplitToGroup,
-  unsplitGroup,
   removeSplitChild,
   formatSlotLabel,
   createPrism,
@@ -32,6 +31,8 @@ import {
   clearReturnedRemovals,
   removalMark,
   trackStaleChildMarks,
+  trackDeckRemoval,
+  unsplitWithRemovals,
   keepSeparateSleeves,
   openRemovals,
   closeRemoval,
@@ -439,28 +440,6 @@ export async function handleEditConfirm() {
   showSuccess(message);
 }
 
-// Removal rows for every card of a deck leaving the PRISM. Returns the count of new rows.
-function trackDeckRemoval(deck, beforeCards, now) {
-  if (!state.currentPrism.removedCards) state.currentPrism.removedCards = [];
-  let removedCount = 0;
-  // One row per card: main and Sideboard copies (#29) share the mark
-  for (const card of markingCards(deck.cards)) {
-    const mark = removalMark(state.currentPrism, beforeCards, deck, card.name, card.quantity || 1, 0);
-    if (!mark) continue;
-    const isNew = trackRemovedCard(state.currentPrism, {
-      cardName: card.name,
-      deckId: deck.id,
-      ...mark,
-      removedAt: now,
-      previousQuantity: card.quantity || 1,
-      newQuantity: 0,
-      isCommander: !!card.isCommander,
-    });
-    if (isNew) removedCount++;
-  }
-  return removedCount;
-}
-
 export function handleDeleteConfirm() {
   if (!state.deckToDelete) return;
 
@@ -471,7 +450,7 @@ export function handleDeleteConfirm() {
 
   const now = new Date().toISOString();
   const beforeCards = deck.splitGroupId ? processCards(state.currentPrism) : [];
-  const removedCount = trackDeckRemoval(deck, beforeCards, now);
+  const removedCount = trackDeckRemoval(state.currentPrism, deck, beforeCards, now);
 
   const deckName = deck.name;
   const isSplitChild = !!deck.splitGroupId;
@@ -574,16 +553,7 @@ export function handleUnsplit(groupId) {
   if (!group) return;
 
   const groupName = group.name;
-  // Unsplit keeps the first variant's cards: the other variants leave like a
-  // delete, and the first one's child marks go stale (#428).
-  const now = new Date().toISOString();
-  const beforeCards = processCards(state.currentPrism);
-  for (const id of group.childDeckIds.slice(1)) {
-    const deck = state.currentPrism.decks.find((d) => d.id === id);
-    if (deck) trackDeckRemoval(deck, beforeCards, now);
-  }
-  state.currentPrism = unsplitGroup(state.currentPrism, groupId);
-  trackStaleChildMarks(state.currentPrism, beforeCards, now);
+  state.currentPrism = unsplitWithRemovals(state.currentPrism, groupId);
   savePrism(state.currentPrism);
   renderAll();
   showSuccess(`Merged "${groupName}" back into a single deck.`);

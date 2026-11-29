@@ -713,7 +713,7 @@ test('a pairing B made survives the next saves from A\'s open build page', async
 // Split groups vs variant edits
 // ---------------------------------------------------------------------------
 
-test('a split on A and a card edit to that deck on B leave a whole split group', { skip: '#504' }, async () => {
+test('a split on A and a card edit to that deck on B leave a whole split group', async () => {
 	await seed();
 	await on('A', T(10), () => S.savePrism(P.splitDeck(prism(), deck(prism(), 'Alpha').id, 2)));
 	await on('B', T(11), () => editCards('Alpha', [card('Sol Ring'), card('Alpha New')]));
@@ -724,7 +724,7 @@ test('a split on A and a card edit to that deck on B leave a whole split group',
 	await on('A', T(15), () => assertStructure(prism()));
 });
 
-test('different variants removed on each device leave no one-variant group', { skip: '#504' }, async () => {
+test('different variants removed on each device leave no one-variant group', async () => {
 	await seed({ split: 3 });
 	const variants = await on('A', T(2), () => prism().splitGroups[0].childDeckIds.map((cid) => prism().decks.find((d) => d.id === cid).name));
 	await on('A', T(10), () => deleteDeck(variants[1]));
@@ -734,6 +734,34 @@ test('different variants removed on each device leave no one-variant group', { s
 	await on('A', T(14), load);
 
 	await on('A', T(15), () => assertStructure(prism()));
+});
+
+test('the Unsplit a merge leaves lists the marks it made stale on both devices', async () => {
+	await seed({ split: 3 });
+	const variants = await on('A', T(2), () => prism().splitGroups[0].childDeckIds.map((cid) => prism().decks.find((d) => d.id === cid).name));
+	// Only One gets the kept variant's Side B stripe; Two Three gets a child
+	// stripe on variants 2 and 3, and the group's slot 1 stripe.
+	await on('A', T(3), () => {
+		editCards(variants[0], [card('Sol Ring'), card('Alpha Card'), card('Only One')]);
+		editCards(variants[1], [card('Sol Ring'), card('Alpha Card'), card('Two Three')]);
+		editCards(variants[2], [card('Sol Ring'), card('Alpha Card'), card('Two Three')]);
+	});
+	await on('A', T(4), sync);
+	await on('B', T(5), load);
+	const groupId = await on('A', T(6), () => prism().splitGroups[0].id);
+	await on('A', T(10), () => deleteDeck(variants[1]));
+	await on('B', T(11), () => deleteDeck(variants[2]));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => {
+			const rows = openRemovals(prism()).map((r) => `${r.cardName} @ ${r.stripePosition}${r.parentStripe ? ` parent ${r.deckId === groupId}` : ''}`);
+			assert.ok(rows.includes('Only One @ 48'), `${name}: the kept variant's old Side B stripe is not listed: ${rows}`);
+			assert.ok(rows.includes('Two Three @ 1 parent true'), `${name}: the group stripe on Two Three is not listed: ${rows}`);
+		});
+	}
 });
 
 test('a variant edited on B after A removed it comes back into the group', async () => {
