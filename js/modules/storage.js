@@ -4,8 +4,7 @@
  */
 
 import { DEFAULT_COLORS, processCards } from './processor.js';
-import { unsplitWithRemovals } from './swap.js';
-import { normalizeCardName } from './parser.js';
+import { removalKey, unsplitWithRemovals } from './swap.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
@@ -1322,11 +1321,11 @@ function mergeMarks(local, cloud) {
 }
 
 /**
- * Merge removedCards arrays via union, deduplicated by (cardName, deckId).
+ * Merge removedCards arrays via union, deduplicated by removalKey (card, deck, mark).
  * When both contain the same entry, keep the one with the later removedAt.
  */
 const isRemovedCardRow = (row) => typeof row?.cardName === 'string' && row.cardName !== '';
-const removedCardKey = (row) => `${normalizeCardName(row.cardName)}|${row.deckId}`;
+const removedCardKey = removalKey;
 
 export function mergeRemovedCards(localArr, cloudArr) {
   const map = new Map();

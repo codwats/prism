@@ -8,7 +8,7 @@ import { markingPrereqVisible, retireMarkingPrereq } from '../core/marking-prere
 import { getStripeNumbersMode } from '../modules/storage.js';
 import { processCards, formatSlotLabel, getColorName } from '../modules/processor.js';
 import { normalizeCardName } from '../modules/parser.js';
-import { removalOpenCopies, openRemovals } from '../modules/swap.js';
+import { removalOpenCopies, openRemovals, removalKey } from '../modules/swap.js';
 import { planSleeveReuse } from '../modules/sleeve-reuse.js';
 import { prefetchCards, getCardAttributes } from '../modules/scryfall.js';
 import { savedCopiesByCard, savedDollars, formatUsd } from '../modules/savings.js';
@@ -170,7 +170,7 @@ function bindResultsDelegation(tbody) {
 
     const clearBtn = e.target.closest('.btn-clear-removed');
     if (clearBtn) {
-      handleClearRemoved(clearBtn.dataset.cardName, clearBtn.dataset.deckId);
+      handleClearRemoved(clearBtn.dataset.cardName, clearBtn.dataset.removalKey);
       return;
     }
 
@@ -389,6 +389,7 @@ export function renderResults({ preserveRows = false } = {}) {
         name: removed.cardName,
         isRemoved: true,
         removedDeckId: removed.deckId,
+        removalKey: removalKey(removed),
         removedDeckName: removed.deckName,
         removedDeckColor: removed.deckColor,
         removedStripePosition: removed.stripePosition,
@@ -653,7 +654,7 @@ export function renderResults({ preserveRows = false } = {}) {
               size="s"
               class="btn-clear-removed"
               data-card-name="${escapeHtml(card.name)}"
-              data-deck-id="${card.removedDeckId}"
+              data-removal-key="${escapeHtml(card.removalKey)}"
               title="Mark as cleared"
               aria-label="Mark ${escapeHtml(card.name)} as cleared"
             >

@@ -12,16 +12,21 @@ import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
 const findCard = (processed, name) => processed.find((c) => sameName(c.name, name));
 
-// Upsert a removedCards row by (cardName, deckId): successive quantity edits
+// A removedCards row's identity: card, deck and the mark as painted (#510).
+// After Unsplit the kept deck's stale child mark and a later removal at its
+// new slot are two marks on one deck, so two rows; inside a split group a
+// stillInDeck row and a plain row share the mark and stay one row.
+// mergeRemovedCards and the Clear button key on it too.
+export const removalKey = (row) =>
+  `${normalizeCardName(row.cardName)}|${row.deckId}|${row.stripePosition ?? ''}|${row.deckColor ?? ''}`;
+
+// Upsert a removedCards row by removalKey: successive quantity edits
 // merge instead of duplicating — previousQuantity keeps its max (5→4→3 must
 // not under-report the surplus), the latest newQuantity/removedAt win.
 // Mirrors mergeRemovedCards in storage.js. Returns true if the row is new.
 export function trackRemovedCard(prism, row) {
   const list = prism.removedCards;
-  const rowName = normalizeCardName(row.cardName);
-  const idx = list.findIndex(
-    (rc) => normalizeCardName(rc.cardName) === rowName && rc.deckId === row.deckId,
-  );
+  const idx = list.findIndex((rc) => removalKey(rc) === removalKey(row));
   // A split variant's marks depend on its whole group, so the row keeps the
   // group as painted: Sleeve reuse rebuilds a deleted variant's sleeve from it.
   const deck = prism.decks?.find((d) => d.id === row.deckId);
