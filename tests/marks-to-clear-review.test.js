@@ -253,11 +253,51 @@ test('successive cuts 5 -> 4 -> 3 list 2 copies on one row', () => {
 	assert.deepEqual(solRows(b).map((r) => [r.previousQuantity, r.newQuantity, removalOpenCopies(r)]), [[5, 3, 2]]);
 });
 
-test('a partial return lowers the open copies the way Sleeve reuse counts them', { skip: '#511' }, () => {
+test('a partial return lowers the open copies the way Sleeve reuse counts them', () => {
 	const cut = swap(twoDecks(4), 'Sol Ring', 'Opt', ['A'], 2); // 4 -> 2: 2 stale sleeves
-	const partial = swap(cut, 'Opt', 'Sol Ring', ['A']); // 2 -> 3: one copy comes back
+	const { prism: partial, summary } = applySwap(cut, { outgoing: 'Opt', incoming: 'Sol Ring', deckIds: ['A'] }); // 2 -> 3
 	assert.equal(solFreed(partial), 1); // Sleeve reuse: 4 sleeves painted, 3 copies in the deck
 	assert.deepEqual(solRows(partial).map(removalOpenCopies), [1]); // Marks to Clear must agree
+	assert.ok(solDone(partial)); // the returned copy goes in a stale sleeve, still painted
+	assert.equal(summary.marksToAdd, 0);
+	assert.equal(summary.copiesToBuy, 0);
+});
+
+test('a partial return of two copies needs no new mark', () => {
+	const cut = swap(twoDecks(5), 'Sol Ring', 'Opt', ['A'], 3); // 5 -> 2
+	const { prism: partial, summary } = applySwap(cut, { outgoing: 'Opt', incoming: 'Sol Ring', deckIds: ['A'], copies: 2 }); // 2 -> 4
+	assert.deepEqual(solRows(partial).map(removalOpenCopies), [1]);
+	assert.ok(solDone(partial));
+	assert.equal(summary.marksToAdd, 0);
+});
+
+test('a partial return through a deck edit agrees with Sleeve reuse', async () => {
+	const cut = swap(twoDecks(4), 'Sol Ring', 'Opt', ['A'], 2);
+	const partial = await editDeck(cut, 'A', '3 Sol Ring\n5 Opt', null);
+	assert.equal(solFreed(partial), 1);
+	assert.deepEqual(solRows(partial).map(removalOpenCopies), [1]);
+	assert.ok(solDone(partial));
+});
+
+test('a partial return to a split variant lowers its child and parent rows alike', () => {
+	// G1 runs 4 Sol Ring: G's Side A stripe (1) and G1's Side B stripe (48).
+	const prism = group([[card('Sol Ring', 4), card('Opt', 4)], [card('Opt')]]);
+	prism.markedCards = ['Sol Ring'];
+	const cut = swap(prism, 'Sol Ring', 'Opt', ['G1'], 2);
+	assert.deepEqual(solMarks(cut), [[1, '#AAAAAA', 2], [48, '#000001', 2]]);
+	const { prism: partial, summary } = applySwap(cut, { outgoing: 'Opt', incoming: 'Sol Ring', deckIds: ['G1'] });
+	assert.deepEqual(solMarks(partial), [[1, '#AAAAAA', 1], [48, '#000001', 1]]);
+	assert.equal(solFreed(partial), 1);
+	assert.ok(solDone(partial));
+	assert.equal(summary.marksToAdd, 0);
+});
+
+test('a partial return to a partly cleared row still asks for the mark it lost', () => {
+	// 4 -> 2, then Sleeve reuse took one stale sleeve: 3 sleeves painted.
+	const cut = swap(twoDecks(4), 'Sol Ring', 'Opt', ['A'], 2);
+	solRows(cut)[0].clearedQuantity = 1;
+	const back = swap(swap(cut, 'Opt', 'Sol Ring', ['A']), 'Opt', 'Sol Ring', ['A']); // 2 -> 4
+	assert.ok(!solDone(back)); // the 4th copy needs a new sleeve
 });
 
 test('a full return after a partial one clears the row', () => {
