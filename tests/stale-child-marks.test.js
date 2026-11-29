@@ -253,3 +253,12 @@ test('#545: the saved deck\'s own row with copies cleared still closes once the 
 	assert.equal(autoClearRemovedCards(back), 1);
 	assert.equal(solRows(state.currentPrism).length, 0);
 });
+
+test('a stale child mark folds in only the row for that mark; a cut copy painted another color keeps its row', () => {
+	const prism = group([[card('Sol Ring', 2), card('Opt', 2)], [card('Opt', 2)]]);
+	const cut = swap(prism, 'Sol Ring', 'Opt', ['G1']); // G1 row at 48, #000001
+	cut.decks.find((d) => d.id === 'G1').color = '#0000AA';
+	const shared = swap(cut, 'Opt', 'Sol Ring', ['G2']); // G1's child mark goes stale at the new color
+	assert.deepEqual(solRows(shared).filter((r) => r.deckId === 'G1').map((r) => [r.deckColor, !!r.stillInDeck, removalOpenCopies(r)]).sort(),
+		[['#000001', false, 1], ['#0000AA', true, 1]]);
+});

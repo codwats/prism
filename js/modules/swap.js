@@ -113,8 +113,11 @@ function childMarkCopies(card, deckId) {
     .reduce((n, b) => n + b.copyCount, 0);
 }
 
-const removalRowFor = (prism, cardName, deckId) =>
-  (prism.removedCards || []).find((rc) => sameName(rc.cardName, cardName) && rc.deckId === deckId);
+// With `mark`, only a row recording that slot and color: a deck can hold a
+// row per mark (#510).
+const removalRowFor = (prism, cardName, deckId, mark) =>
+  (prism.removedCards || []).find((rc) => sameName(rc.cardName, cardName) && rc.deckId === deckId
+    && (!mark || (rc.stripePosition === mark.position && rc.deckColor === mark.color)));
 
 /**
  * The mark a removedCards row for `cardName` leaving `deck` points at, as
@@ -128,7 +131,7 @@ const removalRowFor = (prism, cardName, deckId) =>
 export function removalMark(prism, before, deck, cardName, previousQuantity, newQuantity) {
   const own = { deckName: deck.name, deckColor: deck.color, stripePosition: getRemovalStripePosition(prism, deck) };
   if (!deck.splitGroupId) return own;
-  const flagged = removalRowFor(prism, cardName, deck.id);
+  const flagged = (prism.removedCards || []).find((rc) => rc.stillInDeck && sameName(rc.cardName, cardName) && rc.deckId === deck.id);
   if (flagged?.stillInDeck && removalOpenCopies(flagged) > 0) return newQuantity > 0 ? null : own;
   return childMarkCopies(findCard(before, cardName), deck.id) > 0 ? own : null;
 }
@@ -217,7 +220,8 @@ export function trackStaleChildMarks(prism, before, now) {
       if (stale <= 0) continue;
       // Slot and color as painted: an unsplit deck has moved to the group's Side A.
       const mark = card.batches.flatMap((b) => b.stripes).find((s) => isChildMark(s, deck.id));
-      const existing = removalRowFor(prism, card.name, deck.id);
+      // Only a row for this mark folds in: copies cut with another mark keep their row.
+      const existing = removalRowFor(prism, card.name, deck.id, mark);
       // A closed row stays for trackRemovedCard to open a new generation on (#501).
       const left = existing && !existing.stillInDeck ? removalOpenCopies(existing) : 0;
       if (left) prism.removedCards = prism.removedCards.filter((rc) => rc !== existing);

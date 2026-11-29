@@ -946,9 +946,12 @@ wa-page[view='desktop'] [data-toggle-nav] {
   flex-wrap: wrap;
   width: 100%;
 }
+/* Equal halves when both labels fit; fit-content wraps the second under the
+   first when they don't, and never grows past the form, so a stacked button
+   can still shrink. */
 #deck-format wa-radio {
   flex: 1 1 0;
-  min-width: max-content;
+  min-width: fit-content;
 }
 #deck-form #deck-url {
   min-width: 0;

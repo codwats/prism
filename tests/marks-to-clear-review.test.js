@@ -151,6 +151,18 @@ test('Sleeve reuse frees one sleeve with both marks, and completing it clears bo
 	assert.deepEqual(solMarks(completeReuse(next, match.id).prism), []);
 });
 
+test('Sleeve reuse keeps parent-stripe copies no open variant row covers', () => {
+	const prism = group([[card('Sol Ring', 3), card('Opt', 3)], [card('Opt')]]); // G1's 3 copies: stripes 1 and 48
+	prism.markedCards = ['Sol Ring'];
+	const cut = swap(prism, 'Sol Ring', 'Opt', ['G1'], 3);
+	assert.deepEqual(solMarks(cut), [[1, '#AAAAAA', 3], [48, '#000001', 3]]);
+	// The child stripe came off 2 sleeves (merged in from another device): they keep the parent stripe.
+	solRows(cut).find((r) => r.deckId === 'G1').clearedQuantity = 2;
+	const freed = planSleeveReuse(cut).freedSleeves.filter((s) => s.cardName === 'Sol Ring');
+	assert.deepEqual(freed.map((s) => [s.copies, s.marks.map((m) => m.position).sort((a, b) => a - b)]).sort(),
+		[[1, [1, 48]], [2, [1]]]);
+});
+
 test('a card back in the variant it left closes the parent stripe row and stays Done', () => {
 	const away = swap(markAll(group([[card('Sol Ring')], [card('Opt')]])), 'Sol Ring', 'Island', ['G1']);
 	const back = swap(away, 'Island', 'Sol Ring', ['G1']);
