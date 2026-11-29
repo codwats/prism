@@ -33,7 +33,7 @@ everyone while `payment_enforcement` is false. Both the RLS policies and
 
 INSERT on `prisms` and INSERT on `decks`. Nothing else.
 
-- **Not `deck_cards`.** `replace_deck_cards` (`supabase-schema.sql:181`)
+- **Not `deck_cards`.** `replace_deck_cards` (`supabase-schema.sql:194`)
   implements a decklist edit as DELETE + INSERT, so gating INSERT there would
   block editing a deck you already have.
 - **Not UPDATE, SELECT or DELETE**, on any table. Existing data stays readable,
