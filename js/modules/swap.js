@@ -5,7 +5,7 @@
  * the deck edit/delete paths share with it.
  */
 
-import { processCards } from "./processor.js";
+import { processCards, unsplitGroup } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
 
@@ -235,6 +235,46 @@ export function trackStaleChildMarks(prism, before, now) {
     else rc.newQuantity = needed;
   }
   return [...painted, ...trackStaleParentStripes(prism, before, after, now)];
+}
+
+// Removal rows for every card of a deck leaving the PRISM. Returns the count of new rows.
+export function trackDeckRemoval(prism, deck, before, now) {
+  prism.removedCards ??= [];
+  let removedCount = 0;
+  // One row per card: main and Sideboard copies (#29) share the mark
+  for (const card of markingCards(deck.cards)) {
+    const mark = removalMark(prism, before, deck, card.name, card.quantity || 1, 0);
+    if (!mark) continue;
+    const isNew = trackRemovedCard(prism, {
+      cardName: card.name,
+      deckId: deck.id,
+      ...mark,
+      removedAt: now,
+      previousQuantity: card.quantity || 1,
+      newQuantity: 0,
+      isCommander: !!card.isCommander,
+    });
+    if (isNew) removedCount++;
+  }
+  return removedCount;
+}
+
+/**
+ * Unsplit with its Marks to Clear rows. Keeps the first variant's cards: the
+ * other variants leave like a delete, and the first one's child marks and the
+ * group's parent stripe go stale (#428, #509). `before` is processCards of
+ * the group as painted. Returns the new PRISM; rows land on its removedCards.
+ */
+export function unsplitWithRemovals(prism, groupId, before = processCards(prism), now = new Date().toISOString()) {
+  const group = (prism.splitGroups || []).find((g) => g.id === groupId);
+  if (!group) return prism;
+  for (const id of group.childDeckIds.slice(1)) {
+    const deck = prism.decks.find((d) => d.id === id);
+    if (deck) trackDeckRemoval(prism, deck, before, now);
+  }
+  const next = unsplitGroup(prism, groupId);
+  trackStaleChildMarks(next, before, now);
+  return next;
 }
 
 // Copies per physical mark, per card name: the snapshot unmarkCardsWithNewStripes

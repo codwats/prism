@@ -3,8 +3,8 @@
  * Handles localStorage persistence with Supabase sync when authenticated
  */
 
-import { DEFAULT_COLORS } from './processor.js';
-import { removalKey } from './swap.js';
+import { DEFAULT_COLORS, processCards } from './processor.js';
+import { removalKey, unsplitWithRemovals } from './swap.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
@@ -609,27 +609,25 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     ? localPrism
     : cloudPrism;
 
-  const mergedDecks = mergeEntityCollection({
+  const splitGroups = mergeEntityCollection({
+    localItems: localPrism.splitGroups || [],
+    cloudItems: cloudPrism.splitGroups || [],
+    baselineUpdatedAts: baseline.splitGroupUpdatedAts || {},
+    deletedLocally: baseline.deletedSplitGroups || {},
+    localFallback: localUpdatedAt,
+    cloudFallback: cloudUpdatedAt
+  });
+
+  const mergedDecks = rejoinSplitVariants(mergeEntityCollection({
     localItems: localPrism.decks || [],
     cloudItems: cloudPrism.decks || [],
     baselineUpdatedAts: baseline.deckUpdatedAts || {},
     deletedLocally: baseline.deletedDecks || {},
     localFallback: localUpdatedAt,
     cloudFallback: cloudUpdatedAt
-  }).sort((a, b) => a.stripePosition - b.stripePosition);
+  }), splitGroups, [localPrism, cloudPrism]).sort((a, b) => a.stripePosition - b.stripePosition);
 
-  const mergedSplitGroups = normalizeSplitGroups(
-    basePrism,
-    mergeEntityCollection({
-      localItems: localPrism.splitGroups || [],
-      cloudItems: cloudPrism.splitGroups || [],
-      baselineUpdatedAts: baseline.splitGroupUpdatedAts || {},
-      deletedLocally: baseline.deletedSplitGroups || {},
-      localFallback: localUpdatedAt,
-      cloudFallback: cloudUpdatedAt
-    }),
-    mergedDecks
-  );
+  const mergedSplitGroups = normalizeSplitGroups(basePrism, splitGroups, mergedDecks);
 
   const localMCTime = getTimestampMs(localPrism.markedCardsUpdatedAt);
   const cloudMCTime = getTimestampMs(cloudPrism.markedCardsUpdatedAt);
@@ -643,7 +641,7 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
   const nameSource = !localPrism.nameUpdatedAt && !cloudPrism.nameUpdatedAt ? basePrism
     : getTimestampMs(localPrism.nameUpdatedAt) >= getTimestampMs(cloudPrism.nameUpdatedAt) ? localPrism : cloudPrism;
 
-  return {
+  return repairMergedStructure({
     ...basePrism,
     ...mergeMarks(localPrism, cloudPrism),
     markedCardsUpdatedAt: localMCTime >= cloudMCTime
@@ -668,7 +666,54 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     updatedAt: getTimestampMs(localUpdatedAt) >= getTimestampMs(cloudUpdatedAt)
       ? localUpdatedAt
       : cloudUpdatedAt
+  }, [localPrism, cloudPrism]);
+}
+
+// #504: a split on one device and an edit to that deck on the other merge the
+// deck standalone beside its group. A deck whose group kept other variants
+// rejoins it, at the slot, name and color the other side's variant has.
+function rejoinSplitVariants(decks, groups, sides) {
+  const groupIds = new Set(groups.map(group => group.id));
+  const live = new Set(decks.map(deck => deck.splitGroupId).filter(id => groupIds.has(id)));
+  return decks.map(deck => {
+    if (deck.splitGroupId) return deck;
+    const variant = sides.map(side => side.decks?.find(d => d.id === deck.id)).find(d => live.has(d?.splitGroupId));
+    if (!variant) return deck;
+    const { name, color, stripePosition, splitGroupId } = variant;
+    return { ...deck, name, color, stripePosition, splitGroupId };
+  });
+}
+
+// A split group as painted before a merge dropped some of its variants: with
+// every variant either side still holds, so its Unsplit lists their marks too.
+function asPainted(prism, sides, groupId) {
+  const kept = new Set(prism.decks.map(deck => deck.id));
+  const gone = uniqueById(sides.flatMap(side => side.decks || []).filter(deck => deck.splitGroupId === groupId && !kept.has(deck.id)));
+  return {
+    ...prism,
+    decks: [...prism.decks, ...gone],
+    splitGroups: prism.splitGroups.map(group => group.id === groupId
+      ? { ...group, childDeckIds: [...group.childDeckIds, ...gone.map(deck => deck.id)] }
+      : group)
   };
+}
+
+/**
+ * Post-merge structure repair (#504). A split group and its variants merge as
+ * separate records, so concurrent split edits can apply in half: a group the
+ * merge left with one variant is unsplit, as removeSplitChild does, through
+ * the Unsplit path, so Marks to Clear lists its stale marks. `sides` are the
+ * local and cloud versions the merge read.
+ */
+function repairMergedStructure(prism, sides) {
+  let next = prism;
+  for (const group of prism.splitGroups) {
+    if (group.childDeckIds.length !== 1) continue;
+    // The merge's rows are the sides' own objects: the Unsplit closes rows in place.
+    if (next === prism) next = { ...prism, removedCards: prism.removedCards.map(row => ({ ...row })) };
+    next = unsplitWithRemovals(next, group.id, processCards(asPainted(next, sides, group.id)));
+  }
+  return next;
 }
 
 const PRISM_SELECT = `
