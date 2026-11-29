@@ -39,14 +39,16 @@ const KINDS = {
   supplemental: { one: 'Supplemental release', many: 'Supplemental releases', icon: 'layer-group', link: 'Set Details' },
   'secret-lair': { one: 'Secret Lair drop', many: 'Secret Lair drops', icon: 'box-open', link: 'Drop Details' },
   magiccon: { one: 'MagicCon', many: 'MagicCons', icon: 'location-dot', link: 'Event Details' },
+  prism: { one: 'PRISM', many: 'PRISM', icon: 'calendar-day', link: 'Kickstarter' },
 };
+const PRISM_MARK = { code: 'PRISM', symbol: 'assets/Prism-Icon-Main.svg', color: null };
 /** "Prerelease, Fri, Jan 29 – Thu, Feb 4" after the title: an event button's accessible label. */
 const eventLabel = e => `${e.title}, ${KINDS[e.kind]?.one || e.kind}, ${eventRange(e)}`;
 /** "Secret Lair drop · Mon, Nov 30 · 12:00 PM EST · Las Vegas": time in the viewer's zone, city for a MagicCon. */
 const eventMeta = e => [KINDS[e.kind]?.one, eventRange(e), eventTime(e), e.city].filter(Boolean).join(' · ');
 let setOf = {};
 const faIcon = name => `<wa-icon name="${name}" aria-hidden="true"></wa-icon>`;
-const eventIcon = e => (e.kind === 'release' && setOf[e.set] ? symbol(setOf[e.set], 'ev-sym') : faIcon(KINDS[e.kind]?.icon || 'calendar-day'));
+const eventIcon = e => (e.kind === 'prism' ? symbol(PRISM_MARK, 'ev-sym') : e.kind === 'release' && setOf[e.set] ? symbol(setOf[e.set], 'ev-sym') : faIcon(KINDS[e.kind]?.icon || 'calendar-day'));
 const eventLink = e => `<a class="cal-ext" href="${escapeHtml(e.url)}" target="_blank" rel="noopener">${KINDS[e.kind]?.link || 'Set Details'} ${faIcon('arrow-up-right-from-square')}</a>`;
 
 function renderHero(cal) {
