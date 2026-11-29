@@ -3,7 +3,7 @@
  * Handles localStorage persistence with Supabase sync when authenticated
  */
 
-import { DEFAULT_COLORS, processCards } from './processor.js';
+import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
 import { removalKey, unsplitWithRemovals } from './swap.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
@@ -712,6 +712,33 @@ function repairMergedStructure(prism, sides) {
     // The merge's rows are the sides' own objects: the Unsplit closes rows in place.
     if (next === prism) next = { ...prism, removedCards: prism.removedCards.map(row => ({ ...row })) };
     next = unsplitWithRemovals(next, group.id, processCards(asPainted(next, sides, group.id)));
+  }
+  return separateSharedSlots(next);
+}
+
+// #505: two devices that each took the next free slot offline merge both
+// occupants onto it. The one that took it first (a variant took it when its
+// group split) keeps it, the other moves to the next free slot on its side.
+function separateSharedSlots(prism) {
+  const groups = new Map(prism.splitGroups.map(group => [group.id, group]));
+  const claimedAt = deck => Math.max(getTimestampMs(deck.createdAt), getTimestampMs(groups.get(deck.splitGroupId)?.createdAt));
+  const occupants = [
+    ...prism.decks.filter(deck => typeof deck.stripePosition === 'number' && !isDotVariant(deck, prism))
+      .map(deck => ({ item: deck, slot: deck.stripePosition, at: claimedAt(deck), isGroup: false })),
+    ...prism.splitGroups.map(group => ({ item: group, slot: group.sideAPosition, at: getTimestampMs(group.createdAt), isGroup: true }))
+  ].sort((a, b) => a.at - b.at || (a.item.id < b.item.id ? -1 : 1));
+
+  let next = prism;
+  const held = new Set();
+  for (const { item, slot, isGroup } of occupants) {
+    if (!held.has(slot)) { held.add(slot); continue; }
+    const to = item.splitGroupId ? getNextVariantPosition(next) : getNextStripePosition(next, slot > 24 ? 'b' : 'a');
+    if (to === null) continue; // all 48 slots taken: nowhere to move it
+    const moved = { ...item, updatedAt: stampAfter(new Date().toISOString(), item.updatedAt) };
+    next = isGroup
+      ? { ...next, splitGroups: next.splitGroups.map(group => group.id === item.id ? { ...moved, sideAPosition: to } : group) }
+      : { ...next, decks: next.decks.map(deck => deck.id === item.id ? { ...moved, stripePosition: to } : deck) };
+    showToast(`Two devices put a deck on ${formatSlotLabel(slot)}, so "${item.name}" moved to ${formatSlotLabel(to)}. Check any sleeves you marked for it.`, 'warning', 'triangle-exclamation');
   }
   return next;
 }

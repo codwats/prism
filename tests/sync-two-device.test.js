@@ -109,11 +109,11 @@ async function seed({ marked = [], split = 0 } = {}) {
 // Slot invariants a merge must keep: one occupant per Side A slot, and no
 // split group left with a single variant (removeSplitChild unsplits at 1).
 function assertStructure(p) {
-	const sideA = [
-		...p.decks.filter((d) => !d.splitGroupId).map((d) => d.stripePosition),
+	const slots = [
+		...p.decks.filter((d) => !P.isDotVariant(d, p)).map((d) => d.stripePosition),
 		...p.splitGroups.map((g) => g.sideAPosition),
 	];
-	assert.equal(new Set(sideA).size, sideA.length, `two occupants share a Side A slot: ${sideA}`);
+	assert.equal(new Set(slots).size, slots.length, `two occupants share a slot: ${slots}`);
 	for (const g of p.splitGroups) {
 		assert.ok(g.childDeckIds.length >= 2, `split group "${g.name}" was left with ${g.childDeckIds.length} variant`);
 	}
@@ -169,7 +169,7 @@ test('a deck added on each device while offline keeps both decks', async () => {
 	await on('A', T(15), () => assert.deepEqual(prism().decks.map((d) => d.name).sort(), ['Alpha', 'Beta', 'Delta', 'Gamma']));
 });
 
-test('decks added on each device while offline get different slots', { skip: '#505' }, async () => {
+test('decks added on each device while offline get different slots', async () => {
 	await seed();
 	await on('A', T(10), () => addDeck('Gamma', [card('Gamma Card')]));
 	await on('B', T(11), () => addDeck('Delta', [card('Delta Card')]));
@@ -177,8 +177,31 @@ test('decks added on each device while offline get different slots', { skip: '#5
 	await on('B', T(13), sync);
 	await on('A', T(14), load);
 
-	// Both took slot 3, the next free one on each device.
-	await on('A', T(15), () => assertStructure(prism()));
+	// Both took slot 3, the next free one on each device. The deck added first keeps it.
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => {
+			assertStructure(prism());
+			assert.equal(deck(prism(), 'Gamma').stripePosition, 3, name);
+			assert.equal(deck(prism(), 'Delta').stripePosition, 4, name);
+		});
+	}
+});
+
+test('decks split on each device while offline get different variant slots', async () => {
+	await seed();
+	// Each device gives its first variant slot 48, the far end of Side B.
+	await on('A', T(10), () => S.savePrism(P.splitDeck(prism(), deck(prism(), 'Alpha').id, 2)));
+	await on('B', T(11), () => S.savePrism(P.splitDeck(prism(), deck(prism(), 'Beta').id, 2)));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => {
+			assertStructure(prism());
+			assert.deepEqual(prism().decks.filter((d) => d.name.startsWith('Alpha')).map((d) => d.stripePosition).sort(), [47, 48], name);
+		});
+	}
 });
 
 test('a PRISM rename on one device survives a later mark on the other', async () => {
