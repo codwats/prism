@@ -35,6 +35,7 @@ import {
   keepSeparateSleeves,
   openRemovals,
   closeRemoval,
+  removalKey,
 } from "../modules/swap.js";
 import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
 import { trackEvent } from "../modules/supabase-client.js";
@@ -210,11 +211,11 @@ export function handleMarkToggle(event) {
 // Removed cards
 // ============================================================================
 
-export function handleClearRemoved(cardName, deckId) {
+export function handleClearRemoved(cardName, key) {
   if (!state.currentPrism || !state.currentPrism.removedCards) return;
 
   openRemovals(state.currentPrism)
-    .filter((rc) => rc.cardName.toLowerCase() === cardName.toLowerCase() && rc.deckId === deckId)
+    .filter((rc) => removalKey(rc) === key)
     .forEach(closeRemoval); // close, never drop (#501)
 
   state.currentPrism.updatedAt = new Date().toISOString();

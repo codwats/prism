@@ -110,6 +110,9 @@ test('a card leaving the only variant that held it lists the parent stripe too',
 	const prism = group([[card('Sol Ring')], [card('Opt')]]);
 	const next = swap(prism, 'Sol Ring', 'Island', ['G1']);
 	assert.deepEqual(solMarks(next), [[1, '#AAAAAA', 1], [48, '#000001', 1]]);
+	// Two marks on one deck stay two rows through sync.
+	const merged = mergeRemovedCards(next.removedCards, structuredClone(next.removedCards));
+	assert.deepEqual(solMarks({ removedCards: merged }), [[1, '#AAAAAA', 1], [48, '#000001', 1]]);
 });
 
 test('a card leaving every variant that held it (some, not all) lists the parent stripe too', () => {
@@ -173,7 +176,7 @@ test('a card leaving every variant that shared it lists the parent stripe once, 
 // Unsplit then edit (lead 2 from #415)
 // ---------------------------------------------------------------------------
 
-test('after Unsplit, the kept deck dropping the card keeps its old child stripe listed', { skip: '#510' }, async () => {
+test('after Unsplit, the kept deck dropping the card keeps its old child stripe listed', async () => {
 	state.currentPrism = group([[card('Sol Ring'), card('Opt')], [card('Opt')]]);
 	handleUnsplit('G');
 	// G1 is now standalone at slot 1 in #AAAAAA; its old Side B stripe at 48 is stale.
