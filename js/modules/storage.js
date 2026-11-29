@@ -360,7 +360,8 @@ function rebasePrism(base, mine, theirs) {
     }
   }
   next.splitGroups = normalizeSplitGroups(next, next.splitGroups, next.decks);
-  return next;
+  // Split edits on the page and in storage can apply in half here too (#504).
+  return repairMergedStructure(next, [mine, theirs]);
 }
 
 function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
@@ -710,6 +711,7 @@ function asPainted(prism, sides, groupId) {
  * local and cloud versions the merge read.
  */
 function repairMergedStructure(prism, sides) {
+  prism = restoreOrphanedGroups(prism, sides);
   let next = prism;
   for (const group of prism.splitGroups) {
     if (group.childDeckIds.length !== 1) continue;
@@ -724,6 +726,24 @@ function repairMergedStructure(prism, sides) {
     next = unsplitWithRemovals(next, group.id, processCards(asPainted(next, sides, group.id)), now);
   }
   return clearRestoredDeckRemovals(separateSharedSlots(next), sides);
+}
+
+// A variant edited on one side after the other side unsplit or deleted its
+// group still points at the group. The group comes back as a side last held
+// it, with the decks that point at it, so the loop above unsplits it when one
+// is left. A group no side holds leaves its decks standalone.
+function restoreOrphanedGroups(prism, sides) {
+  const live = new Set(prism.splitGroups.map(group => group.id));
+  const orphanIds = new Set(prism.decks.filter(deck => deck.splitGroupId && !live.has(deck.splitGroupId)).map(deck => deck.splitGroupId));
+  if (!orphanIds.size) return prism;
+  const splitGroups = [...prism.splitGroups];
+  let decks = prism.decks;
+  for (const id of orphanIds) {
+    const group = sides.flatMap(side => side.splitGroups || []).find(g => g.id === id);
+    if (group) splitGroups.push({ ...group, childDeckIds: decks.filter(deck => deck.splitGroupId === id).map(deck => deck.id) });
+    else decks = decks.map(deck => (deck.splitGroupId === id ? { ...deck, splitGroupId: null } : deck));
+  }
+  return { ...prism, decks, splitGroups };
 }
 
 // #507: a deck deleted on one side and edited later on the other comes back.

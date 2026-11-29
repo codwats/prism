@@ -10,7 +10,7 @@ import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert }
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
 const P = await import('../js/modules/processor.js');
-const { trackRemovedCard, removalMark, openRemovals, closeRemoval, applySwap, removalOpenCopies } = await import('../js/modules/swap.js');
+const { trackRemovedCard, removalMark, openRemovals, closeRemoval, applySwap, removalOpenCopies, unsplitWithRemovals } = await import('../js/modules/swap.js');
 const { planSleeveReuse, completeReuse } = await import('../js/modules/sleeve-reuse.js');
 const { queueSwap, removeSwap } = await import('../js/modules/swap-queue.js');
 const Tk = await import('../js/modules/tokens.js');
@@ -779,6 +779,30 @@ test('different variants removed on each device leave no one-variant group', asy
 	await on('A', T(14), load);
 
 	await on('A', T(15), () => assertStructure(prism()));
+});
+
+test('an Unsplit on A and a variant edit on B leave no deck pointing at the deleted group (#504 review)', async () => {
+	await seed({ split: 2 });
+	const [, dropped] = await on('A', T(2), () => prism().splitGroups[0].childDeckIds.map((cid) => prism().decks.find((d) => d.id === cid).name));
+	await on('A', T(10), () => S.savePrism(unsplitWithRemovals(prism(), prism().splitGroups[0].id)));
+	await on('B', T(11), () => editCards(dropped, [card('Sol Ring'), card('Alpha Card'), card('From B')]));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+
+	for (const name of ['A', 'B']) await on(name, T(15), () => assertStructure(prism()));
+});
+
+test('a variant deleted on a page opened before a sync leaves no one-variant group (#504 review, rebase)', async () => {
+	await seed({ split: 3 });
+	const variants = await on('A', T(2), () => prism().splitGroups[0].childDeckIds);
+	const held = await on('A', T(3), () => prism()); // the page's copy
+	await on('B', T(10), () => deleteDeck(deck(prism(), prism().decks.find((d) => d.id === variants[1]).name).name));
+	await on('B', T(11), sync);
+	await on('A', T(12), load); // storage drops variant 2; the page still shows it
+	await on('A', T(13), () => S.savePrism(P.removeSplitChild(held, variants[2])));
+
+	await on('A', T(14), () => assertStructure(prism()));
 });
 
 test('the Unsplit a merge leaves lists the marks it made stale on both devices', async () => {
