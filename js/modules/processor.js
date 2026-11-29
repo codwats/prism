@@ -1194,13 +1194,13 @@ export function addSplitToGroup(prism, groupId) {
  * Uses the first child's card list and the group's Side A position/color.
  * @param {Object} prism - The PRISM object
  * @param {string} groupId - The split group ID
+ * @param {string} [now] - Stamp for the kept deck and the PRISM
  * @returns {Object} Updated PRISM with the group removed and a standalone deck restored
  */
-export function unsplitGroup(prism, groupId) {
+export function unsplitGroup(prism, groupId, now = new Date().toISOString()) {
 	const group = (prism.splitGroups || []).find((g) => g.id === groupId);
 	if (!group) return prism;
 
-	const now = new Date().toISOString();
 	const childIds = new Set(group.childDeckIds);
 
 	// Convert first child back to standalone at the group's Side A position

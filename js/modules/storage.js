@@ -393,7 +393,7 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   stampChanged(nextPrism.tokenChoices, previousPrism?.tokenChoices, tokenChoiceKey, 'updatedAt');
   // A restored backup can hold a malformed row; mergeRemovedCards skips it, so skip it here too.
   stampChanged(nextPrism.removedCards?.filter(isRemovedCardRow), previousPrism?.removedCards?.filter(isRemovedCardRow),
-    removedCardKey, 'removedAt');
+    removalKey, 'removedAt');
   const previousDecks = new Map((previousPrism?.decks || []).map(deck => [deck.id, deck]));
   const previousGroups = new Map((previousPrism?.splitGroups || []).map(group => [group.id, group]));
   const deletedAt = nextPrism.updatedAt || new Date().toISOString();
@@ -709,9 +709,15 @@ function repairMergedStructure(prism, sides) {
   let next = prism;
   for (const group of prism.splitGroups) {
     if (group.childDeckIds.length !== 1) continue;
-    // The merge's rows are the sides' own objects: the Unsplit closes rows in place.
-    if (next === prism) next = { ...prism, removedCards: prism.removedCards.map(row => ({ ...row })) };
-    next = unsplitWithRemovals(next, group.id, processCards(asPainted(next, sides, group.id)));
+    if (next === prism) next = withOwnRemovalRows(prism);
+    // Stamped after the versions it replaces, whichever clock wrote them (#502).
+    const ids = new Set([group.id, ...group.childDeckIds]);
+    const now = [
+      next.updatedAt,
+      next.decks.find(deck => deck.id === group.childDeckIds[0])?.updatedAt,
+      ...next.removedCards.filter(row => ids.has(row.deckId)).map(row => row.removedAt)
+    ].reduce(stampAfter, new Date().toISOString());
+    next = unsplitWithRemovals(next, group.id, processCards(asPainted(next, sides, group.id)), now);
   }
   return clearRestoredDeckRemovals(separateSharedSlots(next), sides);
 }
@@ -724,10 +730,14 @@ function repairMergedStructure(prism, sides) {
 function clearRestoredDeckRemovals(prism, sides) {
   const restored = prism.decks.filter(deck => sides.some(side => !side.decks?.some(d => d.id === deck.id)));
   if (!restored.some(deck => prism.removedCards.some(row => row.deckId === deck.id))) return prism;
-  // The rows may be the sides' own objects: clearReturnedRemovals closes rows in place.
-  const next = { ...prism, removedCards: prism.removedCards.map(row => ({ ...row })) };
+  const next = withOwnRemovalRows(prism);
   for (const deck of restored) clearReturnedRemovals(next, deck);
   return next;
+}
+
+// The merge's rows may be the sides' own objects, and the repairs close rows in place.
+function withOwnRemovalRows(prism) {
+  return { ...prism, removedCards: prism.removedCards.map(row => ({ ...row })) };
 }
 
 // #505: two devices that each took the next free slot offline merge both
@@ -1366,7 +1376,6 @@ function mergeMarks(local, cloud) {
  * When both contain the same entry, keep the one with the later removedAt.
  */
 const isRemovedCardRow = (row) => typeof row?.cardName === 'string' && row.cardName !== '';
-const removedCardKey = removalKey;
 
 export function mergeRemovedCards(localArr, cloudArr) {
   const map = new Map();
@@ -1376,13 +1385,13 @@ export function mergeRemovedCards(localArr, cloudArr) {
   // prism merge for the session.
   for (const entry of localArr) {
     if (!isRemovedCardRow(entry)) continue;
-    const key = removedCardKey(entry);
+    const key = removalKey(entry);
     map.set(key, entry);
   }
 
   for (const entry of cloudArr) {
     if (!isRemovedCardRow(entry)) continue;
-    const key = removedCardKey(entry);
+    const key = removalKey(entry);
     const existing = map.get(key);
     if (!existing) {
       map.set(key, entry);

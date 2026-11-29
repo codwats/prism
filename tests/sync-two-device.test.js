@@ -788,6 +788,32 @@ test('the Unsplit a merge leaves lists the marks it made stale on both devices',
 	}
 });
 
+// #502 rule for the repair: B's clock runs an hour fast, so A's Unsplit must
+// stamp the kept deck after B's edit of it, or B keeps its variant version.
+test('clock skew: the Unsplit a merge makes on the device whose clock is behind reaches the other device', async () => {
+	await seed({ split: 3 });
+	const variants = await on('A', T(2), () => prism().splitGroups[0].childDeckIds.map((cid) => prism().decks.find((d) => d.id === cid).name));
+	await on('B', T(65), () => { // real T(5)
+		editCards(variants[0], [card('Sol Ring'), card('Alpha Card'), card('From B')]);
+		deleteDeck(variants[1]);
+	});
+	await on('B', T(66), sync);
+	await on('A', T(10), () => deleteDeck(variants[2]));
+	await on('A', T(11), sync);
+	await on('B', T(72), load); // real T(12)
+
+	const kept = (name) => on(name, T(13), () => {
+		const p = prism();
+		assertStructure(p);
+		assert.equal(p.splitGroups.length, 0, `${name}: the group is still there`);
+		const d = p.decks.find((x) => cardNames(x).includes('From B'));
+		return { name: d.name, slot: d.stripePosition, cards: cardNames(d), removed: openRemovals(p).length };
+	});
+	const a = await kept('A');
+	assert.deepEqual(await kept('B'), a);
+	assert.equal(a.slot, 1);
+});
+
 test('a variant edited on B after A removed it comes back into the group', async () => {
 	await seed({ split: 3 });
 	const variants = await on('A', T(2), () => prism().splitGroups[0].childDeckIds.map((cid) => prism().decks.find((d) => d.id === cid).name));

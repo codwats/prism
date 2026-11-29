@@ -279,7 +279,7 @@ export function unsplitWithRemovals(prism, groupId, before = processCards(prism)
     const deck = prism.decks.find((d) => d.id === id);
     if (deck) trackDeckRemoval(prism, deck, before, now);
   }
-  const next = unsplitGroup(prism, groupId);
+  const next = unsplitGroup(prism, groupId, now);
   trackStaleChildMarks(next, before, now);
   return next;
 }
