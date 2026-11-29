@@ -38,6 +38,7 @@ import {
   removalOpenCopies,
   closeRemoval,
   removalKey,
+  getRemovalStripePosition,
 } from "../modules/swap.js";
 import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
 import { trackEvent } from "../modules/supabase-client.js";
@@ -94,8 +95,16 @@ export function unmarkCardsWithNewStripes(before, stillPainted) {
   return unmarkCardsWithNewStripesIn(state.currentPrism, before, stillPainted);
 }
 
-export function autoClearRemovedCards(newCards) {
-  if (!state.currentPrism?.removedCards?.length || !newCards?.length) return 0;
+// Closes open rows of the saved deck whose card is back (#545: never another
+// deck's), plus rows of a deleted deck whose slot and color this deck now paints.
+export function autoClearRemovedCards(deck) {
+  const prism = state.currentPrism;
+  const newCards = deck?.cards;
+  if (!prism?.removedCards?.length || !newCards?.length) return 0;
+  const liveIds = new Set(prism.decks.map((d) => d.id));
+  const position = getRemovalStripePosition(prism, deck);
+  const ownsRow = (rc) => rc.deckId === deck.id
+    || (!liveIds.has(rc.deckId) && rc.stripePosition === position && rc.deckColor === deck.color);
 
   // normalizeCardName (not bare toLowerCase) so printing suffixes, back faces
   // and stray whitespace match the same way processCards dedups cards.
@@ -104,7 +113,8 @@ export function autoClearRemovedCards(newCards) {
   );
 
   let cleared = 0;
-  for (const rc of openRemovals(state.currentPrism)) {
+  for (const rc of openRemovals(prism)) {
+    if (!ownsRow(rc)) continue;
     const newCard = newByName.get(normalizeCardName(rc.cardName));
     if (!newCard) continue; // still absent — keep the row
     // Never left (#423), or a group's parent stripe (#509): trackStaleChildMarks closes it
@@ -415,11 +425,11 @@ export async function handleEditConfirm() {
   if (cardsChanged) deck.cardsUpdatedAt = now;
 
   // A card back in this deck whose stale mark is still on the sleeve keeps
-  // its done state (#307); the name-only auto-clear takes the rest.
+  // its done state (#307); the auto-clear takes this deck's rest.
   const stillPainted = clearReturnedRemovals(state.currentPrism, deck);
   // A partial return (#511) keeps its row open: not cleared.
   const autoClearedCount = stillPainted.filter((r) => removalOpenCopies(r) === 0).length
-    + autoClearRemovedCards(parseResult.cards);
+    + autoClearRemovedCards(deck);
 
   const stalePainted = trackStaleChildMarks(state.currentPrism, beforeCards, now);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);

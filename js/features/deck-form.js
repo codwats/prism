@@ -526,7 +526,7 @@ export async function handleDeckSubmit(e) {
     const unmarkedCount = unmarkedKeys.length;
 
     // Auto-clear any removed cards that are now back
-    const autoClearedCount = autoClearRemovedCards(parseResult.cards);
+    const autoClearedCount = autoClearRemovedCards(deck);
 
     savePrism(state.currentPrism);
 
