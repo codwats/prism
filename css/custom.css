@@ -938,15 +938,17 @@ wa-page[view='desktop'] [data-toggle-nav] {
   display: none;
 }
 
-/* Narrow phones (#535): Format buttons share one row evenly; URL input shrinks with its container */
+/* Narrow phones (#535): Format buttons share one row evenly, or stack full width when
+   their labels can't fit side by side; URL input shrinks with its container */
 #deck-format::part(form-control-input),
 #deck-format::part(base) {
   display: flex;
+  flex-wrap: wrap;
   width: 100%;
 }
 #deck-format wa-radio {
   flex: 1 1 0;
-  min-width: 0;
+  min-width: max-content;
 }
 #deck-form #deck-url {
   min-width: 0;
