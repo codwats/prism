@@ -167,10 +167,17 @@ function trackStaleParentStripes(prism, before, after, now) {
   const stillPainted = [];
   for (const rc of openRemovals(prism)) {
     if (!rc.parentStripe) continue;
-    if ((tallyMarks([findCard(after, rc.cardName)]).get(parentStripeId(rc)) || 0) < rc.previousQuantity) continue;
+    const needed = tallyMarks([findCard(after, rc.cardName)]).get(parentStripeId(rc)) || 0;
     // As clearReturnedRemovals: a partly cleared or Sleeve-swapped row's mark isn't on every copy.
-    if (!rc.clearedQuantity && !rc.sleeveSwappedQuantity) stillPainted.push({ ...rc });
-    closeRemoval(rc);
+    const painted = !rc.clearedQuantity && !rc.sleeveSwappedQuantity;
+    if (needed >= rc.previousQuantity) {
+      if (painted) stillPainted.push({ ...rc });
+      closeRemoval(rc);
+    } else if (painted && needed > (rc.newQuantity ?? 0)) {
+      // A partial return (#511): the copies back go in stale sleeves.
+      rc.newQuantity = needed;
+      stillPainted.push({ ...rc });
+    }
   }
   return stillPainted;
 }
@@ -244,10 +251,12 @@ export function markTallies(prism) {
   return new Map(processCards(prism).map((c) => [c.name, tallyMarks([c])]));
 }
 
-// Stale-mark rows for cards back in the deck they left, at their full
-// quantity, with the deck still in the slot and color the row recorded: that
-// mark is still on the sleeve and valid again (#307). Closes the rows (#501)
-// and returns them.
+// Stale-mark rows for cards back in the deck they left, with the deck still
+// in the slot and color the row recorded: that mark is still on the sleeve
+// and valid again (#307). A full return closes the row (#501); a partial one
+// (#511) raises newQuantity to the copies back, so the returned copies go in
+// stale sleeves, as Sleeve reuse counts them. Returns copies of the rows with
+// `returnedCopies`, for unmarkCardsWithNewStripes and the Swap summary.
 export function clearReturnedRemovals(prism, deck) {
   const quantities = new Map(markingCards(deck.cards).map((c) => [normalizeCardName(c.name), c.quantity]));
   const position = getRemovalStripePosition(prism, deck);
@@ -265,15 +274,47 @@ export function clearReturnedRemovals(prism, deck) {
       && !rc.stillInDeck
       && !rc.clearedQuantity
       && !rc.sleeveSwappedQuantity
-      && quantity != null
-      && quantity >= (rc.previousQuantity || 1)
+      && quantity > (rc.newQuantity ?? 0)
       && rc.stripePosition === position
       && rc.deckColor === deck.color;
     if (!back) continue;
-    cleared.push(rc);
-    closeRemoval(rc);
+    const returnedCopies = Math.min(quantity, rc.previousQuantity ?? 1) - (rc.newQuantity ?? 0);
+    if (quantity >= (rc.previousQuantity ?? 1)) closeRemoval(rc);
+    else rc.newQuantity = quantity;
+    cleared.push({ ...rc, returnedCopies });
   }
   return cleared;
+}
+
+// Marks on `card` needed on more copies than are painted: `painted` tallies
+// the marks before (markTallies), plus the stillPainted rows' marks. Each as
+// { stripe, copies } with the copies short of paint.
+function gainedMarks(card, painted, stillPainted) {
+  const marks = new Map(); // markId -> { copies, stripe }
+  for (const batch of card?.batches || []) {
+    for (const s of batch.stripes) {
+      if (s.markType === 'membership') continue;
+      const mark = marks.get(markId(s)) || { copies: 0, stripe: s };
+      mark.copies += batch.copyCount;
+      marks.set(markId(s), mark);
+    }
+  }
+  const gained = [];
+  for (const [id, { copies, stripe }] of marks) {
+    // A returned row accounts for its deck's own mark and, for a split
+    // variant, the parent stripe of the group as it was painted. A
+    // parent-stripe row (#509) accounts for that physical mark.
+    const rows = stillPainted.filter((r) => sameName(r.cardName, card.name) && (r.parentStripe
+      ? parentStripeId(r) === id
+      : stripe.deckId
+      ? r.deckId === stripe.deckId
+      : r.splitGroup?.id === stripe.groupId
+        && r.splitGroup.sideAPosition === stripe.position
+        && r.splitGroup.sideAColor === stripe.color));
+    const short = copies - Math.max(painted?.get(id) || 0, ...rows.map((r) => r.previousQuantity || 1));
+    if (short > 0) gained.push({ stripe, copies: short });
+  }
+  return gained;
 }
 
 // Retire Done on cards an edit gave paint work (#422): a mark is needed on more
@@ -287,30 +328,7 @@ export function unmarkCardsWithNewStripes(prism, before, stillPainted = []) {
   if (!prism?.markedCards?.length) return [];
   const gained = new Map(); // card name -> deck names of the marks that gained copies
   for (const card of processCards(prism)) {
-    const marks = new Map(); // markId -> { copies, stripe }
-    for (const batch of card.batches) {
-      for (const s of batch.stripes) {
-        if (s.markType === 'membership') continue;
-        const mark = marks.get(markId(s)) || { copies: 0, stripe: s };
-        mark.copies += batch.copyCount;
-        marks.set(markId(s), mark);
-      }
-    }
-    const deckNames = new Set();
-    for (const [id, { copies, stripe }] of marks) {
-      // A returned row accounts for its deck's own mark and, for a split
-      // variant, the parent stripe of the group as it was painted. A
-      // parent-stripe row (#509) accounts for that physical mark.
-      const rows = stillPainted.filter((r) => sameName(r.cardName, card.name) && (r.parentStripe
-        ? parentStripeId(r) === id
-        : stripe.deckId
-        ? r.deckId === stripe.deckId
-        : r.splitGroup?.id === stripe.groupId
-          && r.splitGroup.sideAPosition === stripe.position
-          && r.splitGroup.sideAColor === stripe.color));
-      const painted = Math.max(before.get(card.name)?.get(id) || 0, ...rows.map((r) => r.previousQuantity || 1));
-      if (copies > painted) deckNames.add(stripe.deckName);
-    }
+    const deckNames = new Set(gainedMarks(card, before.get(card.name), stillPainted).map((m) => m.stripe.deckName));
     if (deckNames.size) gained.set(card.name, deckNames);
   }
   const unmarkedKeys = [];
@@ -480,6 +498,8 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   const unmarkedKeys = unmarkCardsWithNewStripes(next, beforeTallies, [...returned, ...stalePainted]);
 
   const after = processCards(next);
+  // A returned copy is one already owned.
+  const returnedCopies = returned.reduce((n, r) => n + r.returnedCopies, 0);
   const outgoingAfter = findCard(after, outgoing);
   const incomingAfter = findCard(after, incoming);
 
@@ -522,17 +542,20 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   const cost = sleeveBatch
     ? diffMarks(tallyMarks([outgoingBefore, incomingBefore]), tallyMarks([outgoingAfter, incomingAfter]))
     : [[outgoingBefore, outgoingAfter], [incomingBefore, incomingAfter]]
-      .map(([b, a]) => diffMarks(tallyMarks([b]), tallyMarks([a])))
+      .map(([b, a]) => ({
+        ...diffMarks(tallyMarks([b]), tallyMarks([a])),
+        // A returned stale mark is already painted (#511): only the rest are added.
+        add: gainedMarks(a, tallyMarks([b]), [...returned, ...stalePainted]).reduce((n, m) => n + m.copies, 0),
+      }))
       .reduce((s, d) => ({ add: s.add + d.add, stale: s.stale + d.stale }));
 
   return {
     prism: next,
     summary: {
       sleeveSwap: !!sleeveBatch,
-      // A returned stale mark is already painted, on a copy already owned.
-      marksToAdd: Math.max(0, cost.add - returned.length),
+      marksToAdd: cost.add,
       staleMarks: cost.stale,
-      copiesToBuy: Math.max(0, (incomingAfter?.totalQuantity || 0) - (incomingBefore?.totalQuantity || 0) - returned.length),
+      copiesToBuy: Math.max(0, (incomingAfter?.totalQuantity || 0) - (incomingBefore?.totalQuantity || 0) - returnedCopies),
       unmarkedKeys,
       carriedKey,
     },

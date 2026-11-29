@@ -34,6 +34,7 @@ import {
   trackStaleChildMarks,
   keepSeparateSleeves,
   openRemovals,
+  removalOpenCopies,
   closeRemoval,
   removalKey,
 } from "../modules/swap.js";
@@ -415,7 +416,9 @@ export async function handleEditConfirm() {
   // A card back in this deck whose stale mark is still on the sleeve keeps
   // its done state (#307); the name-only auto-clear takes the rest.
   const stillPainted = clearReturnedRemovals(state.currentPrism, deck);
-  const autoClearedCount = stillPainted.length + autoClearRemovedCards(parseResult.cards);
+  // A partial return (#511) keeps its row open: not cleared.
+  const autoClearedCount = stillPainted.filter((r) => removalOpenCopies(r) === 0).length
+    + autoClearRemovedCards(parseResult.cards);
 
   const stalePainted = trackStaleChildMarks(state.currentPrism, beforeCards, now);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
