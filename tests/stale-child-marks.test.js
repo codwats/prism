@@ -134,7 +134,7 @@ test('a stillInDeck row survives a later edit of the same deck', () => {
 	const edited = swap(shared, 'Opt', 'Island', ['G1']); // runs clearReturnedRemovals on G1
 	assert.deepEqual(solRows(edited).map((r) => r.deckId), ['G1', 'G2']);
 	state.currentPrism = edited;
-	assert.equal(autoClearRemovedCards(edited.decks[0].cards), 0);
+	assert.equal(autoClearRemovedCards(edited.decks[0]), 0);
 	assert.equal(solRows(state.currentPrism).length, 2);
 });
 
@@ -210,5 +210,55 @@ test('Unsplit lists the survivor\'s stale child marks and the cards of the varia
 	state.currentPrism = group([[card('Sol Ring'), card('Opt')], [card('Opt'), card('Island')], [card('Opt')]]);
 	handleUnsplit('G');
 	const rows = openRemovals(state.currentPrism).map((r) => [r.cardName, r.deckId, r.stripePosition, !!r.stillInDeck]);
-	assert.deepEqual(rows, [['Island', 'G2', 47, false], ['Sol Ring', 'G1', 48, true]]);
+	// Island's parent stripe (slot 1) is stale too: the kept deck at slot 1 doesn't run it (#509).
+	assert.deepEqual(rows, [['Island', 'G2', 47, false], ['Sol Ring', 'G1', 48, true], ['Island', 'G', 1, false]]);
+});
+
+// #545: the auto-clear closes only rows of the deck being saved (or of a deleted
+// deck whose slot and color the saved deck now paints), never another deck's.
+function twoDecks() {
+	const prism = createPrism('T');
+	prism.decks = [
+		createDeck({ id: 'A', name: 'A', bracket: 3, color: '#000001', stripePosition: 1, cards: [card('Sol Ring')] }),
+		createDeck({ id: 'B', name: 'B', bracket: 3, color: '#000002', stripePosition: 2, cards: [card('Sol Ring')] }),
+	];
+	return prism;
+}
+
+test('#545: saving another deck that runs the card keeps the open row', () => {
+	const cut = swap(twoDecks(), 'Sol Ring', 'Opt', ['A']);
+	assert.deepEqual(solRows(cut).map((r) => r.deckId), ['A']);
+	state.currentPrism = cut;
+	assert.equal(autoClearRemovedCards(cut.decks.find((d) => d.id === 'B')), 0);
+	assert.deepEqual(solRows(state.currentPrism).map((r) => r.deckId), ['A']);
+});
+
+test('#545: a new deck at another slot keeps a deleted deck\'s open row; one at its slot and color closes it', () => {
+	const cut = swap(twoDecks(), 'Sol Ring', 'Opt', ['A']);
+	cut.decks = cut.decks.filter((d) => d.id !== 'A'); // A deleted, its row still open
+	state.currentPrism = cut;
+	const elsewhere = createDeck({ id: 'C', name: 'C', bracket: 3, color: '#000003', stripePosition: 3, cards: [card('Sol Ring')] });
+	assert.equal(autoClearRemovedCards(elsewhere), 0);
+	assert.equal(solRows(state.currentPrism).length, 1);
+	const samePlace = createDeck({ id: 'D', name: 'D', bracket: 3, color: '#000001', stripePosition: 1, cards: [card('Sol Ring')] });
+	assert.equal(autoClearRemovedCards(samePlace), 1);
+	assert.equal(solRows(state.currentPrism).length, 0);
+});
+
+test('#545: the saved deck\'s own row with copies cleared still closes once the card is back', () => {
+	const cut = swap(twoDecks(), 'Sol Ring', 'Opt', ['A']);
+	Object.assign(solRows(cut)[0], { previousQuantity: 2, clearedQuantity: 1 }); // 1 of 2 copies cleared: clearReturnedRemovals skips it
+	state.currentPrism = cut;
+	const back = { ...cut.decks.find((d) => d.id === 'A'), cards: [card('Sol Ring', 2)] };
+	assert.equal(autoClearRemovedCards(back), 1);
+	assert.equal(solRows(state.currentPrism).length, 0);
+});
+
+test('a stale child mark folds in only the row for that mark; a cut copy painted another color keeps its row', () => {
+	const prism = group([[card('Sol Ring', 2), card('Opt', 2)], [card('Opt', 2)]]);
+	const cut = swap(prism, 'Sol Ring', 'Opt', ['G1']); // G1 row at 48, #000001
+	cut.decks.find((d) => d.id === 'G1').color = '#0000AA';
+	const shared = swap(cut, 'Opt', 'Sol Ring', ['G2']); // G1's child mark goes stale at the new color
+	assert.deepEqual(solRows(shared).filter((r) => r.deckId === 'G1').map((r) => [r.deckColor, !!r.stillInDeck, removalOpenCopies(r)]).sort(),
+		[['#000001', false, 1], ['#0000AA', true, 1]]);
 });

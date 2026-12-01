@@ -1,6 +1,6 @@
 // Two devices, one cloud (#416). Each device is its own localStorage; the cloud
 // is an in-memory stand-in for the Supabase tables storage.js reads and writes
-// (prisms, decks, deck_cards via replace_deck_cards, planned_swaps,
+// (prisms, decks, deck_cards via replace_deck_cards and its #513 stamp, planned_swaps,
 // token_choices), with the schema's cascades and no updated_at triggers. Each device's clock is the
 // mocked Date, so a scenario sets the time each action happens at, skew included.
 //
@@ -22,6 +22,15 @@ const tables = { prisms: new Map(), decks: new Map(), deck_cards: new Map(), pla
 const keyOf = (table, r) => (table === 'token_choices' ? `${r.prism_id}|${r.kind}|${r.oracle_id}|${r.deck_id}` : r.id);
 // Deck ids whose next replace_deck_cards call fails, as a dropped request would.
 export const failCardsOnce = new Set();
+// Deck id -> async fn run once just before that deck's next replace_deck_cards
+// applies, so a scenario can let another device save in between.
+export const beforeCardWrite = new Map();
+// Async fn run once just before the next upsert to `decks` applies, so a
+// scenario can let another device save between a sync's first read and its
+// deck write.
+export const beforeDeckUpsert = { fn: null };
+// RPC names the project lacks (schema not run): calls fail as PostgREST does.
+export const missingRpcs = new Set();
 
 function nest(row) {
 	const decks = [...tables.decks.values()]
@@ -51,7 +60,15 @@ function from(table) {
 	let action = 'select';
 	let rows = [];
 	let one = false;
+	let deckId = null;
 	const run = () => {
+		// deck_cards is kept per deck (as PRISM_SELECT nests it), so the
+		// fallback's DELETE + INSERT go by deck id.
+		if (table === 'deck_cards') {
+			if (action === 'delete') tables.deck_cards.delete(deckId);
+			else for (const r of rows) tables.deck_cards.set(r.deck_id, [...(tables.deck_cards.get(r.deck_id) || []), structuredClone(r)]);
+			return { data: null, error: null };
+		}
 		const match = () => [...tables[table].values()].filter((r) => filters.every((f) => f(r)));
 		if (action === 'upsert') {
 			for (const r of rows) tables[table].set(keyOf(table, r), { ...tables[table].get(keyOf(table, r)), ...structuredClone(r) });
@@ -67,23 +84,45 @@ function from(table) {
 	const q = {
 		select: () => q,
 		order: () => q,
-		eq: (col, val) => { filters.push((r) => r[col] === val); return q; },
+		eq: (col, val) => { if (col === 'deck_id') deckId = val; filters.push((r) => r[col] === val); return q; },
 		in: (col, vals) => { filters.push((r) => vals.includes(r[col])); return q; },
 		maybeSingle: () => { one = true; return q; },
 		upsert: (r) => { action = 'upsert'; rows = [].concat(r); return q; },
+		insert: (r) => { action = 'insert'; rows = [].concat(r); return q; },
 		delete: () => { action = 'delete'; return q; },
-		then: (ok, err) => Promise.resolve().then(run).then(ok, err),
+		then: (ok, err) => Promise.resolve().then(async () => {
+			if (table === 'decks' && action === 'upsert' && beforeDeckUpsert.fn) {
+				const hook = beforeDeckUpsert.fn;
+				beforeDeckUpsert.fn = null;
+				await hook();
+			}
+			return run();
+		}).then(ok, err),
 	};
 	return q;
 }
 
-function rpc(name, args) {
-	let result = { data: name === 'is_entitled' ? true : null, error: null };
-	if (name === 'replace_deck_cards') {
-		if (failCardsOnce.delete(args.p_deck_id)) result = { data: null, error: { message: 'network error' } };
-		else tables.deck_cards.set(args.p_deck_id, structuredClone(args.p_cards));
+async function replaceDeckCards(args) {
+	const hook = beforeCardWrite.get(args.p_deck_id);
+	beforeCardWrite.delete(args.p_deck_id);
+	await hook?.();
+	if (failCardsOnce.delete(args.p_deck_id)) return { data: null, error: { message: 'network error' } };
+	// #513: with p_updated_at, stamp the deck in the same write, and write
+	// nothing unless it still holds the staged updated_at.
+	if (args.p_updated_at) {
+		const deck = tables.decks.get(args.p_deck_id);
+		if (!deck || Date.parse(deck.updated_at) !== Date.parse(args.p_expected_updated_at)) return { data: false, error: null };
+		deck.updated_at = args.p_updated_at;
 	}
-	const p = Promise.resolve(result);
+	tables.deck_cards.set(args.p_deck_id, structuredClone(args.p_cards));
+	return { data: true, error: null };
+}
+
+function rpc(name, args) {
+	let p;
+	if (missingRpcs.has(name)) p = Promise.resolve({ data: null, error: { code: 'PGRST202', message: `Could not find the function public.${name}` } });
+	else if (name === 'replace_deck_cards') p = replaceDeckCards(args);
+	else p = Promise.resolve({ data: name === 'is_entitled' ? true : null, error: null });
 	p.abortSignal = () => p;
 	return p;
 }
@@ -104,7 +143,7 @@ globalThis.window = {
 	addEventListener: () => {},
 	removeEventListener: () => {},
 };
-globalThis.document = { head: { querySelector: () => null } };
+globalThis.document = { head: { querySelector: () => null }, querySelector: () => null };
 
 // Debounced syncs never fire on their own; a scenario syncs explicitly.
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-11-01T10:00:00.000Z') });
@@ -122,6 +161,8 @@ export function reset() {
 	stores.B.clear();
 	for (const t of Object.values(tables)) t.clear();
 	failCardsOnce.clear();
+	beforeCardWrite.clear();
+	missingRpcs.clear();
 	active = stores.A;
 }
 

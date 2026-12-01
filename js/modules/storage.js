@@ -3,8 +3,8 @@
  * Handles localStorage persistence with Supabase sync when authenticated
  */
 
-import { DEFAULT_COLORS } from './processor.js';
-import { normalizeCardName } from './parser.js';
+import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
+import { removalKey, unsplitWithRemovals, clearReturnedRemovals } from './swap.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
@@ -328,13 +328,22 @@ function rebaseByKey(base = [], mine = [], theirs = [], keyOf = item => item.id,
 function rebasePrism(base, mine, theirs) {
   const next = { ...theirs };
   // One record: its own timestamp decides, as in mergePrismVersions (newer wins, ties mine).
-  const dedicated = ['useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'];
-  if (dedicated.some(key => !same(mine[key], base[key])) &&
-      getTimestampMs(mine[dedicated[1]]) >= getTimestampMs(theirs[dedicated[1]])) {
-    for (const key of dedicated) next[key] = mine[key];
+  const ownTimed = [
+    ['useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'],
+    ['name', 'nameUpdatedAt'],
+  ];
+  for (const fields of ownTimed) {
+    if (!fields.some(key => !same(mine[key], base[key]))) continue;
+    if (!fields.some(key => !same(theirs[key], base[key]))) {
+      // Only mine changed: it wins, stamped after storage's so a clock behind still reads newer.
+      for (const key of fields) next[key] = mine[key];
+      next[fields[1]] = stampAfter(mine[fields[1]], theirs[fields[1]]);
+    } else if (getTimestampMs(mine[fields[1]]) >= getTimestampMs(theirs[fields[1]])) {
+      for (const key of fields) next[key] = mine[key];
+    }
   }
   for (const key of new Set([...Object.keys(base), ...Object.keys(mine)])) {
-    if (dedicated.includes(key) || same(mine[key], base[key])) continue;
+    if (ownTimed.flat().includes(key) || same(mine[key], base[key])) continue;
     if (key === 'decks' || key === 'splitGroups' || key === 'plannedSwaps') {
       next[key] = rebaseByKey(base[key], mine[key], theirs[key], undefined, key !== 'plannedSwaps');
     } else if (key === 'markedCards') {
@@ -351,7 +360,8 @@ function rebasePrism(base, mine, theirs) {
     }
   }
   next.splitGroups = normalizeSplitGroups(next, next.splitGroups, next.decks);
-  return next;
+  // Split edits on the page and in storage can apply in half here too (#504).
+  return repairMergedStructure(next, [mine, theirs]);
 }
 
 function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
@@ -377,7 +387,7 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
     }
   };
   const byId = item => item.id;
-  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt']) {
+  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt', 'nameUpdatedAt']) {
     if (previousPrism && nextPrism[field] && nextPrism[field] !== previousPrism[field]) {
       nextPrism[field] = stampAfter(nextPrism[field], previousPrism[field]);
     }
@@ -388,7 +398,7 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   stampChanged(nextPrism.tokenChoices, previousPrism?.tokenChoices, tokenChoiceKey, 'updatedAt');
   // A restored backup can hold a malformed row; mergeRemovedCards skips it, so skip it here too.
   stampChanged(nextPrism.removedCards?.filter(isRemovedCardRow), previousPrism?.removedCards?.filter(isRemovedCardRow),
-    removedCardKey, 'removedAt');
+    removalKey, 'removedAt');
   const previousDecks = new Map((previousPrism?.decks || []).map(deck => [deck.id, deck]));
   const previousGroups = new Map((previousPrism?.splitGroups || []).map(group => [group.id, group]));
   const deletedAt = nextPrism.updatedAt || new Date().toISOString();
@@ -500,6 +510,7 @@ function buildPrismFromRow(prism) {
     markTimes: prism.mark_times || {},
     useDedicatedCommanderCopies: prism.use_dedicated_commander_copies || false,
     useDedicatedCommanderCopiesUpdatedAt: prism.use_dedicated_commander_copies_updated_at || null,
+    nameUpdatedAt: prism.name_updated_at || null,
     removedCards: prism.removed_cards || [],
     plannedSwaps: (prism.planned_swaps || []).map(swap => ({
       id: swap.id,
@@ -603,27 +614,25 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     ? localPrism
     : cloudPrism;
 
-  const mergedDecks = mergeEntityCollection({
+  const splitGroups = mergeEntityCollection({
+    localItems: localPrism.splitGroups || [],
+    cloudItems: cloudPrism.splitGroups || [],
+    baselineUpdatedAts: baseline.splitGroupUpdatedAts || {},
+    deletedLocally: baseline.deletedSplitGroups || {},
+    localFallback: localUpdatedAt,
+    cloudFallback: cloudUpdatedAt
+  });
+
+  const mergedDecks = rejoinSplitVariants(mergeEntityCollection({
     localItems: localPrism.decks || [],
     cloudItems: cloudPrism.decks || [],
     baselineUpdatedAts: baseline.deckUpdatedAts || {},
     deletedLocally: baseline.deletedDecks || {},
     localFallback: localUpdatedAt,
     cloudFallback: cloudUpdatedAt
-  }).sort((a, b) => a.stripePosition - b.stripePosition);
+  }), splitGroups, [localPrism, cloudPrism]).sort((a, b) => a.stripePosition - b.stripePosition);
 
-  const mergedSplitGroups = normalizeSplitGroups(
-    basePrism,
-    mergeEntityCollection({
-      localItems: localPrism.splitGroups || [],
-      cloudItems: cloudPrism.splitGroups || [],
-      baselineUpdatedAts: baseline.splitGroupUpdatedAts || {},
-      deletedLocally: baseline.deletedSplitGroups || {},
-      localFallback: localUpdatedAt,
-      cloudFallback: cloudUpdatedAt
-    }),
-    mergedDecks
-  );
+  const mergedSplitGroups = normalizeSplitGroups(basePrism, splitGroups, mergedDecks);
 
   const localMCTime = getTimestampMs(localPrism.markedCardsUpdatedAt);
   const cloudMCTime = getTimestampMs(cloudPrism.markedCardsUpdatedAt);
@@ -633,8 +642,11 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
   // a toggle made on another device (#145).
   const localDCTime = getTimestampMs(localPrism.useDedicatedCommanderCopiesUpdatedAt);
   const cloudDCTime = getTimestampMs(cloudPrism.useDedicatedCommanderCopiesUpdatedAt);
+  // The name too (#506). Neither side renamed since the field shipped: basePrism's, as before.
+  const nameSource = !localPrism.nameUpdatedAt && !cloudPrism.nameUpdatedAt ? basePrism
+    : getTimestampMs(localPrism.nameUpdatedAt) >= getTimestampMs(cloudPrism.nameUpdatedAt) ? localPrism : cloudPrism;
 
-  return {
+  return repairMergedStructure({
     ...basePrism,
     ...mergeMarks(localPrism, cloudPrism),
     markedCardsUpdatedAt: localMCTime >= cloudMCTime
@@ -646,6 +658,8 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     useDedicatedCommanderCopiesUpdatedAt: localDCTime >= cloudDCTime
       ? localPrism.useDedicatedCommanderCopiesUpdatedAt || null
       : cloudPrism.useDedicatedCommanderCopiesUpdatedAt || null,
+    name: nameSource.name,
+    nameUpdatedAt: nameSource.nameUpdatedAt || null,
     removedCards: mergeRemovedCards(
       localPrism.removedCards || [],
       cloudPrism.removedCards || []
@@ -657,7 +671,124 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     updatedAt: getTimestampMs(localUpdatedAt) >= getTimestampMs(cloudUpdatedAt)
       ? localUpdatedAt
       : cloudUpdatedAt
+  }, [localPrism, cloudPrism]);
+}
+
+// #504: a split on one device and an edit to that deck on the other merge the
+// deck standalone beside its group. A deck whose group kept other variants
+// rejoins it, at the slot, name and color the other side's variant has.
+function rejoinSplitVariants(decks, groups, sides) {
+  const groupIds = new Set(groups.map(group => group.id));
+  const live = new Set(decks.map(deck => deck.splitGroupId).filter(id => groupIds.has(id)));
+  return decks.map(deck => {
+    if (deck.splitGroupId) return deck;
+    const variant = sides.map(side => side.decks?.find(d => d.id === deck.id)).find(d => live.has(d?.splitGroupId));
+    if (!variant) return deck;
+    const { name, color, stripePosition, splitGroupId } = variant;
+    return { ...deck, name, color, stripePosition, splitGroupId };
+  });
+}
+
+// A split group as painted before a merge dropped some of its variants: with
+// every variant either side still holds, so its Unsplit lists their marks too.
+function asPainted(prism, sides, groupId) {
+  const kept = new Set(prism.decks.map(deck => deck.id));
+  const gone = uniqueById(sides.flatMap(side => side.decks || []).filter(deck => deck.splitGroupId === groupId && !kept.has(deck.id)));
+  return {
+    ...prism,
+    decks: [...prism.decks, ...gone],
+    splitGroups: prism.splitGroups.map(group => group.id === groupId
+      ? { ...group, childDeckIds: [...group.childDeckIds, ...gone.map(deck => deck.id)] }
+      : group)
   };
+}
+
+/**
+ * Post-merge structure repair (#504). A split group and its variants merge as
+ * separate records, so concurrent split edits can apply in half: a group the
+ * merge left with one variant is unsplit, as removeSplitChild does, through
+ * the Unsplit path, so Marks to Clear lists its stale marks. `sides` are the
+ * local and cloud versions the merge read.
+ */
+function repairMergedStructure(prism, sides) {
+  prism = restoreOrphanedGroups(prism, sides);
+  let next = prism;
+  for (const group of prism.splitGroups) {
+    if (group.childDeckIds.length !== 1) continue;
+    if (next === prism) next = withOwnRemovalRows(prism);
+    // Stamped after the versions it replaces, whichever clock wrote them (#502).
+    const ids = new Set([group.id, ...group.childDeckIds]);
+    const now = [
+      next.updatedAt,
+      next.decks.find(deck => deck.id === group.childDeckIds[0])?.updatedAt,
+      ...next.removedCards.filter(row => ids.has(row.deckId)).map(row => row.removedAt)
+    ].reduce(stampAfter, new Date().toISOString());
+    next = unsplitWithRemovals(next, group.id, processCards(asPainted(next, sides, group.id)), now);
+  }
+  return clearRestoredDeckRemovals(separateSharedSlots(next), sides);
+}
+
+// A variant edited on one side after the other side unsplit or deleted its
+// group still points at the group. The group comes back as a side last held
+// it, with the decks that point at it, so the loop above unsplits it when one
+// is left. A group no side holds leaves its decks standalone.
+function restoreOrphanedGroups(prism, sides) {
+  const live = new Set(prism.splitGroups.map(group => group.id));
+  const orphanIds = new Set(prism.decks.filter(deck => deck.splitGroupId && !live.has(deck.splitGroupId)).map(deck => deck.splitGroupId));
+  if (!orphanIds.size) return prism;
+  const splitGroups = [...prism.splitGroups];
+  let decks = prism.decks;
+  for (const id of orphanIds) {
+    const group = sides.flatMap(side => side.splitGroups || []).find(g => g.id === id);
+    if (group) splitGroups.push({ ...group, childDeckIds: decks.filter(deck => deck.splitGroupId === id).map(deck => deck.id) });
+    else decks = decks.map(deck => (deck.splitGroupId === id ? { ...deck, splitGroupId: null } : deck));
+  }
+  return { ...prism, decks, splitGroups };
+}
+
+// #507: a deck deleted on one side and edited later on the other comes back.
+// Its delete-time Marks to Clear rows are returns, as for a local edit: its
+// marks are still on the sleeves and needed again. Only decks a side lacks: an
+// open row on a deck both hold can be one clearReturnedRemovals must not close
+// (a Sleeve swap's incoming card goes in another sleeve).
+function clearRestoredDeckRemovals(prism, sides) {
+  const restored = prism.decks.filter(deck => sides.some(side => !side.decks?.some(d => d.id === deck.id)));
+  if (!restored.some(deck => prism.removedCards.some(row => row.deckId === deck.id))) return prism;
+  const next = withOwnRemovalRows(prism);
+  for (const deck of restored) clearReturnedRemovals(next, deck);
+  return next;
+}
+
+// The merge's rows may be the sides' own objects, and the repairs close rows in place.
+function withOwnRemovalRows(prism) {
+  return { ...prism, removedCards: prism.removedCards.map(row => ({ ...row })) };
+}
+
+// #505: two devices that each took the next free slot offline merge both
+// occupants onto it. The one that took it first (a variant took it when its
+// group split) keeps it, the other moves to the next free slot on its side.
+function separateSharedSlots(prism) {
+  const groups = new Map(prism.splitGroups.map(group => [group.id, group]));
+  const claimedAt = deck => Math.max(getTimestampMs(deck.createdAt), getTimestampMs(groups.get(deck.splitGroupId)?.createdAt));
+  const occupants = [
+    ...prism.decks.filter(deck => typeof deck.stripePosition === 'number' && !isDotVariant(deck, prism))
+      .map(deck => ({ item: deck, slot: deck.stripePosition, at: claimedAt(deck), isGroup: false })),
+    ...prism.splitGroups.map(group => ({ item: group, slot: group.sideAPosition, at: getTimestampMs(group.createdAt), isGroup: true }))
+  ].sort((a, b) => a.at - b.at || (a.item.id < b.item.id ? -1 : 1));
+
+  let next = prism;
+  const held = new Set();
+  for (const { item, slot, isGroup } of occupants) {
+    if (!held.has(slot)) { held.add(slot); continue; }
+    const to = item.splitGroupId ? getNextVariantPosition(next) : getNextStripePosition(next, slot > 24 ? 'b' : 'a');
+    if (to === null) continue; // all 48 slots taken: nowhere to move it
+    const moved = { ...item, updatedAt: stampAfter(new Date().toISOString(), item.updatedAt) };
+    next = isGroup
+      ? { ...next, splitGroups: next.splitGroups.map(group => group.id === item.id ? { ...moved, sideAPosition: to } : group) }
+      : { ...next, decks: next.decks.map(deck => deck.id === item.id ? { ...moved, stripePosition: to } : deck) };
+    showToast(`Two devices put a deck on ${formatSlotLabel(slot)}, so "${item.name}" moved to ${formatSlotLabel(to)}. Check any sleeves you marked for it.`, 'warning', 'triangle-exclamation');
+  }
+  return next;
 }
 
 const PRISM_SELECT = `
@@ -669,6 +800,7 @@ const PRISM_SELECT = `
   mark_times,
   use_dedicated_commander_copies,
   use_dedicated_commander_copies_updated_at,
+  name_updated_at,
   removed_cards,
   created_at,
   updated_at,
@@ -916,6 +1048,7 @@ async function savePrismToSupabase(prism) {
         mark_times: prism.markTimes || {},
         use_dedicated_commander_copies: prism.useDedicatedCommanderCopies || false,
         use_dedicated_commander_copies_updated_at: prism.useDedicatedCommanderCopiesUpdatedAt || null,
+        name_updated_at: prism.nameUpdatedAt || null,
         removed_cards: prism.removedCards || [],
         created_at: prism.createdAt || prismUpdatedAt,
         updated_at: prismUpdatedAt
@@ -968,10 +1101,22 @@ async function savePrismToSupabase(prism) {
     };
     const stagedUpdatedAt = deck => existingDeckMap.get(deck.id)?.updated_at || new Date(0).toISOString();
 
-    if ((prism.decks || []).length > 0) {
+    // An existing deck's row goes up without updated_at, so a save another
+    // device made since the read above keeps its stamp and the RPC's expected
+    // check below sees it. A new deck gets the epoch.
+    const stagedRows = [
+      (prism.decks || []).filter(deck => existingDeckMap.has(deck.id)).map(deck => {
+        const row = deckRow(deck, null);
+        delete row.updated_at;
+        return row;
+      }),
+      (prism.decks || []).filter(deck => !existingDeckMap.has(deck.id)).map(deck => deckRow(deck, stagedUpdatedAt(deck))),
+    ];
+    for (const rows of stagedRows) {
+      if (rows.length === 0) continue;
       const { error: decksUpsertError } = await supabase
         .from('decks')
-        .upsert((prism.decks || []).map(deck => deckRow(deck, stagedUpdatedAt(deck))), { onConflict: 'id' });
+        .upsert(rows, { onConflict: 'id' });
 
       if (decksUpsertError) {
         console.error('Error upserting decks to Supabase:', decksUpsertError);
@@ -979,7 +1124,9 @@ async function savePrismToSupabase(prism) {
       }
     }
 
-    // Replace all cards per deck atomically via RPC. Continue on per-deck failure
+    // Replace all cards per deck atomically via RPC, which stamps the deck's real
+    // updated_at in the same transaction and writes nothing if another device
+    // saved the deck since stage 1 (#513). Continue on per-deck failure
     // so a single failing deck doesn't leave all subsequent decks without cards.
     // If the RPC is missing from the project (schema migration not yet run),
     // fall back to a non-atomic DELETE + INSERT for the rest of this session.
@@ -992,7 +1139,7 @@ async function savePrismToSupabase(prism) {
       let cardError = null;
 
       if (!rpcUnavailable) {
-        const { error: replaceCardsError } = await supabase.rpc('replace_deck_cards', {
+        const { data: cardsSaved, error: replaceCardsError } = await supabase.rpc('replace_deck_cards', {
           p_deck_id: deck.id,
           p_cards: localCards.map(card => ({
             card_name: card.name,
@@ -1002,7 +1149,9 @@ async function savePrismToSupabase(prism) {
             sleeve: card.sleeve || null,
             is_sideboard: !!card.isSideboard
           })),
-          p_created_at: deckUpdatedAt
+          p_created_at: deckUpdatedAt,
+          p_updated_at: deckUpdatedAt,
+          p_expected_updated_at: stagedUpdatedAt(deck)
         });
 
         if (replaceCardsError) {
@@ -1012,6 +1161,9 @@ async function savePrismToSupabase(prism) {
           } else {
             cardError = replaceCardsError;
           }
+        } else if (cardsSaved === false) {
+          // The next sync merges the other device's version in and writes again.
+          cardError = { message: 'deck saved on another device during this save; retrying next sync' };
         }
       }
 
@@ -1023,11 +1175,13 @@ async function savePrismToSupabase(prism) {
         console.error('Error replacing cards for deck', deck.name, ':', cardError);
         anyCardFailed = true;
         // Continue rather than bailing — other decks should still be saved.
-      } else if (Date.parse(deckUpdatedAt) !== Date.parse(stagedUpdatedAt(deck))) {
+      } else if (rpcUnavailable && Date.parse(deckUpdatedAt) !== Date.parse(stagedUpdatedAt(deck))) {
         cardsSavedDecks.push(deckRow(deck, deckUpdatedAt));
       }
     }
 
+    // The fallback can't stamp inside its write: decks it saved get their real
+    // updated_at here, unconditionally (#513's race stays open on that path).
     if (cardsSavedDecks.length > 0) {
       const { error: stampError } = await supabase
         .from('decks')
@@ -1254,11 +1408,10 @@ function mergeMarks(local, cloud) {
 }
 
 /**
- * Merge removedCards arrays via union, deduplicated by (cardName, deckId).
+ * Merge removedCards arrays via union, deduplicated by removalKey (card, deck, mark).
  * When both contain the same entry, keep the one with the later removedAt.
  */
 const isRemovedCardRow = (row) => typeof row?.cardName === 'string' && row.cardName !== '';
-const removedCardKey = (row) => `${normalizeCardName(row.cardName)}|${row.deckId}`;
 
 export function mergeRemovedCards(localArr, cloudArr) {
   const map = new Map();
@@ -1268,13 +1421,13 @@ export function mergeRemovedCards(localArr, cloudArr) {
   // prism merge for the session.
   for (const entry of localArr) {
     if (!isRemovedCardRow(entry)) continue;
-    const key = removedCardKey(entry);
+    const key = removalKey(entry);
     map.set(key, entry);
   }
 
   for (const entry of cloudArr) {
     if (!isRemovedCardRow(entry)) continue;
-    const key = removedCardKey(entry);
+    const key = removalKey(entry);
     const existing = map.get(key);
     if (!existing) {
       map.set(key, entry);

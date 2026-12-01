@@ -526,7 +526,7 @@ export async function handleDeckSubmit(e) {
     const unmarkedCount = unmarkedKeys.length;
 
     // Auto-clear any removed cards that are now back
-    const autoClearedCount = autoClearRemovedCards(parseResult.cards);
+    const autoClearedCount = autoClearRemovedCards(deck);
 
     savePrism(state.currentPrism);
 
@@ -646,7 +646,9 @@ export function hideParseErrors() {
 
 export function handlePrismNameChange(e) {
   const value = e.target.value || "Untitled PRISM";
+  const now = new Date().toISOString();
   state.currentPrism.name = value;
-  state.currentPrism.updatedAt = new Date().toISOString();
+  state.currentPrism.nameUpdatedAt = now; // own merge timestamp (#506)
+  state.currentPrism.updatedAt = now;
   savePrism(state.currentPrism);
 }

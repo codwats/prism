@@ -938,6 +938,26 @@ wa-page[view='desktop'] [data-toggle-nav] {
   display: none;
 }
 
+/* Narrow phones (#535): Format buttons share one row evenly, or stack full width when
+   their labels can't fit side by side; URL input shrinks with its container */
+#deck-format::part(form-control-input),
+#deck-format::part(base) {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+}
+/* Equal halves when both labels fit; fit-content wraps the second under the
+   first when they don't, and never grows past the form, so a stacked button
+   can still shrink. */
+#deck-format wa-radio {
+  flex: 1 1 0;
+  min-width: fit-content;
+}
+#deck-form #deck-url {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .deck-card {
   border-bottom: 1px solid var(--wa-color-surface-border);
 }

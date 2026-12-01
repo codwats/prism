@@ -5,12 +5,12 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
 const P = await import('../js/modules/processor.js');
-const { trackRemovedCard, removalMark, openRemovals, closeRemoval, applySwap, removalOpenCopies } = await import('../js/modules/swap.js');
+const { trackRemovedCard, removalMark, openRemovals, closeRemoval, applySwap, removalOpenCopies, unsplitWithRemovals } = await import('../js/modules/swap.js');
 const { planSleeveReuse, completeReuse } = await import('../js/modules/sleeve-reuse.js');
 const { queueSwap, removeSwap } = await import('../js/modules/swap-queue.js');
 const Tk = await import('../js/modules/tokens.js');
@@ -81,8 +81,10 @@ function setDedicated(value) {
 
 function rename(name) {
 	const p = prism();
+	const now = new Date().toISOString();
 	p.name = name;
-	p.updatedAt = new Date().toISOString();
+	p.nameUpdatedAt = now;
+	p.updatedAt = now;
 	S.savePrism(p);
 }
 
@@ -107,11 +109,11 @@ async function seed({ marked = [], split = 0 } = {}) {
 // Slot invariants a merge must keep: one occupant per Side A slot, and no
 // split group left with a single variant (removeSplitChild unsplits at 1).
 function assertStructure(p) {
-	const sideA = [
-		...p.decks.filter((d) => !d.splitGroupId).map((d) => d.stripePosition),
+	const slots = [
+		...p.decks.filter((d) => !P.isDotVariant(d, p)).map((d) => d.stripePosition),
 		...p.splitGroups.map((g) => g.sideAPosition),
 	];
-	assert.equal(new Set(sideA).size, sideA.length, `two occupants share a Side A slot: ${sideA}`);
+	assert.equal(new Set(slots).size, slots.length, `two occupants share a slot: ${slots}`);
 	for (const g of p.splitGroups) {
 		assert.ok(g.childDeckIds.length >= 2, `split group "${g.name}" was left with ${g.childDeckIds.length} variant`);
 	}
@@ -167,7 +169,7 @@ test('a deck added on each device while offline keeps both decks', async () => {
 	await on('A', T(15), () => assert.deepEqual(prism().decks.map((d) => d.name).sort(), ['Alpha', 'Beta', 'Delta', 'Gamma']));
 });
 
-test('decks added on each device while offline get different slots', { skip: '#505' }, async () => {
+test('decks added on each device while offline get different slots', async () => {
 	await seed();
 	await on('A', T(10), () => addDeck('Gamma', [card('Gamma Card')]));
 	await on('B', T(11), () => addDeck('Delta', [card('Delta Card')]));
@@ -175,11 +177,34 @@ test('decks added on each device while offline get different slots', { skip: '#5
 	await on('B', T(13), sync);
 	await on('A', T(14), load);
 
-	// Both took slot 3, the next free one on each device.
-	await on('A', T(15), () => assertStructure(prism()));
+	// Both took slot 3, the next free one on each device. The deck added first keeps it.
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => {
+			assertStructure(prism());
+			assert.equal(deck(prism(), 'Gamma').stripePosition, 3, name);
+			assert.equal(deck(prism(), 'Delta').stripePosition, 4, name);
+		});
+	}
 });
 
-test('a PRISM rename on one device survives a later mark on the other', { skip: '#506' }, async () => {
+test('decks split on each device while offline get different variant slots', async () => {
+	await seed();
+	// Each device gives its first variant slot 48, the far end of Side B.
+	await on('A', T(10), () => S.savePrism(P.splitDeck(prism(), deck(prism(), 'Alpha').id, 2)));
+	await on('B', T(11), () => S.savePrism(P.splitDeck(prism(), deck(prism(), 'Beta').id, 2)));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => {
+			assertStructure(prism());
+			assert.deepEqual(prism().decks.filter((d) => d.name.startsWith('Alpha')).map((d) => d.stripePosition).sort(), [47, 48], name);
+		});
+	}
+});
+
+test('a PRISM rename on one device survives a later mark on the other', async () => {
 	await seed();
 	await on('A', T(10), () => rename('Renamed on A'));
 	await on('B', T(11), () => setMarked(['Sol Ring'], true));
@@ -208,7 +233,7 @@ test('a deck deleted on A and edited later on B comes back with the edit', async
 	assert.ok(cloudRow(id).decks.some((d) => d.name === 'Beta'));
 });
 
-test('a deck that comes back from the other device does not keep its delete-time Marks to Clear', { skip: '#507' }, async () => {
+test('a deck that comes back from the other device does not keep its delete-time Marks to Clear', async () => {
 	await seed();
 	await on('A', T(10), () => deleteDeck('Beta'));
 	await on('A', T(11), sync);
@@ -221,7 +246,8 @@ test('a deck that comes back from the other device does not keep its delete-time
 		const beta = deck(p, 'Beta');
 		assert.ok(beta, 'Beta came back');
 		// Marks to Clear would have the user strip Beta's stripe off sleeves Beta still uses.
-		assert.deepEqual(openRemovals(p).filter((r) => r.deckId === beta.id).map((r) => r.cardName), []);
+		// Beta Card stays listed: B's edit took it out of Beta, so that stripe is stale.
+		assert.deepEqual(openRemovals(p).filter((r) => r.deckId === beta.id).map((r) => r.cardName), ['Beta Card']);
 	});
 });
 
@@ -421,6 +447,27 @@ test('clock skew: a PRISM rename on the device whose clock is behind sticks', as
 	await on('A', T(11), sync);
 
 	await on('A', T(12), () => assert.equal(prism().name, 'From A'));
+});
+
+test('clock skew: a rename saved from a page opened before a sync sticks on the device whose clock is behind (#506 review)', async () => {
+	await seed();
+	await on('B', T(65), () => rename('From B')); // real T(5)
+	await on('B', T(66), sync);
+	await on('A', T(7), load);
+	const held = await on('A', T(8), () => prism()); // the page's copy
+	await on('B', T(68), () => editCards('Alpha', [card('From B')])); // real T(8)
+	await on('B', T(69), sync);
+	await on('A', T(9), load); // storage moves on; the name did not
+	await on('A', T(10), () => {
+		const now = new Date().toISOString();
+		Object.assign(held, { name: 'From A', nameUpdatedAt: now, updatedAt: now });
+		S.savePrism(held);
+	});
+
+	await on('A', T(11), () => assert.equal(prism().name, 'From A'));
+	await on('A', T(11), sync);
+	await on('B', T(72), load);
+	await on('B', T(73), () => assert.equal(prism().name, 'From A'));
 });
 
 test('clock skew: a Planned swap edit on the device whose clock is behind sticks', async () => {
@@ -711,7 +758,7 @@ test('a pairing B made survives the next saves from A\'s open build page', async
 // Split groups vs variant edits
 // ---------------------------------------------------------------------------
 
-test('a split on A and a card edit to that deck on B leave a whole split group', { skip: '#504' }, async () => {
+test('a split on A and a card edit to that deck on B leave a whole split group', async () => {
 	await seed();
 	await on('A', T(10), () => S.savePrism(P.splitDeck(prism(), deck(prism(), 'Alpha').id, 2)));
 	await on('B', T(11), () => editCards('Alpha', [card('Sol Ring'), card('Alpha New')]));
@@ -722,7 +769,7 @@ test('a split on A and a card edit to that deck on B leave a whole split group',
 	await on('A', T(15), () => assertStructure(prism()));
 });
 
-test('different variants removed on each device leave no one-variant group', { skip: '#504' }, async () => {
+test('different variants removed on each device leave no one-variant group', async () => {
 	await seed({ split: 3 });
 	const variants = await on('A', T(2), () => prism().splitGroups[0].childDeckIds.map((cid) => prism().decks.find((d) => d.id === cid).name));
 	await on('A', T(10), () => deleteDeck(variants[1]));
@@ -732,6 +779,84 @@ test('different variants removed on each device leave no one-variant group', { s
 	await on('A', T(14), load);
 
 	await on('A', T(15), () => assertStructure(prism()));
+});
+
+test('an Unsplit on A and a variant edit on B leave no deck pointing at the deleted group (#504 review)', async () => {
+	await seed({ split: 2 });
+	const [, dropped] = await on('A', T(2), () => prism().splitGroups[0].childDeckIds.map((cid) => prism().decks.find((d) => d.id === cid).name));
+	await on('A', T(10), () => S.savePrism(unsplitWithRemovals(prism(), prism().splitGroups[0].id)));
+	await on('B', T(11), () => editCards(dropped, [card('Sol Ring'), card('Alpha Card'), card('From B')]));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+
+	for (const name of ['A', 'B']) await on(name, T(15), () => assertStructure(prism()));
+});
+
+test('a variant deleted on a page opened before a sync leaves no one-variant group (#504 review, rebase)', async () => {
+	await seed({ split: 3 });
+	const variants = await on('A', T(2), () => prism().splitGroups[0].childDeckIds);
+	const held = await on('A', T(3), () => prism()); // the page's copy
+	await on('B', T(10), () => deleteDeck(deck(prism(), prism().decks.find((d) => d.id === variants[1]).name).name));
+	await on('B', T(11), sync);
+	await on('A', T(12), load); // storage drops variant 2; the page still shows it
+	await on('A', T(13), () => S.savePrism(P.removeSplitChild(held, variants[2])));
+
+	await on('A', T(14), () => assertStructure(prism()));
+});
+
+test('the Unsplit a merge leaves lists the marks it made stale on both devices', async () => {
+	await seed({ split: 3 });
+	const variants = await on('A', T(2), () => prism().splitGroups[0].childDeckIds.map((cid) => prism().decks.find((d) => d.id === cid).name));
+	// Only One gets the kept variant's Side B stripe; Two Three gets a child
+	// stripe on variants 2 and 3, and the group's slot 1 stripe.
+	await on('A', T(3), () => {
+		editCards(variants[0], [card('Sol Ring'), card('Alpha Card'), card('Only One')]);
+		editCards(variants[1], [card('Sol Ring'), card('Alpha Card'), card('Two Three')]);
+		editCards(variants[2], [card('Sol Ring'), card('Alpha Card'), card('Two Three')]);
+	});
+	await on('A', T(4), sync);
+	await on('B', T(5), load);
+	const groupId = await on('A', T(6), () => prism().splitGroups[0].id);
+	await on('A', T(10), () => deleteDeck(variants[1]));
+	await on('B', T(11), () => deleteDeck(variants[2]));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => {
+			const rows = openRemovals(prism()).map((r) => `${r.cardName} @ ${r.stripePosition}${r.parentStripe ? ` parent ${r.deckId === groupId}` : ''}`);
+			assert.ok(rows.includes('Only One @ 48'), `${name}: the kept variant's old Side B stripe is not listed: ${rows}`);
+			assert.ok(rows.includes('Two Three @ 1 parent true'), `${name}: the group stripe on Two Three is not listed: ${rows}`);
+		});
+	}
+});
+
+// #502 rule for the repair: B's clock runs an hour fast, so A's Unsplit must
+// stamp the kept deck after B's edit of it, or B keeps its variant version.
+test('clock skew: the Unsplit a merge makes on the device whose clock is behind reaches the other device', async () => {
+	await seed({ split: 3 });
+	const variants = await on('A', T(2), () => prism().splitGroups[0].childDeckIds.map((cid) => prism().decks.find((d) => d.id === cid).name));
+	await on('B', T(65), () => { // real T(5)
+		editCards(variants[0], [card('Sol Ring'), card('Alpha Card'), card('From B')]);
+		deleteDeck(variants[1]);
+	});
+	await on('B', T(66), sync);
+	await on('A', T(10), () => deleteDeck(variants[2]));
+	await on('A', T(11), sync);
+	await on('B', T(72), load); // real T(12)
+
+	const kept = (name) => on(name, T(13), () => {
+		const p = prism();
+		assertStructure(p);
+		assert.equal(p.splitGroups.length, 0, `${name}: the group is still there`);
+		const d = p.decks.find((x) => cardNames(x).includes('From B'));
+		return { name: d.name, slot: d.stripePosition, cards: cardNames(d), removed: openRemovals(p).length };
+	});
+	const a = await kept('A');
+	assert.deepEqual(await kept('B'), a);
+	assert.equal(a.slot, 1);
 });
 
 test('a variant edited on B after A removed it comes back into the group', async () => {
@@ -768,6 +893,59 @@ test('a card upload that failed once still converges both devices on the edit', 
 
 	for (const name of ['A', 'B']) {
 		await on(name, T(16), () => assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Alpha New', 'Sol Ring'], name));
+	}
+});
+
+test('a deck B saved between A\'s first read and its deck write keeps its cards (#513 review)', async () => {
+	const id = await seed();
+	const alphaId = await on('A', T(2), () => deck(prism(), 'Alpha').id);
+	await on('A', T(10), () => editCards('Beta', [card('Sol Ring'), card('Beta New')]));
+	// A has read the cloud decks; before its deck rows go up, B saves Alpha.
+	beforeDeckUpsert.fn = async () => {
+		await on('B', T(11), () => editCards('Alpha', [card('Sol Ring'), card('Alpha New')]));
+		await on('B', T(11), sync);
+		await on('A', T(11), () => {});
+	};
+	await on('A', T(11), sync);
+
+	const cloudAlpha = cloudRow(id).decks.find((d) => d.id === alphaId);
+	assert.deepEqual(cloudAlpha.deck_cards.map((c) => c.card_name).sort(), ['Alpha New', 'Sol Ring'], 'A wrote over B\'s Alpha cards');
+	assert.equal(cloudAlpha.updated_at, await on('B', T(12), () => deck(prism(), 'Alpha').updatedAt), 'A wrote over B\'s Alpha timestamp');
+
+	await on('A', T(13), load);
+	await on('B', T(14), load);
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Alpha New', 'Sol Ring'], `Alpha on ${name}`));
+	}
+});
+
+test('a deck B saved while A was saving is not written over, and both devices converge', async () => {
+	const id = await seed();
+	const alphaId = await on('A', T(2), () => deck(prism(), 'Alpha').id);
+	await on('A', T(10), () => editCards('Beta', [card('Sol Ring'), card('Beta New')]));
+	// A's deck rows are up, its Alpha cards not yet: B edits Alpha and saves.
+	beforeCardWrite.set(alphaId, async () => {
+		await on('B', T(11), () => editCards('Alpha', [card('Sol Ring'), card('Alpha New')]));
+		await on('B', T(11), sync);
+		await on('A', T(11), () => {});
+	});
+	const statuses = [];
+	const stop = S.onSyncStatusChange((status) => statuses.push(status));
+	await on('A', T(11), sync);
+	stop();
+
+	assert.equal(statuses.at(-1), 'failed', 'A reported its save as done');
+	const cloudAlpha = cloudRow(id).decks.find((d) => d.id === alphaId);
+	assert.deepEqual(cloudAlpha.deck_cards.map((c) => c.card_name).sort(), ['Alpha New', 'Sol Ring'], 'A wrote over B\'s Alpha cards');
+	assert.equal(cloudAlpha.updated_at, await on('B', T(12), () => deck(prism(), 'Alpha').updatedAt), 'A wrote over B\'s Alpha timestamp');
+
+	await on('A', T(13), load);
+	await on('B', T(14), load);
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => {
+			assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Alpha New', 'Sol Ring'], `Alpha on ${name}`);
+			assert.deepEqual(cardNames(deck(prism(), 'Beta')), ['Beta New', 'Sol Ring'], `Beta on ${name}`);
+		});
 	}
 });
 

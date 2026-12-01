@@ -15,7 +15,6 @@ import {
   calculateRemovedCards,
   splitDeck,
   addSplitToGroup,
-  unsplitGroup,
   removeSplitChild,
   formatSlotLabel,
   createPrism,
@@ -32,9 +31,14 @@ import {
   clearReturnedRemovals,
   removalMark,
   trackStaleChildMarks,
+  trackDeckRemoval,
+  unsplitWithRemovals,
   keepSeparateSleeves,
   openRemovals,
+  removalOpenCopies,
   closeRemoval,
+  removalKey,
+  getRemovalStripePosition,
 } from "../modules/swap.js";
 import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
 import { trackEvent } from "../modules/supabase-client.js";
@@ -91,8 +95,16 @@ export function unmarkCardsWithNewStripes(before, stillPainted) {
   return unmarkCardsWithNewStripesIn(state.currentPrism, before, stillPainted);
 }
 
-export function autoClearRemovedCards(newCards) {
-  if (!state.currentPrism?.removedCards?.length || !newCards?.length) return 0;
+// Closes open rows of the saved deck whose card is back (#545: never another
+// deck's), plus rows of a deleted deck whose slot and color this deck now paints.
+export function autoClearRemovedCards(deck) {
+  const prism = state.currentPrism;
+  const newCards = deck?.cards;
+  if (!prism?.removedCards?.length || !newCards?.length) return 0;
+  const liveIds = new Set(prism.decks.map((d) => d.id));
+  const position = getRemovalStripePosition(prism, deck);
+  const ownsRow = (rc) => rc.deckId === deck.id
+    || (!liveIds.has(rc.deckId) && rc.stripePosition === position && rc.deckColor === deck.color);
 
   // normalizeCardName (not bare toLowerCase) so printing suffixes, back faces
   // and stray whitespace match the same way processCards dedups cards.
@@ -101,10 +113,12 @@ export function autoClearRemovedCards(newCards) {
   );
 
   let cleared = 0;
-  for (const rc of openRemovals(state.currentPrism)) {
+  for (const rc of openRemovals(prism)) {
+    if (!ownsRow(rc)) continue;
     const newCard = newByName.get(normalizeCardName(rc.cardName));
     if (!newCard) continue; // still absent — keep the row
-    if (rc.stillInDeck) continue; // never left (#423): trackStaleChildMarks closes it
+    // Never left (#423), or a group's parent stripe (#509): trackStaleChildMarks closes it
+    if (rc.stillInDeck || rc.parentStripe) continue;
     // Quantity-decrease rows (#151) only clear once the quantity is fully
     // restored — otherwise the very save that created the row would clear it.
     // Legacy rows without quantity fields keep the present-in-list rule.
@@ -209,11 +223,11 @@ export function handleMarkToggle(event) {
 // Removed cards
 // ============================================================================
 
-export function handleClearRemoved(cardName, deckId) {
+export function handleClearRemoved(cardName, key) {
   if (!state.currentPrism || !state.currentPrism.removedCards) return;
 
   openRemovals(state.currentPrism)
-    .filter((rc) => rc.cardName.toLowerCase() === cardName.toLowerCase() && rc.deckId === deckId)
+    .filter((rc) => removalKey(rc) === key)
     .forEach(closeRemoval); // close, never drop (#501)
 
   state.currentPrism.updatedAt = new Date().toISOString();
@@ -411,9 +425,11 @@ export async function handleEditConfirm() {
   if (cardsChanged) deck.cardsUpdatedAt = now;
 
   // A card back in this deck whose stale mark is still on the sleeve keeps
-  // its done state (#307); the name-only auto-clear takes the rest.
-  const stillPainted = clearReturnedRemovals(state.currentPrism, deck);
-  const autoClearedCount = stillPainted.length + autoClearRemovedCards(parseResult.cards);
+  // its done state (#307); the auto-clear takes this deck's rest.
+  const stillPainted = clearReturnedRemovals(state.currentPrism, deck, now);
+  // A partial return (#511) keeps its row open: not cleared.
+  const autoClearedCount = stillPainted.filter((r) => removalOpenCopies(r) === 0).length
+    + autoClearRemovedCards(deck);
 
   const stalePainted = trackStaleChildMarks(state.currentPrism, beforeCards, now);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
@@ -438,28 +454,6 @@ export async function handleEditConfirm() {
   showSuccess(message);
 }
 
-// Removal rows for every card of a deck leaving the PRISM. Returns the count of new rows.
-function trackDeckRemoval(deck, beforeCards, now) {
-  if (!state.currentPrism.removedCards) state.currentPrism.removedCards = [];
-  let removedCount = 0;
-  // One row per card: main and Sideboard copies (#29) share the mark
-  for (const card of markingCards(deck.cards)) {
-    const mark = removalMark(state.currentPrism, beforeCards, deck, card.name, card.quantity || 1, 0);
-    if (!mark) continue;
-    const isNew = trackRemovedCard(state.currentPrism, {
-      cardName: card.name,
-      deckId: deck.id,
-      ...mark,
-      removedAt: now,
-      previousQuantity: card.quantity || 1,
-      newQuantity: 0,
-      isCommander: !!card.isCommander,
-    });
-    if (isNew) removedCount++;
-  }
-  return removedCount;
-}
-
 export function handleDeleteConfirm() {
   if (!state.deckToDelete) return;
 
@@ -470,7 +464,7 @@ export function handleDeleteConfirm() {
 
   const now = new Date().toISOString();
   const beforeCards = deck.splitGroupId ? processCards(state.currentPrism) : [];
-  const removedCount = trackDeckRemoval(deck, beforeCards, now);
+  const removedCount = trackDeckRemoval(state.currentPrism, deck, beforeCards, now);
 
   const deckName = deck.name;
   const isSplitChild = !!deck.splitGroupId;
@@ -573,16 +567,7 @@ export function handleUnsplit(groupId) {
   if (!group) return;
 
   const groupName = group.name;
-  // Unsplit keeps the first variant's cards: the other variants leave like a
-  // delete, and the first one's child marks go stale (#428).
-  const now = new Date().toISOString();
-  const beforeCards = processCards(state.currentPrism);
-  for (const id of group.childDeckIds.slice(1)) {
-    const deck = state.currentPrism.decks.find((d) => d.id === id);
-    if (deck) trackDeckRemoval(deck, beforeCards, now);
-  }
-  state.currentPrism = unsplitGroup(state.currentPrism, groupId);
-  trackStaleChildMarks(state.currentPrism, beforeCards, now);
+  state.currentPrism = unsplitWithRemovals(state.currentPrism, groupId);
   savePrism(state.currentPrism);
   renderAll();
   showSuccess(`Merged "${groupName}" back into a single deck.`);
@@ -761,6 +746,13 @@ function getDeckActionsKebabHtml(deck, isInGroup) {
   `;
 }
 
+// Main-deck card total (sideboard excluded, #537); Commander decks aim at 100
+export function getDeckCardCount(deck) {
+  const count = (deck.cards || []).reduce((n, c) => n + (c.isSideboard ? 0 : c.quantity || 1), 0);
+  const target = isConstructedDeck(deck) ? null : 100;
+  return { count, target, warn: target !== null && count !== target };
+}
+
 // Commander names, then counts; a deck with no commander has no leading separator
 function deckMetaLine(deck, processedCards) {
   const counts = processedCards
@@ -791,6 +783,9 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
     ? `<wa-tag size="s" variant="brand">Dot variant</wa-tag>`
     : `<wa-tag size="s" variant="${isInGroup ? "brand" : "neutral"}">${formatSlotLabel(deck.stripePosition)}</wa-tag>`;
 
+  const { count, target, warn } = getDeckCardCount(deck);
+  const countTag = `<wa-tag size="s" variant="${warn ? "warning" : "neutral"}">${count}${target ? `/${target}` : ""} cards</wa-tag>`;
+
   return `
     <div class="deck-card-inner ${isInGroup ? "split-child-card" : ""}" data-deck-id="${deck.id}">
       ${deckRowHtml({
@@ -799,7 +794,7 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
         nameClass: isInGroup ? "wa-heading-s" : "wa-heading-m",
         name: escapeHtml(deck.name),
         // A Constructed deck (no commander, #29) has no bracket to show
-        tags: `${slotTagHtml}${isConstructedDeck(deck) ? "" : `<wa-tag size="s" variant="neutral">Bracket ${deck.bracket}</wa-tag>`}`,
+        tags: `${slotTagHtml}${countTag}${isConstructedDeck(deck) ? "" : `<wa-tag size="s" variant="neutral">Bracket ${deck.bracket}</wa-tag>`}`,
         meta: escapeHtml(deckMetaLine(deck, processedCards)),
         actions: showActions
           ? `${iconButton("btn-edit-deck", "data-deck-id", deck.id, "Edit deck", `Edit ${escapeHtml(deck.name)}`, "pen-to-square")}

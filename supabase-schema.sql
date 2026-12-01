@@ -181,16 +181,36 @@ CREATE POLICY "Users can create logs"
 -- RPC: Atomically replace all cards for a deck
 -- Accepts an empty array to clear cards safely.
 -- ============================================
+-- With p_updated_at (#513) it also stamps decks.updated_at in the same
+-- transaction, and writes nothing (returns false) unless the deck still holds
+-- p_expected_updated_at, the value the client staged: another device saved
+-- the deck in between, so the client reports the save failed and retries.
+-- Without it (a client from before #513) it replaces the cards as before.
+-- The 3-argument original is dropped in the same transaction: an old call
+-- (3 named arguments) resolves to this one through the defaults, and two
+-- overloads would make that call ambiguous. Schema-first: run before the client.
+BEGIN;
+DROP FUNCTION IF EXISTS replace_deck_cards(UUID, JSONB, TIMESTAMPTZ);
 CREATE OR REPLACE FUNCTION replace_deck_cards(
   p_deck_id UUID,
   p_cards JSONB,
-  p_created_at TIMESTAMPTZ DEFAULT now()
+  p_created_at TIMESTAMPTZ DEFAULT now(),
+  p_updated_at TIMESTAMPTZ DEFAULT NULL,
+  p_expected_updated_at TIMESTAMPTZ DEFAULT NULL
 )
-RETURNS void
+RETURNS boolean
 LANGUAGE plpgsql
 SECURITY INVOKER
 AS $$
 BEGIN
+  IF p_updated_at IS NOT NULL THEN
+    UPDATE decks SET updated_at = p_updated_at
+      WHERE id = p_deck_id AND updated_at IS NOT DISTINCT FROM p_expected_updated_at;
+    IF NOT FOUND THEN
+      RETURN false;
+    END IF;
+  END IF;
+
   DELETE FROM deck_cards WHERE deck_id = p_deck_id;
 
   INSERT INTO deck_cards (deck_id, card_name, quantity, is_commander, is_basic_land, sleeve, is_sideboard, created_at)
@@ -205,12 +225,15 @@ BEGIN
     p_created_at
   FROM jsonb_array_elements(p_cards) AS c
   WHERE jsonb_array_length(p_cards) > 0;
+
+  RETURN true;
 END;
 $$;
 
 -- SECURITY INVOKER: function runs as the calling user so existing RLS policies
--- on deck_cards apply — users can only replace cards in their own decks.
-GRANT EXECUTE ON FUNCTION replace_deck_cards(UUID, JSONB, TIMESTAMPTZ) TO authenticated;
+-- on decks and deck_cards apply — users can only replace cards in their own decks.
+GRANT EXECUTE ON FUNCTION replace_deck_cards(UUID, JSONB, TIMESTAMPTZ, TIMESTAMPTZ, TIMESTAMPTZ) TO authenticated;
+COMMIT;
 
 -- ============================================
 -- MIGRATION: Widen decks.stripe_position from 1..32 to 1..48
@@ -1864,4 +1887,18 @@ COMMIT;
 BEGIN;
   ALTER TABLE prisms
     ADD COLUMN IF NOT EXISTS mark_times JSONB NOT NULL DEFAULT '{}'::jsonb;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Add prisms.name_updated_at (#506)
+-- ============================================
+-- When the PRISM was last renamed. The client merges the name on this time,
+-- not on whole-PRISM updated_at, which every mark bumps, so a later mark on
+-- another device no longer reverts a rename. NULL on existing rows: the merge
+-- keeps the old whole-PRISM rule until one side renames.
+-- Deploy before the client that selects it: PRISM_SELECT reads the column, so
+-- a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS name_updated_at TIMESTAMPTZ DEFAULT NULL;
 COMMIT;

@@ -12,14 +12,15 @@
 
 import { processCards, getColorName } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
-import { removalOpenCopies, markId } from "./swap.js";
+import { removalOpenCopies, markId, parentStripeId } from "./swap.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
 
 export const MAX_MARKS_TO_CLEAR = 2;
 
-const visibleMarks = (stripes) => stripes
+// One per physical mark: a rebuilt parent-stripe row paints the same mark as its group's stripe.
+const visibleMarks = (stripes) => [...new Map(stripes
   .filter((s) => s.markType !== 'membership')
-  .map((s) => ({ id: markId(s), side: s.side, position: s.position, markType: s.markType || 'stripe', color: s.color, deckName: s.deckName }));
+  .map((s) => [markId(s), { id: markId(s), side: s.side, position: s.position, markType: s.markType || 'stripe', color: s.color, deckName: s.deckName }])).values()];
 
 // The markedCards key that makes one batch Done: plain name on a single-batch card.
 const doneKey = (card, batch) => (card.batches.length === 1 ? card.name : batch.key);
@@ -54,7 +55,15 @@ function restoreGroup(decks, splitGroups, painted) {
 // since is rebuilt where the mark was painted.
 // shortcut: a deleted deck without a recorded group (a standalone deck, or a
 // variant row from before groups were recorded) comes back as a standalone deck.
-function oneCardPrism(prism, normalizedName, rows = []) {
+// A parent-stripe row (#509) comes back as a deck at the group's slot for the
+// copies its rebuilt variants don't hold: a rebuilt variant paints it already,
+// and copies pool across decks, so only the copies past theirs are its own.
+// shortcut: a variant that painted no child mark writes no row, so in a mixed
+// loss its copies come back through the variants with rows; record it if the
+// Freed sleeve's marks show wrong.
+function oneCardPrism(prism, normalizedName, allRows = []) {
+  const parentRows = allRows.filter((r) => r.parentStripe);
+  const rows = allRows.filter((r) => !r.parentStripe);
   const decks = prism.decks.map((d) => ({
     ...d,
     // One row per deck: main and Sideboard copies (#29) are one card
@@ -78,7 +87,18 @@ function oneCardPrism(prism, normalizedName, rows = []) {
     if (c) c.quantity = Math.max(c.quantity || 1, quantity);
     else d.cards.push({ name: row.cardName, quantity, isCommander: !!row.isCommander, isBasicLand: false });
   }
-  return { ...prism, decks, splitGroups };
+  let parentCopies = false;
+  for (const row of parentRows) {
+    const quantity = (row.newQuantity || 0) + removalOpenCopies(row);
+    const variants = decks.filter((d) => d.splitGroupId === row.deckId);
+    if (quantity <= Math.max(0, ...variants.map((d) => d.cards[0]?.quantity || 0))) continue;
+    parentCopies = true;
+    decks.push({
+      id: row.deckId, name: row.deckName, color: row.deckColor, stripePosition: row.stripePosition,
+      cards: [{ name: row.cardName, quantity, isCommander: false, isBasicLand: false }],
+    });
+  }
+  return { prism: { ...prism, decks, splitGroups }, parentCopies };
 }
 
 // Batch keys (`<name>|#b|<deck ids>|<copies>`, #146) per card name, with the
@@ -115,11 +135,14 @@ function cost(fromMarks, toMarks) {
 // multi-batch loss frees the sleeve with the most marks to clear. `clears`
 // counts the marks to clear on the sleeves that stay.
 function freedSleevesOf(prism, current, normalizedName, rows, markedSet) {
-  const [old] = processCards(oneCardPrism(prism, normalizedName, rows));
+  const rebuilt = oneCardPrism(prism, normalizedName, rows);
+  const [old] = processCards(rebuilt.prism);
   if (!old) return { sleeves: [], clears: 0 };
   const now = current.find((c) => c.normalizedName === normalizedName);
+  // Parent-only copies split a card that was one batch when its plain Done was set.
+  const plainDone = rebuilt.parentCopies && markedSet.has(old.name);
   const sleeves = old.batches.map((b) => {
-    const done = batchDone(old, b, markedSet);
+    const done = plainDone || batchDone(old, b, markedSet);
     return { batch: b, done, marks: done ? visibleMarks(b.stripes) : [], copiesLeft: b.copyCount };
   });
   let clears = 0;
@@ -309,10 +332,12 @@ export function completeReuse(prism, matchId, { now = new Date().toISOString() }
   const match = planSleeveReuse(prism).matches.find((m) => m.id === matchId);
   if (!match) throw new Error('That Sleeve reuse is no longer available.');
   const next = clonePrism(prism);
-  for (const { cardName, deckIds, copies } of match.freedSleeves) {
+  for (const { cardName, deckIds, copies, marks } of match.freedSleeves) {
     const name = normalizeCardName(cardName);
     for (const row of next.removedCards || []) {
-      if (normalizeCardName(row.cardName) !== name || !deckIds.includes(row.deckId)) continue;
+      if (normalizeCardName(row.cardName) !== name) continue;
+      // A parent-stripe row (#509) goes with the sleeve that carries its mark.
+      if (row.parentStripe ? !marks.some((m) => m.id === parentStripeId(row)) : !deckIds.includes(row.deckId)) continue;
       row.clearedQuantity = (row.clearedQuantity || 0) + Math.min(copies, removalOpenCopies(row));
     }
   }
