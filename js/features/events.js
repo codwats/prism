@@ -101,22 +101,25 @@ export function setupEventListeners() {
   refs.toggle?.addEventListener('change', () => handleTwoCommandersToggle(refs));
   state.elements.deckFormat?.addEventListener('change', () => setDeckFormat(state.elements.deckFormat.value));
 
-  // Dedicated commander copies — per-PRISM synced setting; write path per #145
-  // (flag + its own merge timestamp + prism.updatedAt, mirroring mark-toggle)
-  // A checkbox item in the PRISM menu: the dropdown toggles `checked` itself
-  // before wa-select, and stays open so the new state shows.
-  if (state.elements.dedicatedCommanderToggle) {
-    state.elements.prismOverflow?.addEventListener('wa-select', (e) => {
-      if (e.detail.item !== state.elements.dedicatedCommanderToggle) return;
-      e.preventDefault();
-      const now = new Date().toISOString();
-      state.currentPrism.useDedicatedCommanderCopies = !!e.detail.item.checked;
-      state.currentPrism.useDedicatedCommanderCopiesUpdatedAt = now;
-      state.currentPrism.updatedAt = now;
-      savePrism(state.currentPrism);
-      renderAll();
-    });
-  }
+  // Dedicated commander copies (#145) and Proxies (#547) — per-PRISM synced
+  // settings; write path: flag + its own merge timestamp + prism.updatedAt,
+  // mirroring mark-toggle. Checkbox items in the PRISM menu: the dropdown
+  // toggles `checked` itself before wa-select, and stays open so the new state shows.
+  const prismToggles = new Map([
+    [state.elements.dedicatedCommanderToggle, 'useDedicatedCommanderCopies'],
+    [state.elements.proxiesToggle, 'useProxies'],
+  ]);
+  state.elements.prismOverflow?.addEventListener('wa-select', (e) => {
+    const field = e.detail.item && prismToggles.get(e.detail.item);
+    if (!field) return;
+    e.preventDefault();
+    const now = new Date().toISOString();
+    state.currentPrism[field] = !!e.detail.item.checked;
+    state.currentPrism[`${field}UpdatedAt`] = now;
+    state.currentPrism.updatedAt = now;
+    savePrism(state.currentPrism);
+    renderAll();
+  });
 
   // Color picker change
   if (state.elements.deckColor) {
@@ -227,6 +230,7 @@ export function setupEventListeners() {
       } else if (item.id === 'filters-clear') {
         state.selectedDeckIds.clear();
         state.selectedTypes.clear();
+        if (state.elements.proxiesFilter) state.elements.proxiesFilter.checked = false;
       } else if (item.dataset.mainType) {
         if (item.checked) state.selectedTypes.add(item.dataset.mainType);
         else state.selectedTypes.delete(item.dataset.mainType);

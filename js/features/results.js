@@ -5,13 +5,14 @@
 import { state } from '../core/state.js';
 import { escapeHtml, stripeNumberLabel, countVisibleMarks, STRIPE_SPARSE_MAX, isCardDone, batchTally, rowDoneKey, rowImageName } from '../core/utils.js';
 import { markingPrereqVisible, retireMarkingPrereq } from '../core/marking-prereq.js';
-import { getStripeNumbersMode } from '../modules/storage.js';
+import { getStripeNumbersMode, savePrism } from '../modules/storage.js';
 import { processCards, formatSlotLabel, getColorName } from '../modules/processor.js';
 import { normalizeCardName } from '../modules/parser.js';
 import { removalOpenCopies, openRemovals, removalKey } from '../modules/swap.js';
 import { planSleeveReuse } from '../modules/sleeve-reuse.js';
 import { prefetchCards, getCardAttributes } from '../modules/scryfall.js';
 import { savedCopiesByCard, savedDollars, formatUsd } from '../modules/savings.js';
+import { proxyCopies, setProxyCopies } from '../modules/proxies.js';
 import { mainType, compareByMainType, matchesMainTypes } from '../modules/comparables.js';
 import { handleMarkToggle, handleClearRemoved, handleClearAllRemovedClick } from './deck-list.js';
 import { renderOverlapMatrix } from './analysis.js';
@@ -174,19 +175,42 @@ function bindResultsDelegation(tbody) {
       return;
     }
 
+    const proxyStep = e.target.closest('.proxy-step');
+    if (proxyStep) {
+      const { cardName, step } = proxyStep.dataset;
+      setRowProxies(cardName, (copies) => copies + Number(step), `.proxy-step[data-step="${step}"]`);
+      return;
+    }
+
     // Tapping a row opens its legend (#452); a multi-batch parent has no
     // marks of its own, so its row expands the batches instead. The checkbox
     // and every button keep their own job. Keyboard users have the
     // stripe-cell-toggle and batch-toggle buttons, so this is pointer only.
-    if (e.target.closest('label, input, button, wa-button, wa-dropdown, a, .stripe-detail-row')) return;
+    if (e.target.closest('label, input, button, wa-button, wa-dropdown, a, .stripe-detail-row, .proxy-cell')) return;
     const row = e.target.closest('tr');
     (row?.querySelector('.batch-toggle') || row?.querySelector('.stripe-cell-toggle'))?.click();
   });
 
   tbody.addEventListener('change', (e) => {
     if (e.target.closest('.mark-checkbox')) handleMarkToggle(e);
+    const proxyBox = e.target.closest('.proxy-checkbox');
+    if (proxyBox) setRowProxies(proxyBox.dataset.cardName, () => (proxyBox.checked ? 1 : 0), '.proxy-checkbox');
   });
 }
+
+// Proxy column (#547): save the card's new count, re-render (totals, the
+// savings figure, the Proxies filter), and give focus back to the control
+// the re-render replaced.
+function setRowProxies(cardName, nextCount, focusSelector) {
+  const card = state.processedCards?.find(c => c.name === cardName);
+  if (!card || !setProxyCopies(state.currentPrism, card, nextCount(proxyCopies(state.currentPrism, card)))) return;
+  savePrism(state.currentPrism);
+  renderResults({ preserveRows: true });
+  state.elements.resultsTbody?.querySelector(`${focusSelector}[data-card-name="${CSS.escape(cardName)}"]`)?.focus();
+}
+
+// The Proxy column shows on card views while the PRISM's Proxies toggle is on.
+const showProxyColumn = (filter) => !!state.currentPrism?.useProxies && filter !== 'tokens' && filter !== 'removed';
 
 // "Reuse for Cultivate: clear E, add F" — the full instruction, free (ADR 0003).
 function reuseHintText({ incomingBatch, marksToClear, marksToAdd }, freedSleeve) {
@@ -295,6 +319,13 @@ export function renderResults({ preserveRows = false } = {}) {
   // Update stats
   if (state.elements.statTotal) state.elements.statTotal.textContent = totalCardCount;
   if (state.elements.statShared) state.elements.statShared.textContent = sharedCardCount;
+  // Proxies (#547): counts are kept while the toggle is off, but shown only while it's on.
+  const useProxies = !!state.currentPrism.useProxies;
+  const proxiesByName = new Map(useProxies
+    ? processedCards.map(c => [c.name, proxyCopies(state.currentPrism, c)]).filter(([, copies]) => copies > 0)
+    : []);
+  state.elements.proxiesOnly?.forEach(el => { el.hidden = !useProxies; });
+  if (state.elements.statProxies) state.elements.statProxies.textContent = [...proxiesByName.values()].reduce((s, n) => s + n, 0);
   updateCardAttributes(state.currentPrism, processedCards);
   updateMarkedProgress();
 
@@ -440,6 +471,12 @@ export function renderResults({ preserveRows = false } = {}) {
     displayCards = displayCards.filter(card => matchesMainTypes(typeOfRow(card), state.selectedTypes));
   }
 
+  // Proxies filter (#547): cards with a proxy copy, in the views with a Proxy
+  // column. Hidden with the toggle, so it's off with it too.
+  if (showProxyColumn(filter) && state.elements.proxiesFilter?.checked) {
+    displayCards = displayCards.filter(card => proxiesByName.has(card.displayName || card.name));
+  }
+
   // Persistent undone-only filter: keep cards the user hasn't marked done.
   // Card rows go through isCardDone so multi-batch cards classify consistently
   // (a partially-done card stays visible); pass rows keep key equality.
@@ -559,13 +596,36 @@ export function renderResults({ preserveRows = false } = {}) {
     `${getColorName(m.color)}${m.isDot ? ' dot' : ''}, ${m.deckName}, ${formatSlotLabel(m.position)}`;
 
   let detailRowSeq = 0;
-  // Done / Card name / Type / Marks; Tokens have no main type, so no Type (#538).
+  // Done / Card name / Type / Proxy / Marks; Tokens have no main type, so no Type (#538).
   const showType = filter !== 'tokens';
-  const detailColspan = showType ? 4 : 3;
+  const proxyCol = showProxyColumn(filter);
+  const detailColspan = (showType ? 4 : 3) + (proxyCol ? 1 : 0);
   // Type column from 768px; below it the same text is a caption under the name.
   const typeLabel = (card) => escapeHtml(typeOfRow(card) || '—');
   const typeCell = (card) => (showType ? `<td class="card-type-cell">${typeLabel(card)}</td>` : '');
   const typeCaption = (card) => (showType ? `<span class="card-type-caption">${typeLabel(card)}</span>` : '');
+  // Proxy cell (#547): a checkbox when one copy is needed, "N of M" with a
+  // stepper when more are. Pass rows and batch rows belong to a card, which
+  // holds the count, so their cell is empty. `.proxy-label` names it on phone,
+  // where the header row is hidden.
+  const proxyCell = (card) => {
+    if (!proxyCol) return '';
+    if (!card || card.isPassRow) return '<td class="proxy-cell"></td>';
+    const copies = proxiesByName.get(card.name) || 0;
+    const name = escapeHtml(card.name);
+    if (card.totalQuantity === 1) {
+      return `<td class="proxy-cell"><label class="mark-checkbox-hit">
+        <input type="checkbox" class="proxy-checkbox" data-card-name="${name}" aria-label="${name} is a proxy"${copies ? ' checked' : ''}>
+        <span class="proxy-label">Proxy</span>
+      </label></td>`;
+    }
+    return `<td class="proxy-cell"><span class="proxy-stepper" role="group" aria-label="${name} proxies: ${copies} of ${card.totalQuantity}">
+      <span class="proxy-label">Proxies</span>
+      <button type="button" class="proxy-step" data-card-name="${name}" data-step="-1" aria-label="One fewer proxy">−</button>
+      <span aria-hidden="true">${copies} of ${card.totalQuantity}</span>
+      <button type="button" class="proxy-step" data-card-name="${name}" data-step="1" aria-label="One more proxy">+</button>
+    </span></td>`;
+  };
 
   // Returns the <td> plus, when there is anything to decode, a full-width
   // sibling <tr> holding the legend for that row. The detail deliberately does
@@ -685,6 +745,7 @@ export function renderResults({ preserveRows = false } = {}) {
           </td>
           <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(previewName)}">${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${tokenExtras}${typeCaption(card)}</td>
           ${typeCell(card)}
+          ${proxyCell(card)}
           ${stripes.cell}
         </tr>
         ${stripes.detailRow}
@@ -710,6 +771,7 @@ export function renderResults({ preserveRows = false } = {}) {
           ${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${typeCaption(card)}
         </td>
         ${typeCell(card)}
+        ${proxyCell(card)}
         <td><span class="basic-tag">${batches.length} different markings</span></td>
       </tr>
     `;
@@ -731,6 +793,7 @@ export function renderResults({ preserveRows = false } = {}) {
           </td>
           <td class="batch-subrow-label card-name-cell" data-preview="hover" data-card-name="${escapeHtml(card.name)}">${b.copyCount} ${b.copyCount === 1 ? 'copy' : 'copies'}, ${batchLabel}</td>
           ${showType ? '<td class="card-type-cell"></td>' : ''}
+          ${proxyCell(null)}
           ${stripes.cell}
         </tr>
         ${stripes.detailRow}
@@ -900,6 +963,7 @@ function renderResultsHeader() {
           Type
           <wa-icon name="${getSortIcon('type')}" class="sort-icon"></wa-icon>
         </th>`;
+  const proxyTh = showProxyColumn(resultsFilterValue()) ? '<th>Proxy</th>' : '';
 
   // Different header for removed cards view
   if (isRemovedFilter) {
@@ -925,7 +989,7 @@ function renderResultsHeader() {
         <th class="sortable ${getSortedClass('name')}" data-sort="name">
           Card name
           <wa-icon name="${getSortIcon('name')}" class="sort-icon"></wa-icon>
-        </th>${typeTh}
+        </th>${typeTh}${proxyTh}
         <th class="sortable ${getSortedClass('deckCount')}" data-sort="deckCount">
           Marks
           <wa-icon name="${getSortIcon('deckCount')}" class="sort-icon"></wa-icon>
@@ -1039,6 +1103,7 @@ function updateFiltersButtonLabel() {
   const facets = [];
   if (state.selectedDeckIds.size > 0) facets.push(`Decks (${state.selectedDeckIds.size})`);
   if (state.selectedTypes.size > 0) facets.push(`Types (${state.selectedTypes.size})`);
+  if (state.currentPrism?.useProxies && state.elements.proxiesFilter?.checked) facets.push('Proxies');
   if (state.elements.undoneFilter?.checked) facets.push('Undone');
   if (state.elements.oneMarkFilter?.checked) facets.push('One Mark at a Time');
   if (state.elements.showAllSlots?.checked) facets.push('All slots');

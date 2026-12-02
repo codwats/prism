@@ -16,6 +16,7 @@ const { queueSwap, removeSwap } = await import('../js/modules/swap-queue.js');
 const Tk = await import('../js/modules/tokens.js');
 const { exportToJSON } = await import('../js/modules/export.js');
 const { buildPrismFromJson } = await import('../js/modules/prism-import.js');
+const { setProxyCopies, proxyCopies } = await import('../js/modules/proxies.js');
 
 await ensureAuthReady();
 
@@ -78,6 +79,24 @@ function setDedicated(value) {
 	p.updatedAt = now;
 	S.savePrism(p);
 }
+
+// The PRISM menu's Proxies checkbox (#547).
+function setUseProxies(value) {
+	const p = prism();
+	const now = new Date().toISOString();
+	p.useProxies = value;
+	p.useProxiesUpdatedAt = now;
+	p.updatedAt = now;
+	S.savePrism(p);
+}
+
+// The Proxy column's checkbox or stepper.
+const processed = (p, name) => P.processCards(p).find((c) => c.name === name);
+function setProxies(name, copies, p = prism()) {
+	setProxyCopies(p, processed(p, name), copies);
+	S.savePrism(p);
+}
+const proxiesOf = (name) => proxyCopies(prism(), processed(prism(), name));
 
 function rename(name) {
 	const p = prism();
@@ -524,6 +543,119 @@ test('a malformed Marks to Clear row (from a restored backup) does not break the
 	await on('A', T(3), () => rename('Still saves'));
 
 	await on('A', T(4), () => assert.equal(prism().name, 'Still saves'));
+});
+
+// ---------------------------------------------------------------------------
+// Proxies (#547): counts merge per card on proxyTimes, the toggle on its own time
+// ---------------------------------------------------------------------------
+
+test('proxy counts set for different cards on each device both survive', async () => {
+	await seed();
+	await on('A', T(10), () => setProxies('Sol Ring', 1));
+	await on('B', T(11), () => setProxies('Beta Card', 1));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => {
+			assert.equal(proxiesOf('Sol Ring'), 1, name);
+			assert.equal(proxiesOf('Beta Card'), 1, name);
+		});
+	}
+});
+
+test('the newer proxy count for one card wins, whichever device syncs last', async () => {
+	await seed();
+	await on('B', T(9), () => setProxies('Sol Ring', 1));
+	await on('A', T(10), () => setProxies('Sol Ring', 1));
+	await on('B', T(11), () => setProxies('Sol Ring', 0)); // the newest change
+	await on('B', T(12), sync);
+	await on('A', T(13), sync); // A's older count syncs last
+	await on('B', T(14), load);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => assert.equal(proxiesOf('Sol Ring'), 0, name));
+	}
+});
+
+test('a proxy count on A survives an older count and a later mark on B', async () => {
+	await seed();
+	await on('B', T(8), () => setProxies('Sol Ring', 1));
+	await on('B', T(9), () => setProxies('Sol Ring', 0));
+	await on('A', T(10), () => setProxies('Sol Ring', 1)); // the newest change to Sol Ring
+	await on('B', T(11), () => setMarked(['Beta Card'], true)); // B's PRISM is the newer one
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => assert.equal(proxiesOf('Sol Ring'), 1, name));
+	}
+});
+
+test('a proxy count from A\'s open build page keeps the count B set for another card', async () => {
+	await seed();
+	const held = await on('A', T(2), prism); // the page's copy
+	await on('B', T(10), () => setProxies('Beta Card', 1));
+	await on('B', T(11), sync);
+	await on('A', T(12), load);
+	await on('A', T(13), () => setProxies('Alpha Card', 1, held));
+
+	await on('A', T(14), () => {
+		assert.equal(proxiesOf('Alpha Card'), 1);
+		assert.equal(proxiesOf('Beta Card'), 1);
+	});
+});
+
+test('clock skew: a proxy count on the device whose clock is behind sticks', async () => {
+	await seed();
+	await on('B', T(65), () => setProxies('Sol Ring', 1)); // real T(5)
+	await on('B', T(66), sync);
+	await on('A', T(7), load);
+	await on('A', T(10), () => setProxies('Sol Ring', 0));
+	await on('A', T(11), sync);
+	await on('B', T(72), load);
+
+	await on('B', T(73), () => assert.equal(proxiesOf('Sol Ring'), 0));
+});
+
+test('Proxies turned on at A survives a later mark on B', async () => {
+	await seed();
+	await on('A', T(10), () => setUseProxies(true));
+	await on('B', T(11), () => setMarked(['Sol Ring'], true));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => assert.equal(prism().useProxies, true, name));
+	}
+});
+
+test('clock skew: a Proxies toggle on the device whose clock is behind sticks', async () => {
+	await seed();
+	await on('B', T(65), () => setUseProxies(true)); // real T(5)
+	await on('B', T(66), sync);
+	await on('A', T(7), load);
+	await on('A', T(10), () => setUseProxies(false));
+	await on('A', T(11), sync);
+	await on('B', T(72), load);
+
+	await on('B', T(73), () => assert.equal(prism().useProxies, false));
+});
+
+test('two tabs on A: a toggle stamped before the other tab\'s Proxies toggle never rolls it back', async () => {
+	await seed();
+	let tab = await on('A', T(2), prism);
+	await on('A', T(3), () => setUseProxies(true));
+	await on('A', T(5), () => setUseProxies(false));
+	await on('A', T(6), () => {
+		tab = { ...tab, useProxies: true, useProxiesUpdatedAt: T(4), updatedAt: T(4) };
+		S.savePrism(tab);
+	});
+
+	await on('A', T(7), () => assert.equal(prism().useProxies, false));
 });
 
 // ---------------------------------------------------------------------------

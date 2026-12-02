@@ -330,6 +330,7 @@ function rebasePrism(base, mine, theirs) {
   // One record: its own timestamp decides, as in mergePrismVersions (newer wins, ties mine).
   const ownTimed = [
     ['useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'],
+    ['useProxies', 'useProxiesUpdatedAt'],
     ['name', 'nameUpdatedAt'],
   ];
   for (const fields of ownTimed) {
@@ -348,6 +349,10 @@ function rebasePrism(base, mine, theirs) {
       next[key] = rebaseByKey(base[key], mine[key], theirs[key], undefined, key !== 'plannedSwaps');
     } else if (key === 'markedCards') {
       next[key] = rebaseByKey(base[key], mine[key], theirs[key], cardKey => cardKey);
+    } else if (key === 'proxies') {
+      // Per card name, so only the counts mine changed replace storage's (#547).
+      const entries = prism => Object.entries(prism.proxies || {});
+      next[key] = Object.fromEntries(rebaseByKey(entries(base), entries(mine), entries(theirs), ([name]) => name));
     } else if (key === 'removedCards') {
       next[key] = mergeRemovedCards(mine[key] || [], theirs[key] || []);
     } else if (key === 'tokenChoices') {
@@ -387,7 +392,7 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
     }
   };
   const byId = item => item.id;
-  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt', 'nameUpdatedAt']) {
+  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt', 'useProxiesUpdatedAt', 'nameUpdatedAt']) {
     if (previousPrism && nextPrism[field] && nextPrism[field] !== previousPrism[field]) {
       nextPrism[field] = stampAfter(nextPrism[field], previousPrism[field]);
     }
@@ -435,11 +440,17 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
     ...[...previousMarks].filter(key => !nextMarks.has(key))
   ];
   const now = new Date().toISOString();
-  const mergedMarkTimes = newerTimes(nextPrism.markTimes, previousPrism?.markTimes);
-  nextPrism.markTimes = {
-    ...mergedMarkTimes,
-    ...Object.fromEntries(changed.map(key => [key, stampAfter(now, mergedMarkTimes[key])]))
+  const withChangeTimes = (times, previousTimes, keys) => {
+    const merged = newerTimes(times, previousTimes);
+    return { ...merged, ...Object.fromEntries(keys.map(key => [key, stampAfter(now, merged[key])])) };
   };
+  nextPrism.markTimes = withChangeTimes(nextPrism.markTimes, previousPrism?.markTimes, changed);
+  // Proxy counts the same way, per card name (#547).
+  const previousProxies = previousPrism?.proxies || {};
+  const nextProxies = nextPrism.proxies || {};
+  const changedProxies = [...new Set([...Object.keys(previousProxies), ...Object.keys(nextProxies)])]
+    .filter(name => previousProxies[name] !== nextProxies[name]);
+  nextPrism.proxyTimes = withChangeTimes(nextPrism.proxyTimes, previousPrism?.proxyTimes, changedProxies);
 
   // A removed or applied Planned swap is tombstoned at the wall clock, not
   // prism.updatedAt: queue edits don't bump it, and an applied swap that came
@@ -510,6 +521,10 @@ function buildPrismFromRow(prism) {
     markTimes: prism.mark_times || {},
     useDedicatedCommanderCopies: prism.use_dedicated_commander_copies || false,
     useDedicatedCommanderCopiesUpdatedAt: prism.use_dedicated_commander_copies_updated_at || null,
+    useProxies: prism.use_proxies || false,
+    useProxiesUpdatedAt: prism.use_proxies_updated_at || null,
+    proxies: prism.proxies || {},
+    proxyTimes: prism.proxy_times || {},
     nameUpdatedAt: prism.name_updated_at || null,
     removedCards: prism.removed_cards || [],
     plannedSwaps: (prism.planned_swaps || []).map(swap => ({
@@ -637,11 +652,13 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
   const localMCTime = getTimestampMs(localPrism.markedCardsUpdatedAt);
   const cloudMCTime = getTimestampMs(cloudPrism.markedCardsUpdatedAt);
 
-  // Merged on its own timestamp, not via basePrism: prism.updatedAt is bumped
-  // by mark-toggle (high frequency), so whole-prism LWW would silently revert
-  // a toggle made on another device (#145).
-  const localDCTime = getTimestampMs(localPrism.useDedicatedCommanderCopiesUpdatedAt);
-  const cloudDCTime = getTimestampMs(cloudPrism.useDedicatedCommanderCopiesUpdatedAt);
+  // PRISM menu toggles merge on their own timestamp, not via basePrism:
+  // prism.updatedAt is bumped by mark-toggle (high frequency), so whole-prism
+  // LWW would silently revert a toggle made on another device (#145).
+  const byOwnTime = (field, timeField) => {
+    const side = getTimestampMs(localPrism[timeField]) >= getTimestampMs(cloudPrism[timeField]) ? localPrism : cloudPrism;
+    return { [field]: side[field] || false, [timeField]: side[timeField] || null };
+  };
   // The name too (#506). Neither side renamed since the field shipped: basePrism's, as before.
   const nameSource = !localPrism.nameUpdatedAt && !cloudPrism.nameUpdatedAt ? basePrism
     : getTimestampMs(localPrism.nameUpdatedAt) >= getTimestampMs(cloudPrism.nameUpdatedAt) ? localPrism : cloudPrism;
@@ -649,15 +666,12 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
   return repairMergedStructure({
     ...basePrism,
     ...mergeMarks(localPrism, cloudPrism),
+    ...mergeProxies(localPrism, cloudPrism),
     markedCardsUpdatedAt: localMCTime >= cloudMCTime
       ? localPrism.markedCardsUpdatedAt
       : cloudPrism.markedCardsUpdatedAt,
-    useDedicatedCommanderCopies: localDCTime >= cloudDCTime
-      ? localPrism.useDedicatedCommanderCopies || false
-      : cloudPrism.useDedicatedCommanderCopies || false,
-    useDedicatedCommanderCopiesUpdatedAt: localDCTime >= cloudDCTime
-      ? localPrism.useDedicatedCommanderCopiesUpdatedAt || null
-      : cloudPrism.useDedicatedCommanderCopiesUpdatedAt || null,
+    ...byOwnTime('useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'),
+    ...byOwnTime('useProxies', 'useProxiesUpdatedAt'),
     name: nameSource.name,
     nameUpdatedAt: nameSource.nameUpdatedAt || null,
     removedCards: mergeRemovedCards(
@@ -800,6 +814,10 @@ const PRISM_SELECT = `
   mark_times,
   use_dedicated_commander_copies,
   use_dedicated_commander_copies_updated_at,
+  use_proxies,
+  use_proxies_updated_at,
+  proxies,
+  proxy_times,
   name_updated_at,
   removed_cards,
   created_at,
@@ -1048,6 +1066,10 @@ async function savePrismToSupabase(prism) {
         mark_times: prism.markTimes || {},
         use_dedicated_commander_copies: prism.useDedicatedCommanderCopies || false,
         use_dedicated_commander_copies_updated_at: prism.useDedicatedCommanderCopiesUpdatedAt || null,
+        use_proxies: prism.useProxies || false,
+        use_proxies_updated_at: prism.useProxiesUpdatedAt || null,
+        proxies: prism.proxies || {},
+        proxy_times: prism.proxyTimes || {},
         name_updated_at: prism.nameUpdatedAt || null,
         removed_cards: prism.removedCards || [],
         created_at: prism.createdAt || prismUpdatedAt,
@@ -1405,6 +1427,22 @@ function mergeMarks(local, cloud) {
     return localMs > cloudMs ? localMarked.has(key) : cloudMarked.has(key);
   });
   return { markedCards, markTimes: newerTimes(localTimes, cloudTimes) };
+}
+
+/**
+ * Proxy counts (#547) merge per card name on proxyTimes, newer wins, ties
+ * local, as marks do (#500): two devices editing different cards keep both,
+ * and the newer edit to one card wins. A count of 0 is no entry.
+ */
+function mergeProxies(local, cloud) {
+  const localTimes = local.proxyTimes || {};
+  const cloudTimes = cloud.proxyTimes || {};
+  const proxies = {};
+  for (const name of new Set([...Object.keys(local.proxies || {}), ...Object.keys(cloud.proxies || {})])) {
+    const side = getTimestampMs(localTimes[name]) >= getTimestampMs(cloudTimes[name]) ? local : cloud;
+    if (side.proxies?.[name]) proxies[name] = side.proxies[name];
+  }
+  return { proxies, proxyTimes: newerTimes(localTimes, cloudTimes) };
 }
 
 /**

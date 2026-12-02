@@ -1902,3 +1902,28 @@ BEGIN;
   ALTER TABLE prisms
     ADD COLUMN IF NOT EXISTS name_updated_at TIMESTAMPTZ DEFAULT NULL;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Add prisms proxy columns (#547)
+-- ============================================
+-- proxies: { normalized card name: proxy copies } across the PRISM, never on
+-- deck rows. proxy_times: { name: ISO time } of each count's last change; the
+-- client merges counts per name, newer time wins, like mark_times. The raw
+-- count is kept; the client caps it at the copies the PRISM needs. Both must be
+-- objects, and each count whole copies, at least 1 (no entry is 0), or every
+-- client's read of the PRISM breaks (the backup import keeps the same).
+-- use_proxies: the PRISM menu's Proxies toggle, merged on its own
+-- use_proxies_updated_at, not updated_at, which every mark bumps (like
+-- use_dedicated_commander_copies). Off and NULL on existing rows.
+-- Deploy before the client that selects them: PRISM_SELECT reads the columns,
+-- so a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS proxies JSONB NOT NULL DEFAULT '{}'::jsonb
+      CHECK (jsonb_typeof(proxies) = 'object'
+        AND NOT jsonb_path_exists(proxies, 'strict $.* ? (@.type() != "number" || @ < 1 || @.floor() != @)')),
+    ADD COLUMN IF NOT EXISTS proxy_times JSONB NOT NULL DEFAULT '{}'::jsonb
+      CHECK (jsonb_typeof(proxy_times) = 'object'),
+    ADD COLUMN IF NOT EXISTS use_proxies BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS use_proxies_updated_at TIMESTAMPTZ DEFAULT NULL;
+COMMIT;

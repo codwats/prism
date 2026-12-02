@@ -107,6 +107,13 @@
                   <p class="prism-menu-note wa-caption-s">
                     Sleeve a dedicated copy of each commander instead of sharing it with other decks. Synced with this PRISM.
                   </p>
+                  <!-- Per-PRISM, synced (#547). Write path in features/events.js -->
+                  <wa-dropdown-item id="use-proxies" type="checkbox">
+                    Proxies
+                  </wa-dropdown-item>
+                  <p class="prism-menu-note wa-caption-s">
+                    Count the proxy copies of each card, and leave them out of what this PRISM saved. Synced with this PRISM.
+                  </p>
                   <wa-divider></wa-divider>
                   <wa-dropdown-item id="btn-export-json">
                     <wa-icon slot="icon" name="file-code"></wa-icon>
@@ -405,6 +412,12 @@
                           <span class="wa-heading-l" id="stat-shared">0</span>
                           <span class="wa-caption-s stat-note">Copies in 2+ decks</span>
                         </div>
+                        <!-- Proxies toggle on only (#547, results.js) -->
+                        <div class="wa-stack wa-gap-3xs proxies-only" hidden>
+                          <span class="wa-caption-s">Proxies</span>
+                          <span class="wa-heading-l" id="stat-proxies">0</span>
+                          <span class="wa-caption-s stat-note">Copies to replace</span>
+                        </div>
                         <!-- Shown once prices load (results.js updateSavedStat); hidden when nothing is priced. -->
                         <div class="wa-stack wa-gap-3xs" id="stat-saved-wrap" style="grid-column: 1 / -1;" hidden>
                           <span class="wa-caption-s">This PRISM saved</span>
@@ -517,6 +530,9 @@
                       <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Artifact">Artifact</wa-dropdown-item>
                       <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Enchantment">Enchantment</wa-dropdown-item>
                       <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Land">Land</wa-dropdown-item>
+                      <!-- Proxies toggle on only (#547, results.js) -->
+                      <wa-divider class="proxies-only" hidden></wa-divider>
+                      <wa-dropdown-item id="proxies-filter" class="proxies-only" type="checkbox" hidden>Proxies only</wa-dropdown-item>
                       <wa-divider></wa-divider>
                       <wa-dropdown-item id="filters-clear">
                         <wa-icon slot="icon" name="xmark"></wa-icon>

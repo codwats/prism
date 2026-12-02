@@ -2,11 +2,14 @@
  * Copies a PRISM saves: per card, the copies each logical deck would need on
  * its own (a split group is one deck, its largest variant) minus the copies
  * the PRISM actually needs (`totalQuantity`, which already holds dedicated
- * commander copies and Separate sleeves). Basic lands are left out.
+ * commander copies and Separate sleeves). Basic lands are left out. While
+ * Proxies is on (#547), only the real share counts: copies saved × (real
+ * copies ÷ copies needed), so a card that is all proxies saved nothing.
  */
 import { normalizeCardName } from './parser.js';
+import { proxyCopies } from './proxies.js';
 
-/** @returns {Map<string, number>} card display name -> copies saved (only > 0) */
+/** @returns {Map<string, number>} card display name -> copies saved (only > 0; fractional with proxies) */
 export function savedCopiesByCard(prism, processedCards) {
   const groupIds = new Set((prism.splitGroups || []).map((g) => g.id));
   const perLogical = new Map(); // normalized name -> Map(logical deck id -> copies)
@@ -29,7 +32,9 @@ export function savedCopiesByCard(prism, processedCards) {
     const decks = perLogical.get(card.normalizedName);
     if (!decks || card.isBasicLand) continue;
     const without = [...decks.values()].reduce((s, q) => s + q, 0);
-    if (without > card.totalQuantity) saved.set(card.name, without - card.totalQuantity);
+    const real = card.totalQuantity - (prism.useProxies ? proxyCopies(prism, card) : 0);
+    const copies = (without - card.totalQuantity) * real / card.totalQuantity;
+    if (copies > 0) saved.set(card.name, copies);
   }
   return saved;
 }

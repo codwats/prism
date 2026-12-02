@@ -60,6 +60,11 @@ A qualifier on a Core batch that exists because the PRISM gives a commander its 
 **Physical total**:
 The number of physical copies of a card needed across a PRISM. It equals the sum of that card's marking-batch quantities.
 
+**Proxy**:
+A printed stand-in for a card. A PRISM counts its proxies per card, across every deck, never per deck or per batch: "2 of 3" means two of the three copies the PRISM needs are proxies. The count is kept when the card leaves every deck, shown at most the Physical total, and a new copy counts as real. Counted only while the PRISM's **Proxies** toggle is on, when "This PRISM saved" leaves the proxy share out.
+_Avoid_: fake, counterfeit, printout
+_In code_: `prism.proxies` (normalized card name → copies) with `proxyTimes`, the toggle `useProxies` (#547).
+
 **Swap**:
 One card replacing another in a deck: a pair of an outgoing card and an incoming card, never two unrelated edits. What a Swap costs is counted in marks: the marks to clear and the marks that must be added.
 _Avoid_: replacement (as a term), substitution, paint cost
