@@ -619,11 +619,13 @@ export function renderResults({ preserveRows = false } = {}) {
         <span class="proxy-label">Proxy</span>
       </label></td>`;
     }
+    // aria-disabled, not disabled, at either end: the button keeps focus after the re-render.
+    const atEnd = (end) => (copies === end ? ' aria-disabled="true"' : '');
     return `<td class="proxy-cell"><span class="proxy-stepper" role="group" aria-label="${name} proxies: ${copies} of ${card.totalQuantity}">
       <span class="proxy-label">Proxies</span>
-      <button type="button" class="proxy-step" data-card-name="${name}" data-step="-1" aria-label="One fewer proxy">−</button>
+      <button type="button" class="proxy-step" data-card-name="${name}" data-step="-1" aria-label="One fewer proxy"${atEnd(0)}>−</button>
       <span aria-hidden="true">${copies} of ${card.totalQuantity}</span>
-      <button type="button" class="proxy-step" data-card-name="${name}" data-step="1" aria-label="One more proxy">+</button>
+      <button type="button" class="proxy-step" data-card-name="${name}" data-step="1" aria-label="One more proxy"${atEnd(card.totalQuantity)}>+</button>
     </span></td>`;
   };
 
@@ -1103,7 +1105,7 @@ function updateFiltersButtonLabel() {
   const facets = [];
   if (state.selectedDeckIds.size > 0) facets.push(`Decks (${state.selectedDeckIds.size})`);
   if (state.selectedTypes.size > 0) facets.push(`Types (${state.selectedTypes.size})`);
-  if (state.currentPrism?.useProxies && state.elements.proxiesFilter?.checked) facets.push('Proxies');
+  if (showProxyColumn(resultsFilterValue()) && state.elements.proxiesFilter?.checked) facets.push('Proxies');
   if (state.elements.undoneFilter?.checked) facets.push('Undone');
   if (state.elements.oneMarkFilter?.checked) facets.push('One Mark at a Time');
   if (state.elements.showAllSlots?.checked) facets.push('All slots');

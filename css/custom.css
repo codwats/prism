@@ -322,6 +322,10 @@ wa-page[view='desktop'] [data-toggle-nav] {
   border-radius: var(--wa-border-radius-s);
   cursor: pointer;
 }
+.results-table .proxy-step[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
 @media (pointer: coarse) {
   .results-table .proxy-step {
     min-width: 44px;
