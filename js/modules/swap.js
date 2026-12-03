@@ -9,7 +9,7 @@ import { processCards, unsplitGroup } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
 import { POOL_MARK_COLOR, poolMarkKey, poolNameKey, isPoolTickOf } from "./pool-mark.js";
-import { PROXY_MARK_COLOR, proxyMarkKey, proxyMarksPainted } from "./proxy-mark.js";
+import { PROXY_MARK_COLOR, proxyMarkKey, proxyMarksPainted, isProxyTickOf, proxyTickName } from "./proxy-mark.js";
 import { proxyCopies } from "./proxies.js";
 
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
@@ -338,9 +338,7 @@ export function trackStaleProxyMarks(prism, now = new Date().toISOString(), afte
     const card = findCard(after, name);
     return card ? proxyCopies(prism, card) : 0;
   };
-  const ticked = new Set((prism.markedCards || [])
-    .filter((k) => typeof k === "string" && k.startsWith("proxy:"))
-    .map((k) => k.slice("proxy:".length, k.lastIndexOf("|"))));
+  const ticked = new Set((prism.markedCards || []).map(proxyTickName).filter((name) => name !== null));
   for (const name of ticked) {
     const painted = proxyMarksPainted(prism.markedCards, name);
     const left = proxiesNow(name);
@@ -373,9 +371,16 @@ export function clearRemoval(prism, row) {
   closeRemoval(row);
   if (row.proxyMark) {
     // #549: a mark stays on each proxy still counted, so the tick says that many.
-    const prefix = `proxy:${row.cardName}|`;
-    prism.markedCards = (prism.markedCards || []).filter((k) => !String(k).startsWith(prefix));
+    prism.markedCards = (prism.markedCards || []).filter((k) => !isProxyTickOf(k, row.cardName));
     if (row.newQuantity) prism.markedCards.push(proxyMarkKey(row.cardName, row.newQuantity));
+    // The clear beats any tick another device made before it and syncs later:
+    // each count, the one left included, changes now (markTimes, #500).
+    // shortcut: up to the copies this device knows of, raise the bound if
+    // another device's tick for more copies than that ever reopens a cleared row.
+    const most = Math.max(row.previousQuantity || 0, findCard(processCards(prism), row.cardName)?.totalQuantity || 0);
+    const now = new Date().toISOString();
+    prism.markTimes = { ...prism.markTimes };
+    for (let n = 1; n <= most; n++) prism.markTimes[proxyMarkKey(row.cardName, n)] = now;
     return;
   }
   if (!row.poolMark) return;

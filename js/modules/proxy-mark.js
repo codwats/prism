@@ -30,11 +30,17 @@ export const proxyMark = (copies) => ({
 /** The Done tick for proxy marks painted on `copies` of a card's sleeves. */
 export const proxyMarkKey = (name, copies) => `proxy:${name}|${copies}`;
 
+/** Whether a markedCards key is one of the card's proxy mark ticks. */
+export const isProxyTickOf = (key, name) => typeof key === 'string' && key.startsWith(`proxy:${name}|`);
+
+/** The card name a proxy mark tick is for, or null for any other key. */
+export const proxyTickName = (key) =>
+  (typeof key === 'string' && key.startsWith('proxy:') ? key.slice('proxy:'.length, key.lastIndexOf('|')) : null);
+
 /** Proxy marks painted on a card: the highest count ticked (another device's tick can sit beside this one's). */
 export function proxyMarksPainted(markedCards, name) {
-  const prefix = `proxy:${name}|`;
   return (markedCards || []).reduce(
-    (n, k) => (typeof k === 'string' && k.startsWith(prefix) ? Math.max(n, Number(k.slice(prefix.length)) || 0) : n), 0);
+    (n, k) => (isProxyTickOf(k, name) ? Math.max(n, Number(k.slice(k.lastIndexOf('|') + 1)) || 0) : n), 0);
 }
 
 /**
