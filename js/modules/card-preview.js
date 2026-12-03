@@ -3,7 +3,7 @@
 import { fetchCard } from './scryfall.js';
 import { getPreferences, getStripeNumbersMode } from './storage.js';
 import { stripeNumberLabel, countVisibleMarks, STRIPE_SPARSE_MAX } from '../core/utils.js';
-import { proxyMarkText } from './proxy-mark.js';
+import { proxyMarkText, isHoleMark } from './proxy-mark.js';
 
 // Strip back-face name from DFCs for Scryfall lookup
 // "Bala Ged Recovery // Bala Ged Sanctuary" → "Bala Ged Recovery"
@@ -162,7 +162,7 @@ function createStripeOverlay(stripes) {
     if (stripe.markType === 'membership') continue;
 
     // The Pool (#548) and proxy (#549) marks: a dot at its jig hole, wherever the corner puts it
-    if (stripe.markType === 'pool' || stripe.markType === 'proxy') {
+    if (isHoleMark(stripe)) {
       const hole = document.createElement('div');
       const { x, y } = markHolePoint(stripe.markType, { sideARight, topDown }, DISPLAY_WIDTH, DISPLAY_HEIGHT);
       const size = MARK_HOLES.diameter * DISPLAY_WIDTH;

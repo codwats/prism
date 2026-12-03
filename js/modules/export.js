@@ -7,8 +7,8 @@ import { processCards, getColorName, formatSlotLabel, commanderNames, isConstruc
 import { stripeNumberLabel, countVisibleMarks, STRIPE_SPARSE_MAX, escapeHtml, isCardDone } from '../core/utils.js';
 import { getPreferences, getStripeNumbersMode } from './storage.js';
 import { proxyCopies } from './proxies.js';
-import { marksWithPool, POOL_MARK_COLOR, POOL_MARK_TEXT } from './pool-mark.js';
-import { marksWithProxy, paintsProxyMarks, PROXY_MARK_COLOR } from './proxy-mark.js';
+import { POOL_MARK_COLOR, POOL_MARK_TEXT } from './pool-mark.js';
+import { marksWithHoles, paintsProxyMarks, proxyMarkText, PROXY_MARK_COLOR } from './proxy-mark.js';
 
 /**
  * Escape a value for CSV (handle commas, quotes, newlines)
@@ -535,7 +535,7 @@ export function generatePrintableGuide(prism) {
     // The proxy mark (#549), before every slot as at the Slot 1 end of Side B
     const proxy = stripes.find(s => s.markType === 'proxy');
     let stripeIndicators = proxy
-      ? `<div class="stripe-slot"><div class="slot-dot-row"></div><div class="proxy-hole" style="background: ${PROXY_MARK_COLOR}" title="${proxy.deckName}"></div></div>`
+      ? `<div class="stripe-slot"><div class="slot-dot-row"></div><div class="proxy-hole" style="background: ${PROXY_MARK_COLOR}" title="${proxyMarkText(proxy.copies)}"></div></div>`
       : '';
     for (const pos of allPositions) {
       const stripe = stripeMap.get(pos);
@@ -574,14 +574,14 @@ export function generatePrintableGuide(prism) {
         html += `
       <tr class="${b.isPool ? 'shared' : ''}">
         <td class="${nameClass}">${escapeHtml(card.name)}${basicTag} — ${b.copyCount} ${b.copyCount === 1 ? 'copy' : 'copies'}</td>
-        <td><div class="stripe-indicator">${stripeStripHtml(marksWithProxy(prism, card, marksWithPool(prism, b)))}</div></td>
+        <td><div class="stripe-indicator">${stripeStripHtml(marksWithHoles(prism, card, b))}</div></td>
       </tr>`;
       }
     } else {
       html += `
       <tr class="${card.logicalDeckCount > 1 ? 'shared' : ''}">
         <td class="${nameClass}">${escapeHtml(card.name)}${basicTag}</td>
-        <td><div class="stripe-indicator">${stripeStripHtml(marksWithProxy(prism, card, marksWithPool(prism, card)))}</div></td>
+        <td><div class="stripe-indicator">${stripeStripHtml(marksWithHoles(prism, card))}</div></td>
       </tr>`;
     }
   }

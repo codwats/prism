@@ -8,6 +8,7 @@
  * stripe Done gate, so isCardDone never sees it.
  */
 import { proxyCopies } from './proxies.js';
+import { marksWithPool, POOL_MARK_TEXT } from './pool-mark.js';
 
 export const PROXY_MARK_COLOR = '#3C5890'; // Navy: one fixed colour, no setting; dark, so it never reads as the white Pool mark
 
@@ -24,8 +25,14 @@ export const proxyMarkText = (copies) =>
  * Position -Infinity sorts it before every slot, as it sits at the Slot 1 end.
  */
 export const proxyMark = (copies) => ({
-  markType: 'proxy', side: 'b', position: -Infinity, color: PROXY_MARK_COLOR, copies, deckName: proxyMarkText(copies),
+  markType: 'proxy', side: 'b', position: -Infinity, color: PROXY_MARK_COLOR, copies, deckName: 'Proxy mark',
 });
+
+/** Whether a mark is one painted through a jig hole: the Pool mark or the proxy mark. */
+export const isHoleMark = (s) => s.markType === 'pool' || s.markType === 'proxy';
+
+/** A hole mark's legend line. */
+export const holeMarkText = (s) => (s.markType === 'proxy' ? proxyMarkText(s.copies) : POOL_MARK_TEXT);
 
 /** The Done tick for proxy marks painted on `copies` of a card's sleeves. */
 export const proxyMarkKey = (name, copies) => `proxy:${name}|${copies}`;
@@ -44,11 +51,13 @@ export function proxyMarksPainted(markedCards, name) {
 }
 
 /**
- * A card's marks plus its proxy mark, when the PRISM paints them and the card
- * has proxies. `card` is the processed card the row belongs to: a batch row
- * passes its card. Pass, token and to-add rows carry no count of their own.
+ * A row's marks plus its hole marks: the Pool mark (marksWithPool), and the
+ * proxy mark when the PRISM paints them and the card has proxies. `card` is
+ * the processed card the row belongs to: a batch row passes its card and
+ * itself as `row`. Pass, token and to-add rows carry no count of their own.
  */
-export function marksWithProxy(prism, card, stripes) {
+export function marksWithHoles(prism, card, row = card) {
+  const stripes = marksWithPool(prism, row);
   const copies = paintsProxyMarks(prism) && card?.normalizedName && !card.isToken ? proxyCopies(prism, card) : 0;
   return copies ? [proxyMark(copies), ...stripes] : stripes;
 }

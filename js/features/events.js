@@ -5,8 +5,7 @@
 import { state } from '../core/state.js';
 import { downloadCSV, downloadJSON, openPrintableGuide, downloadUndoneTxt, copyUndoneToClipboard } from '../modules/export.js';
 import { wireCardPreview, refreshOpenPreview } from '../modules/card-preview.js';
-import { marksWithPool } from '../modules/pool-mark.js';
-import { marksWithProxy } from '../modules/proxy-mark.js';
+import { marksWithHoles } from '../modules/proxy-mark.js';
 import { trackStaleProxyMarks } from '../modules/swap.js';
 import {
   handleDeckFormSubmit,
@@ -402,7 +401,7 @@ export function setupEventListeners() {
       const batchKey = cell.dataset.batchKey || cell.closest('tr.batch-subrow')?.dataset.cardKey;
       const row = (batchKey && card?.batches?.find(b => b.key === batchKey)) || card;
       // A pool batch shows its Pool mark (#548); any row of a proxied card its proxy mark (#549)
-      return row ? marksWithProxy(state.currentPrism, card, marksWithPool(state.currentPrism, row)) : [];
+      return row ? marksWithHoles(state.currentPrism, card, row) : [];
     });
   }
 }
