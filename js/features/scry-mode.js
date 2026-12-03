@@ -10,7 +10,7 @@ import { setCardMarked } from './deck-list.js';
 import { renderResults, updateMarkedProgress } from './results.js';
 import { getColorName, formatSlotLabel } from '../modules/processor.js';
 import { escapeHtml, rowDoneKey, rowImageName } from '../core/utils.js';
-import { POOL_MARK_TEXT } from '../modules/pool-mark.js';
+import { isHoleMark, holeMarkText } from '../modules/proxy-mark.js';
 
 // Search (#478) jumps within these rows; order and membership never change.
 let session = createScrySession([]);
@@ -44,9 +44,9 @@ export function scryLegend(stripes) {
     .sort((a, b) => a.position - b.position)
     .map((s) => ({
       color: s.color,
-      isDot: s.markType === 'dot' || s.markType === 'pool' || s.markType === 'proxy',
-      text: s.markType === 'proxy' ? s.deckName : s.markType === 'pool'
-        ? POOL_MARK_TEXT
+      isDot: s.markType === 'dot' || isHoleMark(s),
+      text: isHoleMark(s)
+        ? holeMarkText(s)
         : `${getColorName(s.color)}${s.markType === 'dot' ? ' dot' : ''}, ${s.deckName}, ${formatSlotLabel(s.position)}`,
     }));
 }

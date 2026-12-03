@@ -5,8 +5,8 @@
 import { state } from '../core/state.js';
 import { downloadCSV, downloadJSON, openPrintableGuide, downloadUndoneTxt, copyUndoneToClipboard } from '../modules/export.js';
 import { wireCardPreview, refreshOpenPreview } from '../modules/card-preview.js';
-import { marksWithPool } from '../modules/pool-mark.js';
-import { marksWithProxy } from '../modules/proxy-mark.js';
+import { marksWithHoles } from '../modules/proxy-mark.js';
+import { trackStaleProxyMarks } from '../modules/swap.js';
 import {
   handleDeckFormSubmit,
   resetDeckForm,
@@ -117,10 +117,7 @@ export function setupEventListeners() {
     const field = e.detail.item && prismToggles.get(e.detail.item);
     if (!field) return;
     e.preventDefault();
-    const now = new Date().toISOString();
-    state.currentPrism[field] = !!e.detail.item.checked;
-    state.currentPrism[`${field}UpdatedAt`] = now;
-    state.currentPrism.updatedAt = now;
+    setPrismToggle(state.currentPrism, field, !!e.detail.item.checked);
     savePrism(state.currentPrism);
     renderAll();
   });
@@ -404,7 +401,17 @@ export function setupEventListeners() {
       const batchKey = cell.dataset.batchKey || cell.closest('tr.batch-subrow')?.dataset.cardKey;
       const row = (batchKey && card?.batches?.find(b => b.key === batchKey)) || card;
       // A pool batch shows its Pool mark (#548); any row of a proxied card its proxy mark (#549)
-      return row ? marksWithProxy(state.currentPrism, card, marksWithPool(state.currentPrism, row)) : [];
+      return row ? marksWithHoles(state.currentPrism, card, row) : [];
     });
   }
+}
+
+/** Set a per-PRISM toggle with its own merge time; the caller saves. */
+export function setPrismToggle(prism, field, value) {
+  const now = new Date().toISOString();
+  prism[field] = value;
+  prism[`${field}UpdatedAt`] = now;
+  prism.updatedAt = now;
+  // Dedicated copies off can lower a card's copies, and its capped proxy count (#549).
+  if (field === 'useDedicatedCommanderCopies') trackStaleProxyMarks(prism, now);
 }

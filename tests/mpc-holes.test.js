@@ -43,27 +43,53 @@ test('holes sit on Side B inside the cut card, proxy at the Slot 1 end', () => {
 	}
 });
 
-test('no hole overlaps a printed stripe or dot for all four corners', () => {
+test('no hole overlaps a printed stripe or dot for all four corners, however long the stripes are set', () => {
 	const layout = computeLayout(W, H);
-	const stripeLen = (3.05 + G.stripeVisibleMm) * layout.pxPerMm;
-	for (const name of CORNERS) {
-		const corner = cornerToConfig(name);
-		for (const h of holeMarks(layout, corner, { proxy: true, pool: true })) {
-			for (let pos = 1; pos <= 48; pos++) {
-				const top = slotTopY(pos, layout, G, corner.topDown);
-				const bottom = top + G.stripeThicknessMm * layout.pxPerMm;
-				const onRight = (pos <= 24) === corner.sideARight;
-				const inX = onRight ? h.x + h.r > W - stripeLen : h.x - h.r < stripeLen;
-				const inY = h.y + h.r > top && h.y - h.r < bottom;
-				assert.ok(!(inX && inY), `${name} slot ${pos} stripe`);
-				if (pos > 24) continue;
-				for (const i of [0, 1]) { // a dot variant's two dots
-					const inset = (G.dotInsetMm + i * G.dotSpacingMm) * layout.pxPerMm;
-					const cx = corner.sideARight ? layout.cutRight - inset : layout.cutLeft + inset;
-					const gap = Math.hypot(cx - h.x, top + (G.stripeThicknessMm * layout.pxPerMm) / 2 - h.y);
-					assert.ok(gap > h.r + (G.dotDiameterMm * layout.pxPerMm) / 2, `${name} slot ${pos} dot ${i}`);
+	// The defaults; stripes reaching 12 and 20 mm onto the face (past the hole's
+	// usual inset); slot 1 close to the cut line, under the proxy hole's height.
+	const geometries = [G, { ...G, stripeVisibleMm: 12 }, { ...G, stripeVisibleMm: 20, firstSlotOffsetMm: 3, dotInsetMm: 12 }];
+	for (const geom of geometries) {
+		const stripeLen = (3.05 + geom.stripeVisibleMm) * layout.pxPerMm;
+		for (const name of CORNERS) {
+			const corner = cornerToConfig(name);
+			const label = `${geom.stripeVisibleMm} mm, ${name}`;
+			for (const h of holeMarks(layout, corner, { proxy: true, pool: true }, geom)) {
+				for (let pos = 1; pos <= 48; pos++) {
+					const top = slotTopY(pos, layout, geom, corner.topDown);
+					const bottom = top + geom.stripeThicknessMm * layout.pxPerMm;
+					const onRight = (pos <= 24) === corner.sideARight;
+					const inX = onRight ? h.x + h.r > W - stripeLen : h.x - h.r < stripeLen;
+					const inY = h.y + h.r > top && h.y - h.r < bottom;
+					assert.ok(!(inX && inY), `${label} slot ${pos} stripe`);
+					if (pos > 24) continue;
+					for (const i of [0, 1]) { // a dot variant's two dots
+						const inset = (geom.dotInsetMm + i * geom.dotSpacingMm) * layout.pxPerMm;
+						const cx = corner.sideARight ? layout.cutRight - inset : layout.cutLeft + inset;
+						const gap = Math.hypot(cx - h.x, top + (geom.stripeThicknessMm * layout.pxPerMm) / 2 - h.y);
+						assert.ok(gap > h.r + (geom.dotDiameterMm * layout.pxPerMm) / 2, `${label} slot ${pos} dot ${i}`);
+					}
 				}
 			}
 		}
 	}
+});
+
+const { sourceCardsFromPrism, sourceCardsFromJson } = await import('../js/features/mpc-stripes.js');
+const { createPrism, createDeck } = await import('../js/modules/processor.js');
+const { exportToJSON } = await import('../js/modules/export.js');
+
+test('a one-batch pool card prints its pool hole from the PRISM and from its JSON export; a multi-batch one never does', () => {
+	const row = (name, quantity = 1) => ({ name, quantity, isCommander: false, isBasicLand: false });
+	const prism = createPrism('MPC');
+	prism.decks = [
+		// Sol Ring: one pool batch. Forest: a pool batch of 1 and a core batch of 2.
+		createDeck({ id: 'A', name: 'Alpha', bracket: 3, color: '#FF0000', stripePosition: 1, cards: [row('Sol Ring'), row('Forest', 3), row('Opt')] }),
+		createDeck({ id: 'B', name: 'Beta', bracket: 3, color: '#00FF00', stripePosition: 2, cards: [row('Sol Ring'), row('Forest')] }),
+	];
+	const pooled = (cards) => cards.filter((c) => c.poolMark).map((c) => c.name);
+	assert.deepEqual(pooled(sourceCardsFromPrism(prism)), []);
+	assert.deepEqual(pooled(sourceCardsFromJson(JSON.parse(exportToJSON(prism)))), [], 'Pool marks off');
+	prism.usePoolMarks = true;
+	assert.deepEqual(pooled(sourceCardsFromPrism(prism)), ['Sol Ring']);
+	assert.deepEqual(pooled(sourceCardsFromJson(JSON.parse(exportToJSON(prism)))), ['Sol Ring']);
 });
