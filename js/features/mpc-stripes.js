@@ -17,7 +17,8 @@ import { processCards } from '../modules/processor.js';
 import { normalizeCardName } from '../modules/parser.js';
 import { cornerToConfig, getStripeEdge, markHolePoint, MARK_HOLES, RULER_ANCHORS } from '../modules/card-preview.js';
 import { PROXY_MARK_COLOR } from '../modules/proxy-mark.js';
-import { POOL_MARK_COLOR, marksWithPool } from '../modules/pool-mark.js';
+import { POOL_MARK_COLOR, hasPoolMark } from '../modules/pool-mark.js';
+import { buildPrismFromJson } from '../modules/prism-import.js';
 import { showError, showSuccess } from '../core/notifications.js';
 import { debugLog, escapeHtml, slotNumberLabel, countVisibleMarks } from '../core/utils.js';
 
@@ -128,31 +129,44 @@ function refreshEntryViews() {
   drawPreview();
 }
 
-function loadPrismSource(prism) {
-  if (!prism) return;
-  const processed = processCards(prism);
-  const cards = processed.map(card => ({
+// One printable entry per processed card. No pool hole on a multi-batch card:
+// MPC prints one image per card and can't tell which copies are pool.
+export function sourceCardsFromPrism(prism) {
+  return processCards(prism).map(card => ({
     name: card.name,
     normalizedName: card.normalizedName || normalizeCardName(card.name),
     stripes: card.stripes.filter(s => s.markType !== 'membership'),
-    // The Pool hole is the PRISM's Pool marks toggle on a pool-batch card; a JSON export carries neither.
-    poolMark: marksWithPool(prism, card).length > card.stripes.length,
+    poolMark: hasPoolMark(prism, card),
   }));
+}
+
+// An export's cards keep their stripes; its decks rebuild the batches, so a
+// one-batch pool card prints its pool hole as from a local PRISM.
+export function sourceCardsFromJson(data) {
+  const prism = data?.prism;
+  if (!prism || !Array.isArray(prism.cards)) {
+    throw new Error('Not a PRISM JSON export (missing prism.cards)');
+  }
+  const pool = new Set(Array.isArray(prism.decks) && prism.decks.length
+    ? sourceCardsFromPrism(buildPrismFromJson(data)).filter(c => c.poolMark).map(c => c.normalizedName)
+    : []);
+  return prism.cards.map(card => {
+    const normalizedName = normalizeCardName(card.name);
+    return { name: card.name, normalizedName, stripes: card.stripes || [], poolMark: pool.has(normalizedName) };
+  });
+}
+
+function loadPrismSource(prism) {
+  if (!prism) return;
+  const cards = sourceCardsFromPrism(prism);
   state.pinnedCorner = null; // local prism follows the live preference
   setCards(cards, `PRISM "${prism.name}"`);
   debugLog('MPC: loaded prism source', prism.name, cards.length, 'cards');
 }
 
 function loadJsonSource(data, filename) {
-  const prism = data?.prism;
-  if (!prism || !Array.isArray(prism.cards)) {
-    throw new Error('Not a PRISM JSON export (missing prism.cards)');
-  }
-  const cards = prism.cards.map(card => ({
-    name: card.name,
-    normalizedName: normalizeCardName(card.name),
-    stripes: card.stripes || [],
-  }));
+  const cards = sourceCardsFromJson(data);
+  const prism = data.prism;
   // Exports carry the corner preference; older exports fall back to the local one.
   state.pinnedCorner = prism.preferences?.stripeStartCorner || null;
   setCards(cards, `Imported "${filename}" (${prism.name || 'unnamed'})`);

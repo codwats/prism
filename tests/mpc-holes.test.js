@@ -67,3 +67,23 @@ test('no hole overlaps a printed stripe or dot for all four corners', () => {
 		}
 	}
 });
+
+const { sourceCardsFromPrism, sourceCardsFromJson } = await import('../js/features/mpc-stripes.js');
+const { createPrism, createDeck } = await import('../js/modules/processor.js');
+const { exportToJSON } = await import('../js/modules/export.js');
+
+test('a one-batch pool card prints its pool hole from the PRISM and from its JSON export; a multi-batch one never does', () => {
+	const row = (name, quantity = 1) => ({ name, quantity, isCommander: false, isBasicLand: false });
+	const prism = createPrism('MPC');
+	prism.decks = [
+		// Sol Ring: one pool batch. Forest: a pool batch of 1 and a core batch of 2.
+		createDeck({ id: 'A', name: 'Alpha', bracket: 3, color: '#FF0000', stripePosition: 1, cards: [row('Sol Ring'), row('Forest', 3), row('Opt')] }),
+		createDeck({ id: 'B', name: 'Beta', bracket: 3, color: '#00FF00', stripePosition: 2, cards: [row('Sol Ring'), row('Forest')] }),
+	];
+	const pooled = (cards) => cards.filter((c) => c.poolMark).map((c) => c.name);
+	assert.deepEqual(pooled(sourceCardsFromPrism(prism)), []);
+	assert.deepEqual(pooled(sourceCardsFromJson(JSON.parse(exportToJSON(prism)))), [], 'Pool marks off');
+	prism.usePoolMarks = true;
+	assert.deepEqual(pooled(sourceCardsFromPrism(prism)), ['Sol Ring']);
+	assert.deepEqual(pooled(sourceCardsFromJson(JSON.parse(exportToJSON(prism)))), ['Sol Ring']);
+});
