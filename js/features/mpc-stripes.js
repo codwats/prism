@@ -15,7 +15,9 @@
 import { getAllPrisms, getCurrentPrism, getPreferences } from '../modules/storage.js';
 import { processCards } from '../modules/processor.js';
 import { normalizeCardName } from '../modules/parser.js';
-import { cornerToConfig, getStripeEdge, RULER_ANCHORS } from '../modules/card-preview.js';
+import { cornerToConfig, getStripeEdge, markHolePoint, MARK_HOLES, RULER_ANCHORS } from '../modules/card-preview.js';
+import { PROXY_MARK_COLOR } from '../modules/proxy-mark.js';
+import { POOL_MARK_COLOR, marksWithPool } from '../modules/pool-mark.js';
 import { showError, showSuccess } from '../core/notifications.js';
 import { debugLog, escapeHtml, slotNumberLabel, countVisibleMarks } from '../core/utils.js';
 
@@ -64,6 +66,7 @@ const state = {
   geometry: { ...MPC_GEOMETRY_DEFAULTS },
   previewName: null,    // filename currently shown in the preview
   processing: false,
+  printProxy: true,     // every card printed here is a proxy, whatever the PRISM's Proxies settings say
 };
 
 let els = null;
@@ -132,6 +135,8 @@ function loadPrismSource(prism) {
     name: card.name,
     normalizedName: card.normalizedName || normalizeCardName(card.name),
     stripes: card.stripes.filter(s => s.markType !== 'membership'),
+    // The Pool hole is the PRISM's Pool marks toggle on a pool-batch card; a JSON export carries neither.
+    poolMark: marksWithPool(prism, card).length > card.stripes.length,
   }));
   state.pinnedCorner = null; // local prism follows the live preference
   setCards(cards, `PRISM "${prism.name}"`);
@@ -208,7 +213,7 @@ function matchedEntries() {
 
 // Per-image pixel layout: everything derives from pxPerMm so any source
 // resolution works. Width drives the scale; aspect deviations get flagged.
-function computeLayout(imgW, imgH) {
+export function computeLayout(imgW, imgH) {
   const pxPerMm = imgW / CARD_FULL_WIDTH_MM;
   const aspectOff =
     Math.abs(imgH / imgW - FULL_BLEED_ASPECT) / FULL_BLEED_ASPECT > ASPECT_TOLERANCE;
@@ -228,16 +233,34 @@ function slotIndex(position) {
 
 // Y of a slot's stripe top edge. topDown mirrors around the card centre exactly
 // like the physical jig being flipped (slot 1 measured from the bottom cut line).
-function slotTopY(position, layout, geometry, topDown) {
+export function slotTopY(position, layout, geometry, topDown) {
   const offsetMm = geometry.firstSlotOffsetMm + slotIndex(position) * geometry.slotPitchMm;
   return topDown
     ? layout.cutTop + offsetMm * layout.pxPerMm
     : layout.cutBottom - offsetMm * layout.pxPerMm - geometry.stripeThicknessMm * layout.pxPerMm;
 }
 
+// Which holes a card prints: the proxy hole when ticked, the pool hole on pool-batch cards.
+export function cardHoles(card, printProxy) {
+  return { proxy: !!printProxy, pool: !!card.poolMark };
+}
+
+// Jig holes as pixel circles, placed by the builder preview's fractions of the cut card.
+export function holeMarks(layout, cornerConfig, { proxy, pool }) {
+  const width = layout.cutRight - layout.cutLeft;
+  const height = layout.cutBottom - layout.cutTop;
+  const r = (MARK_HOLES.diameter * width) / 2;
+  return [[proxy, 'proxy', PROXY_MARK_COLOR], [pool, 'pool', POOL_MARK_COLOR]]
+    .filter(([on]) => on)
+    .map(([, hole, color]) => {
+      const p = markHolePoint(hole, cornerConfig, width, height);
+      return { x: layout.cutLeft + p.x, y: layout.cutTop + p.y, r, color };
+    });
+}
+
 // Draw a card's marks onto a full-bleed image context. Returns the layout so
 // callers can surface aspect warnings.
-function drawMarks(ctx, imgW, imgH, stripes, geometry, cornerConfig) {
+function drawMarks(ctx, imgW, imgH, stripes, geometry, cornerConfig, holes = {}) {
   const layout = computeLayout(imgW, imgH);
   const { sideARight, topDown } = cornerConfig;
   const thicknessPx = geometry.stripeThicknessMm * layout.pxPerMm;
@@ -275,6 +298,13 @@ function drawMarks(ctx, imgW, imgH, stripes, geometry, cornerConfig) {
 
     ctx.fillStyle = stripe.color;
     ctx.fillRect(onRight ? imgW - stripeLenPx : 0, yTop, stripeLenPx, thicknessPx);
+  }
+
+  for (const h of holeMarks(layout, cornerConfig, holes)) {
+    ctx.beginPath();
+    ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+    ctx.fillStyle = h.color;
+    ctx.fill();
   }
 
   return layout;
@@ -378,7 +408,7 @@ async function compositeEntry(entry, originalsDir, cornerConfig) {
   canvas.height = bitmap.height;
   const ctx = canvas.getContext('2d');
   ctx.drawImage(bitmap, 0, 0);
-  const layout = drawMarks(ctx, bitmap.width, bitmap.height, card.stripes, state.geometry, cornerConfig);
+  const layout = drawMarks(ctx, bitmap.width, bitmap.height, card.stripes, state.geometry, cornerConfig, cardHoles(card, state.printProxy));
   bitmap.close();
 
   const type = /\.png$/i.test(entry.name) ? 'image/png' : 'image/jpeg';
@@ -417,6 +447,7 @@ function getElements() {
     previewNote: byId('mpc-preview-note'),
     guideCut: byId('mpc-guide-cut'),
     guideRuler: byId('mpc-guide-ruler'),
+    proxyHole: byId('mpc-proxy-hole'),
     geomInputs: Array.from(document.querySelectorAll('.mpc-geom-input')),
     geomResetBtn: byId('btn-mpc-geom-reset'),
     processSection: byId('mpc-process-section'),
@@ -547,7 +578,7 @@ async function drawPreview() {
 
     const card = state.cardsByNorm.get(entry.matchNorm);
     const cornerConfig = cornerToConfig(activeCorner());
-    const layout = drawMarks(ctx, canvas.width, canvas.height, card.stripes, state.geometry, cornerConfig);
+    const layout = drawMarks(ctx, canvas.width, canvas.height, card.stripes, state.geometry, cornerConfig, cardHoles(card, state.printProxy));
     // Fall back to the attribute while the WA switch hasn't upgraded yet
     const isOn = el => el.checked ?? el.hasAttribute('checked');
     drawGuides(ctx, canvas.width, canvas.height, state.geometry, cornerConfig, {
@@ -752,6 +783,12 @@ export function initMpcStripes() {
     guide.addEventListener('change', drawPreview);
     guide.addEventListener('wa-change', drawPreview);
   }
+  const onProxyHole = () => {
+    state.printProxy = !!(els.proxyHole.checked ?? els.proxyHole.hasAttribute('checked'));
+    drawPreview();
+  };
+  els.proxyHole.addEventListener('change', onProxyHole);
+  els.proxyHole.addEventListener('wa-change', onProxyHole);
   for (const input of els.geomInputs) {
     input.addEventListener('input', handleGeometryInput);
     input.addEventListener('wa-input', handleGeometryInput);
