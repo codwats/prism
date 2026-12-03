@@ -1381,6 +1381,8 @@ test('a proxy count lowered on B below proxy marks A ticked without syncing open
 		await on(name, T(9), () => {
 			const rows = openRemovals(prism()).filter((r) => r.proxyMark);
 			assert.deepEqual(rows.map((r) => [r.cardName, r.previousQuantity, r.newQuantity]), [['Sol Ring', 2, 1]], name);
+			// B's merge found the row already there and left it: re-stamping it would re-sort Marks to Clear on every sync.
+			assert.deepEqual(rows.map((r) => r.removedAt), [T(7)], `${name}: the row keeps the time A opened it`);
 		});
 	}
 });
