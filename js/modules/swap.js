@@ -9,6 +9,8 @@ import { processCards, unsplitGroup } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
 import { POOL_MARK_COLOR, poolMarkKey, poolNameKey, isPoolTickOf } from "./pool-mark.js";
+import { PROXY_MARK_COLOR, proxyMarkKey, proxyMarksPainted } from "./proxy-mark.js";
+import { proxyCopies } from "./proxies.js";
 
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
 // A time strictly after `floor`, so mergeRemovedCards reads a changed row as newer.
@@ -258,6 +260,7 @@ export function trackStaleMarks(prism, before, now) {
     else rc.newQuantity = needed;
   }
   trackStalePoolMarks(prism, before, now, after);
+  trackStaleProxyMarks(prism, now, after);
   return [...painted, ...trackStaleParentStripes(prism, before, after, now)];
 }
 
@@ -322,12 +325,59 @@ export function trackStalePoolMarks(prism, before, now = new Date().toISOString(
 }
 
 /**
+ * #549: proxy marks ticked on more sleeves than the card has proxies now (the
+ * count was lowered, or copies left the PRISM). One row per card, like a Pool
+ * mark row: previousQuantity = marks ticked, newQuantity = proxies now. It
+ * closes once the count is back up; its tick stays, as the marks are still
+ * painted. Owned by no deck (deckId 'proxy', proxyMark), so the auto-clear,
+ * the return check and Sleeve reuse pass it by.
+ */
+export function trackStaleProxyMarks(prism, now = new Date().toISOString(), after = processCards(prism)) {
+  prism.removedCards ??= [];
+  const proxiesNow = (name) => {
+    const card = findCard(after, name);
+    return card ? proxyCopies(prism, card) : 0;
+  };
+  const ticked = new Set((prism.markedCards || [])
+    .filter((k) => typeof k === "string" && k.startsWith("proxy:"))
+    .map((k) => k.slice("proxy:".length, k.lastIndexOf("|"))));
+  for (const name of ticked) {
+    const painted = proxyMarksPainted(prism.markedCards, name);
+    const left = proxiesNow(name);
+    if (left >= painted) continue;
+    trackRemovedCard(prism, {
+      cardName: name,
+      deckId: "proxy",
+      deckName: "Proxy mark",
+      deckColor: PROXY_MARK_COLOR,
+      stripePosition: null,
+      removedAt: now,
+      previousQuantity: painted,
+      newQuantity: left,
+      isCommander: false,
+      proxyMark: true,
+    });
+  }
+  for (const rc of openRemovals(prism)) {
+    if (rc.proxyMark && proxiesNow(rc.cardName) >= rc.previousQuantity) closeRemoval(rc);
+  }
+}
+
+/**
  * Close a row the player cleared (#501). A cleared Pool mark row (#548) took
  * the mark off its sleeves, so the card's ticks for pool batches gone since
- * go too: one back with the same decks and copies reads as to add.
+ * go too: one back with the same decks and copies reads as to add. A cleared
+ * proxy mark row (#549) leaves a mark on each proxy still counted.
  */
 export function clearRemoval(prism, row) {
   closeRemoval(row);
+  if (row.proxyMark) {
+    // #549: a mark stays on each proxy still counted, so the tick says that many.
+    const prefix = `proxy:${row.cardName}|`;
+    prism.markedCards = (prism.markedCards || []).filter((k) => !String(k).startsWith(prefix));
+    if (row.newQuantity) prism.markedCards.push(proxyMarkKey(row.cardName, row.newQuantity));
+    return;
+  }
   if (!row.poolMark) return;
   const card = findCard(processCards(prism), row.cardName);
   const live = new Set((card?.batches || []).filter((b) => b.isPool).map((b) => poolMarkKey(card, b)));

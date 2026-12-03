@@ -101,13 +101,13 @@ export function stripePositionLabel(position) {
 /**
  * Count a card's visible slot marks (stripes + dots), excluding invisible
  * 'membership' anchors which only carry deckId for deck-filter matching, and
- * the Pool mark (#548), which has no slot to number.
+ * the Pool (#548) and proxy (#549) marks, which have no slot to number.
  * @param {Array} stripes - card.stripes
  * @returns {number}
  */
 export function countVisibleMarks(stripes) {
   if (!Array.isArray(stripes)) return 0;
-  return stripes.reduce((n, s) => (s.markType !== 'membership' && s.markType !== 'pool' ? n + 1 : n), 0);
+  return stripes.reduce((n, s) => (!['membership', 'pool', 'proxy'].includes(s.markType) ? n + 1 : n), 0);
 }
 
 /**

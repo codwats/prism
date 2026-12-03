@@ -160,10 +160,10 @@ function createStripeOverlay(stripes) {
     // Membership entries carry deckId for filtering only — not rendered visually
     if (stripe.markType === 'membership') continue;
 
-    // The Pool mark (#548): a dot at its jig hole, wherever the corner puts it
-    if (stripe.markType === 'pool') {
+    // The Pool (#548) and proxy (#549) marks: a dot at its jig hole, wherever the corner puts it
+    if (stripe.markType === 'pool' || stripe.markType === 'proxy') {
       const hole = document.createElement('div');
-      const { x, y } = markHolePoint('pool', { sideARight, topDown }, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+      const { x, y } = markHolePoint(stripe.markType, { sideARight, topDown }, DISPLAY_WIDTH, DISPLAY_HEIGHT);
       const size = MARK_HOLES.diameter * DISPLAY_WIDTH;
       hole.className = 'stripe-hole-mark';
       Object.assign(hole.style, {
