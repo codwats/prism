@@ -1981,3 +1981,19 @@ BEGIN;
     ADD COLUMN IF NOT EXISTS use_pool_marks BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS use_pool_marks_updated_at TIMESTAMPTZ DEFAULT NULL;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Add prisms proxy mark option (#549)
+-- ============================================
+-- use_proxy_marks: "Also paint the proxy mark", nested under Proxies in the
+-- PRISM menu, merged on its own use_proxy_marks_updated_at like use_pool_marks.
+-- Off and NULL on existing rows. Its Done ticks are marked_cards keys
+-- (`proxy:` + card name + `|` + marks painted) and its Marks to Clear rows
+-- ride removed_cards, so they need no column.
+-- Deploy before the client that selects them: PRISM_SELECT reads the columns,
+-- so a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS use_proxy_marks BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS use_proxy_marks_updated_at TIMESTAMPTZ DEFAULT NULL;
+COMMIT;

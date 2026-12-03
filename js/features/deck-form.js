@@ -27,7 +27,7 @@ import {
 } from "../modules/processor.js";
 import { savePrism } from "../modules/storage.js";
 import { canonicalizeCards } from "../modules/scryfall.js";
-import { trackStalePoolMarks } from "../modules/swap.js";
+import { trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
 import {
   getMarkTallies,
   unmarkCardsWithNewStripes,
@@ -532,6 +532,7 @@ export async function handleDeckSubmit(e) {
     const autoClearedCount = autoClearRemovedCards(deck);
     // A deck only adds copies: a stale Pool mark may be needed again, a ticked one on more copies (#548)
     trackStalePoolMarks(state.currentPrism, beforeCards);
+    trackStaleProxyMarks(state.currentPrism); // copies back may close a proxy mark row (#549)
 
     savePrism(state.currentPrism);
 

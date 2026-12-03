@@ -332,6 +332,7 @@ function rebasePrism(base, mine, theirs) {
     ['useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'],
     ['useProxies', 'useProxiesUpdatedAt'],
     ['usePoolMarks', 'usePoolMarksUpdatedAt'],
+    ['useProxyMarks', 'useProxyMarksUpdatedAt'],
     ['name', 'nameUpdatedAt'],
   ];
   for (const fields of ownTimed) {
@@ -393,7 +394,7 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
     }
   };
   const byId = item => item.id;
-  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt', 'useProxiesUpdatedAt', 'usePoolMarksUpdatedAt', 'nameUpdatedAt']) {
+  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt', 'useProxiesUpdatedAt', 'usePoolMarksUpdatedAt', 'useProxyMarksUpdatedAt', 'nameUpdatedAt']) {
     if (previousPrism && nextPrism[field] && nextPrism[field] !== previousPrism[field]) {
       nextPrism[field] = stampAfter(nextPrism[field], previousPrism[field]);
     }
@@ -526,6 +527,8 @@ function buildPrismFromRow(prism) {
     useProxiesUpdatedAt: prism.use_proxies_updated_at || null,
     usePoolMarks: prism.use_pool_marks || false,
     usePoolMarksUpdatedAt: prism.use_pool_marks_updated_at || null,
+    useProxyMarks: prism.use_proxy_marks || false,
+    useProxyMarksUpdatedAt: prism.use_proxy_marks_updated_at || null,
     proxies: prism.proxies || {},
     proxyTimes: prism.proxy_times || {},
     nameUpdatedAt: prism.name_updated_at || null,
@@ -676,6 +679,7 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     ...byOwnTime('useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'),
     ...byOwnTime('useProxies', 'useProxiesUpdatedAt'),
     ...byOwnTime('usePoolMarks', 'usePoolMarksUpdatedAt'),
+    ...byOwnTime('useProxyMarks', 'useProxyMarksUpdatedAt'),
     name: nameSource.name,
     nameUpdatedAt: nameSource.nameUpdatedAt || null,
     removedCards: mergeRemovedCards(
@@ -822,6 +826,8 @@ const PRISM_SELECT = `
   use_proxies_updated_at,
   use_pool_marks,
   use_pool_marks_updated_at,
+  use_proxy_marks,
+  use_proxy_marks_updated_at,
   proxies,
   proxy_times,
   name_updated_at,
@@ -1076,6 +1082,8 @@ async function savePrismToSupabase(prism) {
         use_proxies_updated_at: prism.useProxiesUpdatedAt || null,
         use_pool_marks: prism.usePoolMarks || false,
         use_pool_marks_updated_at: prism.usePoolMarksUpdatedAt || null,
+        use_proxy_marks: prism.useProxyMarks || false,
+        use_proxy_marks_updated_at: prism.useProxyMarksUpdatedAt || null,
         proxies: prism.proxies || {},
         proxy_times: prism.proxyTimes || {},
         name_updated_at: prism.nameUpdatedAt || null,

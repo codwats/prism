@@ -672,6 +672,23 @@ test('Pool marks turned on at A survives a later mark on B', async () => {
 	}
 });
 
+test('"Also paint the proxy mark" turned on at A survives a later mark on B, and a later off on B wins', async () => {
+	await seed();
+	await on('A', T(10), () => setToggle('useProxyMarks', true));
+	await on('B', T(11), () => setMarked(['Sol Ring'], true));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => assert.equal(prism().useProxyMarks, true, name));
+	}
+
+	await on('B', T(16), () => setToggle('useProxyMarks', false));
+	await on('B', T(17), sync);
+	await on('A', T(18), sync);
+	await on('A', T(19), () => assert.equal(prism().useProxyMarks, false));
+});
+
 test('clock skew: a Pool marks toggle on the device whose clock is behind sticks', async () => {
 	await seed();
 	await on('B', T(65), () => setToggle('usePoolMarks', true)); // real T(5)

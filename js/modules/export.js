@@ -8,6 +8,7 @@ import { stripeNumberLabel, countVisibleMarks, STRIPE_SPARSE_MAX, escapeHtml, is
 import { getPreferences, getStripeNumbersMode } from './storage.js';
 import { proxyCopies } from './proxies.js';
 import { marksWithPool, POOL_MARK_COLOR, POOL_MARK_TEXT } from './pool-mark.js';
+import { marksWithProxy, paintsProxyMarks, PROXY_MARK_COLOR } from './proxy-mark.js';
 
 /**
  * Escape a value for CSV (handle commas, quotes, newlines)
@@ -199,13 +200,14 @@ export function exportToJSON(prism) {
       useDedicatedCommanderCopies: prism.useDedicatedCommanderCopies || false,
       useProxies: prism.useProxies || false,
       usePoolMarks: prism.usePoolMarks || false,
+      useProxyMarks: prism.useProxyMarks || false,
       proxies: prism.proxies || {},
       statistics: {
         totalUniqueCards: processedCards.length,
         sharedCards: processedCards.filter(c => c.logicalDeckCount > 1).length,
         uniqueCards: processedCards.filter(c => c.logicalDeckCount === 1).length,
-        // Card marks only: token (#412) and Pool mark (#548) Done ticks are `token:` and `pool:` keys
-        markedCards: (prism.markedCards || []).filter(k => !/^(token|pool):/.test(String(k))).length,
+        // Card marks only: token (#412), Pool mark (#548) and proxy mark (#549) Done ticks are prefixed keys
+        markedCards: (prism.markedCards || []).filter(k => !/^(token|pool|proxy):/.test(String(k))).length,
         removedCards: (prism.removedCards || []).length
       }
     }
@@ -328,7 +330,7 @@ export function generatePrintableGuide(prism) {
       color-adjust: exact !important;
     }
     .stripe-square.side-b { border-style: dashed; }
-    .pool-hole { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #333; flex-shrink: 0; }
+    .pool-hole, .proxy-hole { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #333; flex-shrink: 0; }
     /* Counting-aid slot number — black text, legible at print size, no color reliance */
     .stripe-pos-num {
       font-size: 9px;
@@ -482,6 +484,14 @@ export function generatePrintableGuide(prism) {
     </span>`;
   }
 
+  if (paintsProxyMarks(prism)) {
+    html += `
+    <span class="key-item">
+      <div class="stripe-slot"><div class="slot-dot-row"></div><div class="proxy-hole" style="background:${PROXY_MARK_COLOR}"></div></div>
+      Proxy mark: on proxy copies, Side B, at the Slot 1 end (any of the card's sleeves)
+    </span>`;
+  }
+
   html += `
     <span class="key-item">
       <div class="stripe-slot"><div class="slot-dot-row"></div><div class="stripe-empty"></div></div>
@@ -522,7 +532,11 @@ export function generatePrintableGuide(prism) {
     // marked positions get the exact treatment (empty reference slots don't).
     const cardIsSparse = numbersMode === 'all' || countVisibleMarks(stripes) <= STRIPE_SPARSE_MAX;
 
-    let stripeIndicators = '';
+    // The proxy mark (#549), before every slot as at the Slot 1 end of Side B
+    const proxy = stripes.find(s => s.markType === 'proxy');
+    let stripeIndicators = proxy
+      ? `<div class="stripe-slot"><div class="slot-dot-row"></div><div class="proxy-hole" style="background: ${PROXY_MARK_COLOR}" title="${proxy.deckName}"></div></div>`
+      : '';
     for (const pos of allPositions) {
       const stripe = stripeMap.get(pos);
       const dots = dotsByPos.get(pos) || [];
@@ -560,14 +574,14 @@ export function generatePrintableGuide(prism) {
         html += `
       <tr class="${b.isPool ? 'shared' : ''}">
         <td class="${nameClass}">${escapeHtml(card.name)}${basicTag} — ${b.copyCount} ${b.copyCount === 1 ? 'copy' : 'copies'}</td>
-        <td><div class="stripe-indicator">${stripeStripHtml(marksWithPool(prism, b))}</div></td>
+        <td><div class="stripe-indicator">${stripeStripHtml(marksWithProxy(prism, card, marksWithPool(prism, b)))}</div></td>
       </tr>`;
       }
     } else {
       html += `
       <tr class="${card.logicalDeckCount > 1 ? 'shared' : ''}">
         <td class="${nameClass}">${escapeHtml(card.name)}${basicTag}</td>
-        <td><div class="stripe-indicator">${stripeStripHtml(marksWithPool(prism, card))}</div></td>
+        <td><div class="stripe-indicator">${stripeStripHtml(marksWithProxy(prism, card, marksWithPool(prism, card)))}</div></td>
       </tr>`;
     }
   }
