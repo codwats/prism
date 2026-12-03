@@ -194,3 +194,17 @@ test('the proxy mark and the Pool mark never overlap each other or a stripe, for
 		assert.equal(proxy.y < H / 2, config.topDown, `${corner}: the proxy mark at the Slot 1 end`);
 	}
 });
+
+test('the hover preview says "proxy mark on N sleeves" in its caption, not only in a title', async () => {
+	const { createCardCaption } = await import('../js/modules/card-preview.js');
+	const { proxyMark } = await import('../js/modules/proxy-mark.js');
+	const realCreate = document.createElement;
+	document.createElement = () => ({ children: [], appendChild(c) { this.children.push(c); } });
+	try {
+		const lines = (stripes) => createCardCaption({ type_line: 'Basic Land — Forest' }, stripes).children.map((c) => c.textContent);
+		assert.deepEqual(lines([proxyMark(2)]), ['Basic Land — Forest', 'Navy proxy mark on 2 sleeves, Side B, at the Slot 1 end']);
+		assert.deepEqual(lines([]), ['Basic Land — Forest']);
+	} finally {
+		document.createElement = realCreate;
+	}
+});
