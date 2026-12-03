@@ -482,6 +482,7 @@ export function renderResults({ preserveRows = false } = {}) {
         removedNewQuantity: removed.newQuantity,
         removedPoolMark: !!removed.poolMark, // #548
         removedProxyMark: !!removed.proxyMark, // #549
+        removedSleeveNowHolds: removed.sleeveNowHolds, // a Sleeve swap moved the proxy mark's sleeve
         deckCount: 0, // Not in any deck now (for this stripe)
         stripes: [{
           position: removed.stripePosition,
@@ -761,7 +762,7 @@ export function renderResults({ preserveRows = false } = {}) {
                 title="${card.removedProxyMark ? 'Proxy mark' : POOL_MARK_TEXT}"
               ></div>
               <span class="removed-deck-label">${card.removedProxyMark
-                ? `Clear the navy proxy mark on ${clearCopies} ${clearCopies === 1 ? 'sleeve' : 'sleeves'}: fewer proxies`
+                ? `Clear the navy proxy mark on ${clearCopies} ${clearCopies === 1 ? 'sleeve' : 'sleeves'}: fewer proxies${card.removedSleeveNowHolds ? `. Look on the sleeves now holding ${escapeHtml(card.removedSleeveNowHolds)}` : ''}`
                 : `Clear the white Pool mark${copiesNote}: no longer Pool`}</span>` : `<div
                 class="stripe-indicator"
                 style="background-color: ${card.removedDeckColor};"

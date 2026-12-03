@@ -60,6 +60,8 @@ export function trackRemovedCard(prism, row) {
       // Copies already cleared stay cleared (#376): both fields only go up.
       if (old.clearedQuantity) row.clearedQuantity = old.clearedQuantity;
       if (old.sleeveSwappedQuantity) row.sleeveSwappedQuantity = old.sleeveSwappedQuantity;
+      // A proxy mark a Sleeve swap moved stays on that sleeve (#549).
+      if (old.sleeveNowHolds && !row.sleeveNowHolds) row.sleeveNowHolds = old.sleeveNowHolds;
       if (old.generation) row.generation = old.generation;
     }
     list.splice(idx, 1);
@@ -686,7 +688,14 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   // A Sleeve swap moves the outgoing copies' marks with their sleeve: none goes
   // stale, but copies gone can lower the card's capped proxy count (#549).
   const stalePainted = sleeveBatch ? [] : trackStaleMarks(next, before, now);
-  if (sleeveBatch) trackStaleProxyMarks(next, now);
+  if (sleeveBatch) {
+    const proxyRow = () => openRemovals(next).find((rc) => rc.proxyMark && sameName(rc.cardName, outgoing));
+    const openBefore = removalOpenCopies(proxyRow() || { previousQuantity: 0 });
+    trackStaleProxyMarks(next, now);
+    // The marks went with the sleeves: a proxy mark this swap left stale is on a sleeve the incoming card holds.
+    const row = proxyRow();
+    if (row && removalOpenCopies(row) > openBefore) row.sleeveNowHolds = incoming;
+  }
   const unmarkedKeys = unmarkCardsWithNewStripes(next, beforeTallies, [...returned, ...stalePainted]);
 
   const after = processCards(next);

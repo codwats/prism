@@ -195,12 +195,21 @@ test('the proxy mark and the Pool mark never overlap each other or a stripe, for
 	}
 });
 
-test('a Sleeve swap that lowers the capped proxy count lists the extra proxy marks', () => {
+test('a Sleeve swap that lowers the capped proxy count lists the extra proxy marks, on the sleeves Island now holds', () => {
 	const prism = proxied();
 	prism.markedCards.push(proxyMarkKey('Forest', 2));
 	// Alpha's 2 core Forests go, sleeves and all, to Island: Forest needs 1 copy now.
+	// The marks went with the sleeves, so the stale one is on an Island sleeve.
 	const next = applySwap(prism, { outgoing: 'Forest', incoming: 'Island', deckIds: ['A'], copies: 2, sleeve: true }).prism;
-	assert.deepEqual(proxyRows(next).map((r) => [r.cardName, r.previousQuantity, r.newQuantity]), [['Forest', 2, 1]]);
+	assert.deepEqual(proxyRows(next).map((r) => [r.cardName, r.previousQuantity, r.newQuantity, r.sleeveNowHolds]), [['Forest', 2, 1, 'Island']]);
+	// A later edit re-tracking the open row keeps where the mark is.
+	trackStaleProxyMarks(next);
+	assert.deepEqual(proxyRows(next).map((r) => r.sleeveNowHolds), ['Island']);
+	const tbody = { innerHTML: '', addEventListener() {}, querySelectorAll: () => [] };
+	state.currentPrism = next;
+	state.elements = { resultsFilter: { value: 'removed' }, resultsTbody: tbody };
+	renderResults();
+	assert.match(tbody.innerHTML, /Clear the navy proxy mark on 1 sleeve: fewer proxies\. Look on the sleeves now holding Island/);
 });
 
 test('turning Dedicated commander copies off lowers the capped proxy count: the extra proxy mark is listed', async () => {
