@@ -217,6 +217,7 @@ function setRowProxies(cardName, nextCount, focusSelector) {
   const index = controls().indexOf(edited());
   savePrism(state.currentPrism);
   renderResults({ preserveRows: true });
+  updateRemovedFilterBadge(); // the tracking above can open a row
   const left = controls();
   (edited() || left[Math.min(Math.max(index, 0), left.length - 1)]
     || state.elements.deckFilterDropdown?.querySelector('wa-button[slot="trigger"]'))?.focus();
@@ -224,6 +225,18 @@ function setRowProxies(cardName, nextCount, focusSelector) {
 
 // The Proxy column shows on card views while the PRISM's Proxies toggle is on.
 const showProxyColumn = (filter) => !!state.currentPrism?.useProxies && !['tokens', 'removed', 'pool-marks', 'proxy-marks'].includes(filter);
+
+// Where a proxy mark row's stale marks are (#549): a Sleeve swap moved them to
+// the sleeves the incoming cards hold (sleeveNowHolds, copies per card); copies
+// the row has past those are on the card's own sleeves.
+function sleeveSwapNote(card, openCopies) {
+  const held = card.removedSleeveNowHolds;
+  const holders = Object.entries(held && typeof held === 'object' ? held : {}).filter(([, n]) => Number(n) > 0);
+  if (!holders.length) return '';
+  const names = holders.map(([name]) => escapeHtml(name));
+  const own = openCopies > holders.reduce((s, [, n]) => s + Number(n), 0) ? `, and on ${escapeHtml(card.name)}'s own` : '';
+  return `. Look on the sleeves now holding ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}${own}`;
+}
 
 // "Reuse for Cultivate: clear E, add F" — the full instruction, free (ADR 0003).
 function reuseHintText({ incomingBatch, marksToClear, marksToAdd }, freedSleeve) {
@@ -762,7 +775,7 @@ export function renderResults({ preserveRows = false } = {}) {
                 title="${card.removedProxyMark ? 'Proxy mark' : POOL_MARK_TEXT}"
               ></div>
               <span class="removed-deck-label">${card.removedProxyMark
-                ? `Clear the navy proxy mark on ${clearCopies} ${clearCopies === 1 ? 'sleeve' : 'sleeves'}: fewer proxies${card.removedSleeveNowHolds ? `. Look on the sleeves now holding ${escapeHtml(card.removedSleeveNowHolds)}` : ''}`
+                ? `Clear the navy proxy mark on ${clearCopies} ${clearCopies === 1 ? 'sleeve' : 'sleeves'}: fewer proxies${sleeveSwapNote(card, clearCopies)}`
                 : `Clear the white Pool mark${copiesNote}: no longer Pool`}</span>` : `<div
                 class="stripe-indicator"
                 style="background-color: ${card.removedDeckColor};"

@@ -201,10 +201,10 @@ test('a Sleeve swap that lowers the capped proxy count lists the extra proxy mar
 	// Alpha's 2 core Forests go, sleeves and all, to Island: Forest needs 1 copy now.
 	// The marks went with the sleeves, so the stale one is on an Island sleeve.
 	const next = applySwap(prism, { outgoing: 'Forest', incoming: 'Island', deckIds: ['A'], copies: 2, sleeve: true }).prism;
-	assert.deepEqual(proxyRows(next).map((r) => [r.cardName, r.previousQuantity, r.newQuantity, r.sleeveNowHolds]), [['Forest', 2, 1, 'Island']]);
+	assert.deepEqual(proxyRows(next).map((r) => [r.cardName, r.previousQuantity, r.newQuantity, r.sleeveNowHolds]), [['Forest', 2, 1, { Island: 1 }]]);
 	// A later edit re-tracking the open row keeps where the mark is.
 	trackStaleProxyMarks(next);
-	assert.deepEqual(proxyRows(next).map((r) => r.sleeveNowHolds), ['Island']);
+	assert.deepEqual(proxyRows(next).map((r) => r.sleeveNowHolds), [{ Island: 1 }]);
 	const tbody = { innerHTML: '', addEventListener() {}, querySelectorAll: () => [] };
 	state.currentPrism = next;
 	state.elements = { resultsFilter: { value: 'removed' }, resultsTbody: tbody };
@@ -241,4 +241,49 @@ test('the hover preview says "proxy mark on N sleeves" in its caption, not only 
 	} finally {
 		document.createElement = realCreate;
 	}
+});
+
+test('a proxy mark tick counts under another spelling of the card name, as the proxy count does', async () => {
+	const { proxyMarksPainted, isProxyTickOf } = await import('../js/modules/proxy-mark.js');
+	assert.equal(proxyMarksPainted(['proxy:forest|2', 'Forest'], 'Forest'), 2);
+	assert.equal(isProxyTickOf('proxy:Forest|1', 'forest'), true);
+	assert.equal(isProxyTickOf('proxy:Forest Dryad|1', 'Forest'), false);
+});
+
+test('the printed guide says how many of the card\'s sleeves get the proxy mark, as text', async () => {
+	const { generatePrintableGuide } = await import('../js/modules/export.js');
+	const html = generatePrintableGuide(proxied());
+	// Forest has two batches: the count is the card's, not each batch's.
+	const notes = html.match(/<div class="proxy-note">[^<]*<\/div>/g) || [];
+	assert.equal(notes.length, 2, 'one per Forest batch row');
+	assert.match(notes[0], /Proxy mark on 2 sleeves of Forest in total, across its batches/);
+	const single = proxied();
+	single.decks[1].cards = [];
+	assert.match(generatePrintableGuide(single), /<div class="proxy-note">Proxy mark on 2 sleeves<\/div>/);
+});
+
+test('two Sleeve swaps name both sleeves the stale proxy marks went to; a later lowered count adds the card\'s own', () => {
+	const prism = proxied();
+	prism.markedCards.push(proxyMarkKey('Forest', 2));
+	// Alpha's 2 core Forests go to Island, then the last pool Forest (Alpha + Beta) to Plains.
+	let next = applySwap(prism, { outgoing: 'Forest', incoming: 'Island', deckIds: ['A'], copies: 2, sleeve: true }).prism;
+	next = applySwap(next, { outgoing: 'Forest', incoming: 'Plains', deckIds: ['A', 'B'], copies: 1, sleeve: true }).prism;
+	assert.deepEqual(proxyRows(next).map((r) => [removalOpenCopies(r), r.sleeveNowHolds]), [[2, { Island: 1, Plains: 1 }]]);
+	const text = (p) => {
+		const tbody = { innerHTML: '', addEventListener() {}, querySelectorAll: () => [] };
+		state.currentPrism = p;
+		state.elements = { resultsFilter: { value: 'removed' }, resultsTbody: tbody };
+		renderResults();
+		return tbody.innerHTML.match(/Clear the navy proxy mark[^<]*/)[0];
+	};
+	assert.match(text(next), /on 2 sleeves: fewer proxies\. Look on the sleeves now holding Island and Plains$/);
+
+	// One Sleeve swap, then the one Forest left stops being a proxy: its own sleeve's mark is stale too.
+	const start = proxied();
+	start.markedCards.push(proxyMarkKey('Forest', 2));
+	const own = applySwap(start, { outgoing: 'Forest', incoming: 'Island', deckIds: ['A'], copies: 2, sleeve: true }).prism;
+	assert.equal(removalOpenCopies(proxyRows(own)[0]), 1);
+	setProxyCopies(own, processCards(own).find((c) => c.name === 'Forest'), 0);
+	trackStaleProxyMarks(own);
+	assert.match(text(own), /on 2 sleeves: fewer proxies\. Look on the sleeves now holding Island, and on Forest's own$/);
 });

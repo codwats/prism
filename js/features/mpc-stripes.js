@@ -85,6 +85,7 @@ function loadGeometry() {
       const value = Number(saved[key]);
       if (Number.isFinite(value) && value >= 0) geometry[key] = value;
     }
+    if (!holesFit(geometry)) geometry.stripeVisibleMm = MPC_GEOMETRY_DEFAULTS.stripeVisibleMm;
     return geometry;
   } catch (err) {
     console.warn('Failed to load MPC geometry, using defaults:', err);
@@ -259,6 +260,17 @@ export function cardHoles(card, printProxy) {
   return { proxy: !!printProxy, pool: !!card.poolMark };
 }
 
+const HOLE_CLEARANCE_MM = 0.5; // a hole's gap to the end of a stripe
+
+// Whether the holes still fit between the two stripe lanes: a longer stripe
+// pushes them inboard (holeMarks), until they would meet Side A's stripes.
+export function holesFit(geometry) {
+  const r = (MARK_HOLES.diameter * CARD_CUT_WIDTH_MM) / 2;
+  const inset = Math.max(MARK_HOLES.proxy.inset, MARK_HOLES.pool.inset) * CARD_CUT_WIDTH_MM;
+  const centre = Math.max(inset, geometry.stripeVisibleMm + HOLE_CLEARANCE_MM + r);
+  return centre + r + HOLE_CLEARANCE_MM <= CARD_CUT_WIDTH_MM - geometry.stripeVisibleMm;
+}
+
 // Jig holes as pixel circles, placed by the builder preview's fractions of the
 // cut card, but always inboard of the Side B stripes, however far the geometry
 // has them reach onto the face.
@@ -266,7 +278,7 @@ export function holeMarks(layout, cornerConfig, { proxy, pool }, geometry = MPC_
   const width = layout.cutRight - layout.cutLeft;
   const height = layout.cutBottom - layout.cutTop;
   const r = (MARK_HOLES.diameter * width) / 2;
-  const minInset = (geometry.stripeVisibleMm + 0.5) * layout.pxPerMm + r; // 0.5 mm clear of the stripe end
+  const minInset = (geometry.stripeVisibleMm + HOLE_CLEARANCE_MM) * layout.pxPerMm + r;
   return [[proxy, 'proxy', PROXY_MARK_COLOR], [pool, 'pool', POOL_MARK_COLOR]]
     .filter(([on]) => on)
     .map(([, hole, color]) => {
@@ -666,6 +678,7 @@ function handleGeometryInput(event) {
   const key = input.dataset.key;
   const value = parseFloat(readInputValue(input));
   if (!(key in state.geometry) || !Number.isFinite(value) || value < 0) return;
+  if (!holesFit({ ...state.geometry, [key]: value })) return; // would print the holes on a stripe or off the card
   state.geometry[key] = value;
   saveGeometry();
   drawPreview();

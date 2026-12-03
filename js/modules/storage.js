@@ -4,7 +4,7 @@
  */
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
-import { removalKey, unsplitWithRemovals, clearReturnedRemovals } from './swap.js';
+import { removalKey, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
@@ -669,7 +669,7 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
   const nameSource = !localPrism.nameUpdatedAt && !cloudPrism.nameUpdatedAt ? basePrism
     : getTimestampMs(localPrism.nameUpdatedAt) >= getTimestampMs(cloudPrism.nameUpdatedAt) ? localPrism : cloudPrism;
 
-  return repairMergedStructure({
+  return withStaleProxyMarks(repairMergedStructure({
     ...basePrism,
     ...mergeMarks(localPrism, cloudPrism),
     ...mergeProxies(localPrism, cloudPrism),
@@ -693,7 +693,16 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     updatedAt: getTimestampMs(localUpdatedAt) >= getTimestampMs(cloudUpdatedAt)
       ? localUpdatedAt
       : cloudUpdatedAt
-  }, [localPrism, cloudPrism]);
+  }, [localPrism, cloudPrism]));
+}
+
+// #549: proxy mark ticks from one side and a lowered proxy count from the other
+// leave stale marks neither side listed. A no-op once the row is there.
+function withStaleProxyMarks(prism) {
+  if (!(prism.markedCards || []).some(key => String(key).startsWith('proxy:'))) return prism;
+  const next = withOwnRemovalRows(prism); // merged rows can be the sides' own objects
+  trackStaleProxyMarks(next);
+  return next;
 }
 
 // #504: a split on one device and an edit to that deck on the other merge the

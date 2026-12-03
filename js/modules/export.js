@@ -331,6 +331,7 @@ export function generatePrintableGuide(prism) {
     }
     .stripe-square.side-b { border-style: dashed; }
     .pool-hole, .proxy-hole { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #333; flex-shrink: 0; }
+    .proxy-note { font-size: 0.8em; color: #333; margin-top: 4px; }
     /* Counting-aid slot number — black text, legible at print size, no color reliance */
     .stripe-pos-num {
       font-size: 9px;
@@ -566,6 +567,12 @@ export function generatePrintableGuide(prism) {
     const nameClass = card.isBasicLand ? 'basic-land' : '';
     const basicTag = card.isBasicLand ? ' (Basic)' : '';
     const batches = card.batches || [];
+    // The proxy mark's count is the card's (#549), and paper shows no title:
+    // say it, and on a batch row that it isn't the batch's.
+    const proxy = marksWithHoles(prism, card).find(s => s.markType === 'proxy');
+    const sleeves = proxy && `${proxy.copies} ${proxy.copies === 1 ? 'sleeve' : 'sleeves'}`;
+    const proxyNote = !proxy ? ''
+      : `<div class="proxy-note">Proxy mark on ${sleeves}${batches.length > 1 ? ` of ${escapeHtml(card.name)} in total, across its batches` : ''}</div>`;
 
     if (batches.length > 1) {
       // Pool/core is a per-batch property (#146), so each printed row is shaded
@@ -574,14 +581,14 @@ export function generatePrintableGuide(prism) {
         html += `
       <tr class="${b.isPool ? 'shared' : ''}">
         <td class="${nameClass}">${escapeHtml(card.name)}${basicTag} — ${b.copyCount} ${b.copyCount === 1 ? 'copy' : 'copies'}</td>
-        <td><div class="stripe-indicator">${stripeStripHtml(marksWithHoles(prism, card, b))}</div></td>
+        <td><div class="stripe-indicator">${stripeStripHtml(marksWithHoles(prism, card, b))}</div>${proxyNote}</td>
       </tr>`;
       }
     } else {
       html += `
       <tr class="${card.logicalDeckCount > 1 ? 'shared' : ''}">
         <td class="${nameClass}">${escapeHtml(card.name)}${basicTag}</td>
-        <td><div class="stripe-indicator">${stripeStripHtml(marksWithHoles(prism, card))}</div></td>
+        <td><div class="stripe-indicator">${stripeStripHtml(marksWithHoles(prism, card))}</div>${proxyNote}</td>
       </tr>`;
     }
   }

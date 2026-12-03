@@ -1355,3 +1355,32 @@ test('two tabs on A: a Swap and a Sleeve reuse from one tab keep the decks the o
 		assert.deepEqual(openRemovals(prism()), [], 'the reuse cleared the Beta Card row');
 	});
 });
+
+test('a proxy count lowered on B below proxy marks A ticked without syncing opens the row once the two merge', async () => {
+	await seed();
+	await on('A', T(2), async () => {
+		editCards('Alpha', [card('Sol Ring', 3), card('Alpha Card')]);
+		setUseProxies(true);
+		setToggle('useProxyMarks', true);
+		setProxies('Sol Ring', 2);
+		await sync();
+	});
+	await on('B', T(3), load);
+	await on('A', T(4), () => setMarked([proxyMarkKey('Sol Ring', 2)], true)); // not synced before B lowers the count
+	await on('B', T(5), () => {
+		setProxies('Sol Ring', 1);
+		const p = prism();
+		trackStaleProxyMarks(p);
+		assert.deepEqual(openRemovals(p).filter((r) => r.proxyMark), [], 'B saw no mark ticked');
+	});
+	await on('B', T(6), sync);
+	await on('A', T(7), sync);
+	await on('B', T(8), sync);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(9), () => {
+			const rows = openRemovals(prism()).filter((r) => r.proxyMark);
+			assert.deepEqual(rows.map((r) => [r.cardName, r.previousQuantity, r.newQuantity]), [['Sol Ring', 2, 1]], name);
+		});
+	}
+});

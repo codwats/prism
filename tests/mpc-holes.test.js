@@ -93,3 +93,11 @@ test('a one-batch pool card prints its pool hole from the PRISM and from its JSO
 	assert.deepEqual(pooled(sourceCardsFromPrism(prism)), ['Sol Ring']);
 	assert.deepEqual(pooled(sourceCardsFromJson(JSON.parse(exportToJSON(prism)))), ['Sol Ring']);
 });
+
+test('a stripe too long to leave the holes room between the stripe lanes is refused; the defaults fit', async () => {
+	const { holesFit } = await import('../js/features/mpc-stripes.js');
+	assert.equal(holesFit(G), true);
+	assert.equal(holesFit({ ...G, stripeVisibleMm: 20 }), true);
+	assert.equal(holesFit({ ...G, stripeVisibleMm: 40 }), false, 'the holes would sit on Side A stripes');
+	assert.equal(holesFit({ ...G, stripeVisibleMm: 64 }), false, 'the holes would sit past the card');
+});

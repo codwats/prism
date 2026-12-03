@@ -345,6 +345,10 @@ export function trackStaleProxyMarks(prism, now = new Date().toISOString(), afte
     const painted = proxyMarksPainted(prism.markedCards, name);
     const left = proxiesNow(name);
     if (left >= painted) continue;
+    // An open row that already says this changes nothing: leave its time, so
+    // running this again (a sync merge, a second spelling's tick) is a no-op.
+    const open = openRemovals(prism).find((rc) => rc.proxyMark && sameName(rc.cardName, name));
+    if (open && open.previousQuantity >= painted && (open.newQuantity ?? 0) === left) continue;
     trackRemovedCard(prism, {
       cardName: name,
       deckId: "proxy",
@@ -692,9 +696,11 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
     const proxyRow = () => openRemovals(next).find((rc) => rc.proxyMark && sameName(rc.cardName, outgoing));
     const openBefore = removalOpenCopies(proxyRow() || { previousQuantity: 0 });
     trackStaleProxyMarks(next, now);
-    // The marks went with the sleeves: a proxy mark this swap left stale is on a sleeve the incoming card holds.
+    // The marks went with the sleeves: a proxy mark this swap left stale is on
+    // a sleeve the incoming card holds. Copies per holder, as swaps add up.
     const row = proxyRow();
-    if (row && removalOpenCopies(row) > openBefore) row.sleeveNowHolds = incoming;
+    const moved = row ? removalOpenCopies(row) - openBefore : 0;
+    if (moved > 0) row.sleeveNowHolds = { ...row.sleeveNowHolds, [incoming]: (row.sleeveNowHolds?.[incoming] || 0) + moved };
   }
   const unmarkedKeys = unmarkCardsWithNewStripes(next, beforeTallies, [...returned, ...stalePainted]);
 

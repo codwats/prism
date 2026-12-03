@@ -8,6 +8,7 @@
  * stripe Done gate, so isCardDone never sees it.
  */
 import { proxyCopies } from './proxies.js';
+import { normalizeCardName } from './parser.js';
 import { marksWithPool, POOL_MARK_TEXT } from './pool-mark.js';
 
 export const PROXY_MARK_COLOR = '#3C5890'; // Navy: one fixed colour, no setting; dark, so it never reads as the white Pool mark
@@ -37,12 +38,15 @@ export const holeMarkText = (s) => (s.markType === 'proxy' ? proxyMarkText(s.cop
 /** The Done tick for proxy marks painted on `copies` of a card's sleeves. */
 export const proxyMarkKey = (name, copies) => `proxy:${name}|${copies}`;
 
-/** Whether a markedCards key is one of the card's proxy mark ticks. */
-export const isProxyTickOf = (key, name) => typeof key === 'string' && key.startsWith(`proxy:${name}|`);
-
 /** The card name a proxy mark tick is for, or null for any other key. */
 export const proxyTickName = (key) =>
   (typeof key === 'string' && key.startsWith('proxy:') ? key.slice('proxy:'.length, key.lastIndexOf('|')) : null);
+
+/** Whether a markedCards key is one of the card's proxy mark ticks: matched by normalized name, as the proxy count is. */
+export function isProxyTickOf(key, name) {
+  const tick = proxyTickName(key);
+  return tick !== null && normalizeCardName(tick) === normalizeCardName(name);
+}
 
 /** Proxy marks painted on a card: the highest count ticked (another device's tick can sit beside this one's). */
 export function proxyMarksPainted(markedCards, name) {
