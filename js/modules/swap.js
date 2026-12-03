@@ -198,8 +198,8 @@ function trackStaleParentStripes(prism, before, after, now) {
 /**
  * Marks an edit leaves painted that the copies no longer need, other than a
  * deck's own mark on copies that left it (those rows come from the edit
- * path): a variant's child marks, a group's parent stripe and the Pool mark
- * (trackStalePoolMarks, #548).
+ * path): a variant's child marks, a group's parent stripe, the Pool mark
+ * (trackStalePoolMarks, #548) and the proxy mark (trackStaleProxyMarks, #549).
  * #423: a variant's child mark an edit no longer needs on copies the variant
  * keeps (another variant gained the card, so it is shared) stays painted.
  * Record it as a stillInDeck row: previousQuantity counts the copies painted
