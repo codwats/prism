@@ -13,6 +13,7 @@ import { planSleeveReuse } from '../modules/sleeve-reuse.js';
 import { prefetchCards, getCardAttributes } from '../modules/scryfall.js';
 import { savedCopiesByCard, savedDollars, formatUsd } from '../modules/savings.js';
 import { proxyCopies, setProxyCopies } from '../modules/proxies.js';
+import { POOL_MARK, POOL_MARK_TEXT, poolMarkKey, marksWithPool } from '../modules/pool-mark.js';
 import { mainType, compareByMainType, matchesMainTypes } from '../modules/comparables.js';
 import { handleMarkToggle, handleClearRemoved, handleClearAllRemovedClick } from './deck-list.js';
 import { renderOverlapMatrix } from './analysis.js';
@@ -27,6 +28,7 @@ import { requestTokenTypes, currentTokenRows, tokenEmptyMessage, tokenRowExtras,
 function buildSlotMap(stripes) {
   const slotMap = new Map();
   for (const s of stripes) {
+    if (s.markType === 'pool') continue; // no slot: stripeHtml draws it after them (#548)
     if (!slotMap.has(s.position)) slotMap.set(s.position, { square: null, dots: [] });
     const slot = slotMap.get(s.position);
     if (s.markType === 'dot') slot.dots.push(s);
@@ -217,7 +219,7 @@ function setRowProxies(cardName, nextCount, focusSelector) {
 }
 
 // The Proxy column shows on card views while the PRISM's Proxies toggle is on.
-const showProxyColumn = (filter) => !!state.currentPrism?.useProxies && filter !== 'tokens' && filter !== 'removed';
+const showProxyColumn = (filter) => !!state.currentPrism?.useProxies && !['tokens', 'removed', 'pool-marks'].includes(filter);
 
 // "Reuse for Cultivate: clear E, add F" — the full instruction, free (ADR 0003).
 function reuseHintText({ incomingBatch, marksToClear, marksToAdd }, freedSleeve) {
@@ -287,10 +289,13 @@ export function updateMarkedProgress() {
 // The view switch holds All cards / Pool / Tokens / Marks to Clear; One Mark
 // at a Time is a Filters item (#452) that turns either card view into the
 // pass view. The pass view keeps its internal value, `basics-by-deck`. A
-// token is one copy, so the Tokens view has no passes.
+// token is one copy, so the Tokens view has no passes. Pool marks to add
+// (#548) turns them into the Pool mark list; hidden with its toggle, it's off with it too.
 function resultsFilterValue() {
   const view = state.elements.resultsFilter?.value || 'all';
-  if ((view === 'all' || view === 'shared') && state.elements.oneMarkFilter?.checked) return 'basics-by-deck';
+  if (view !== 'all' && view !== 'shared') return view;
+  if (state.currentPrism?.usePoolMarks && state.elements.poolMarksFilter?.checked) return 'pool-marks';
+  if (state.elements.oneMarkFilter?.checked) return 'basics-by-deck';
   return view;
 }
 
@@ -332,6 +337,7 @@ export function renderResults({ preserveRows = false } = {}) {
     ? processedCards.map(c => [c.name, proxyCopies(state.currentPrism, c)]).filter(([, copies]) => copies > 0)
     : []);
   state.elements.proxiesOnly?.forEach(el => { el.hidden = !useProxies; });
+  state.elements.poolMarksOnly?.forEach(el => { el.hidden = !state.currentPrism.usePoolMarks; });
   if (state.elements.statProxies) state.elements.statProxies.textContent = [...proxiesByName.values()].reduce((s, n) => s + n, 0);
   updateCardAttributes(state.currentPrism, processedCards);
   updateMarkedProgress();
@@ -405,6 +411,22 @@ export function renderResults({ preserveRows = false } = {}) {
       if (nameCompare !== 0) return nameCompare;
       return a.deckName.localeCompare(b.deckName);
     });
+  } else if (filter === 'pool-marks') {
+    // Pool marks to add (#548): one row per pool batch whose Pool mark isn't
+    // ticked, keyed on that tick. A ticked row stays until the next render.
+    const marked = new Set(state.currentPrism.markedCards || []);
+    displayCards = filteredCards.flatMap(card => (card.batches || [])
+      .filter(b => b.isPool && !marked.has(poolMarkKey(card, b)))
+      .map(b => ({
+        name: card.name,
+        isBasicLand: card.isBasicLand,
+        totalQuantity: b.copyCount,
+        deckCount: b.participantIds.length,
+        logicalDeckCount: b.logicalDeckCount,
+        doneKey: poolMarkKey(card, b),
+        poolBatchKey: b.key,
+        stripes: [...b.stripes, POOL_MARK],
+      })));
   } else if (filter === 'removed') {
     // Show cards that have been removed from decks and need marks cleared
     displayCards = [];
@@ -434,6 +456,7 @@ export function renderResults({ preserveRows = false } = {}) {
         removedAt: removed.removedAt,
         removedPreviousQuantity: removed.previousQuantity,
         removedNewQuantity: removed.newQuantity,
+        removedPoolMark: !!removed.poolMark, // #548
         deckCount: 0, // Not in any deck now (for this stripe)
         stripes: [{
           position: removed.stripePosition,
@@ -490,7 +513,7 @@ export function renderResults({ preserveRows = false } = {}) {
   if (state.elements.undoneFilter?.checked) {
     const markedSet = new Set(state.currentPrism.markedCards || []);
     displayCards = displayCards.filter(card => {
-      if (card.isPassRow) return !markedSet.has(rowDoneKey(card));
+      if (card.isPassRow || card.doneKey) return !markedSet.has(rowDoneKey(card)); // a pass, Pool mark or token tick
       if (card.isRemoved) return true;
       return !isCardDone(card, markedSet);
     });
@@ -501,17 +524,22 @@ export function renderResults({ preserveRows = false } = {}) {
   renderOverlapMatrix();
 
   // Multi-batch cards flatten to one entry per batch (#149): the parent row
-  // is not markable, so it is not a screen.
+  // is not markable, so it is not a screen. A pool batch's screen carries the
+  // Pool mark (#548), while Pool marks is on.
   const flattenBatches = cards => cards.flatMap(card => {
     const batches = card.batches || [];
-    if (card.isRemoved || card.isPassRow || batches.length <= 1) return [card];
+    if (card.isRemoved || card.isPassRow) return [card];
+    if (batches.length <= 1) {
+      const stripes = marksWithPool(state.currentPrism, card);
+      return [stripes === card.stripes ? card : { ...card, stripes }];
+    }
     return batches.map(b => ({
       name: card.name,
       isBasicLand: card.isBasicLand,
       batchKey: b.key,
       copyCount: b.copyCount,
       totalQuantity: b.copyCount,
-      stripes: b.stripes
+      stripes: marksWithPool(state.currentPrism, b)
     }));
   });
 
@@ -578,6 +606,10 @@ export function renderResults({ preserveRows = false } = {}) {
     } else {
       for (const [, slot] of slotMap) html += renderSlot(slot, opts);
     }
+    // The Pool mark (#548) sits at the far end of Side B: after every slot.
+    if (stripes.some(s => s.markType === 'pool')) {
+      html += `<div class="stripe-indicator stripe-pool-indicator" style="background-color: ${POOL_MARK.color};" title="${POOL_MARK_TEXT}"></div>`;
+    }
     return html;
   };
 
@@ -596,11 +628,13 @@ export function renderResults({ preserveRows = false } = {}) {
         deckName: s.deckName,
         color: s.color,
         isDot: s.markType === 'dot',
+        isPool: s.markType === 'pool',
       }));
 
   // Color name, deck, slot: the three things a player checks against the pen
-  const describeMark = (m) =>
-    `${getColorName(m.color)}${m.isDot ? ' dot' : ''}, ${m.deckName}, ${formatSlotLabel(m.position)}`;
+  const describeMark = (m) => (m.isPool
+    ? POOL_MARK_TEXT
+    : `${getColorName(m.color)}${m.isDot ? ' dot' : ''}, ${m.deckName}, ${formatSlotLabel(m.position)}`);
 
   let detailRowSeq = 0;
   // Done / Card name / Type / Proxy / Marks; Tokens have no main type, so no Type (#538).
@@ -655,7 +689,7 @@ export function renderResults({ preserveRows = false } = {}) {
     const items = marks
       .map(
         (m) => `<li>
-          <span class="stripe-detail-swatch${m.isDot ? ' stripe-detail-swatch-dot' : ''}" style="background-color: ${m.color};"></span>
+          <span class="stripe-detail-swatch${m.isDot || m.isPool ? ' stripe-detail-swatch-dot' : ''}" style="background-color: ${m.color};"></span>
           <span>${escapeHtml(describeMark(m))}</span>
         </li>`,
       )
@@ -707,12 +741,17 @@ export function renderResults({ preserveRows = false } = {}) {
           ${typeCell(card)}
           <td>
             <div class="wa-cluster wa-gap-xs wa-align-items-center">
-              <div
+              ${card.removedPoolMark ? `<div
+                class="stripe-indicator stripe-pool-indicator"
+                style="background-color: ${card.removedDeckColor};"
+                title="${POOL_MARK_TEXT}"
+              ></div>
+              <span class="removed-deck-label">Clear the white Pool mark${copiesNote}: no longer Pool</span>` : `<div
                 class="stripe-indicator"
                 style="background-color: ${card.removedDeckColor};"
                 title="Remove from ${card.removedStripePosition != null ? formatSlotLabel(card.removedStripePosition) : 'this deck’s group slot'}"
               ></div>
-              <span class="removed-deck-label">Remove from ${escapeHtml(card.removedDeckName)}${copiesNote}</span>
+              <span class="removed-deck-label">Remove from ${escapeHtml(card.removedDeckName)}${copiesNote}</span>`}
             </div>
             ${card.reuseHints.map(h => `<div class="reuse-hint">${escapeHtml(h)}</div>`).join('')}
           </td>
@@ -745,14 +784,16 @@ export function renderResults({ preserveRows = false } = {}) {
       const cardKey = rowKey(card);
       const isMarked = markedSetForRows.has(cardKey);
       const previewName = rowImageName(card);
-      const stripes = stripesCell(card.stripes, band, previewName);
+      // A Pool marks to add row (#548) previews its own batch, as a batch row does.
+      const batchAttr = card.poolBatchKey ? ` data-batch-key="${escapeHtml(card.poolBatchKey)}"` : '';
+      const stripes = stripesCell(marksWithPool(state.currentPrism, card), band, previewName, card.poolBatchKey);
       const tokenExtras = card.isToken ? tokenRowExtras(card) : '';
       return `
         <tr class="${isMarked ? 'marked-row' : ''}${band}" data-card-key="${escapeHtml(cardKey)}">
           <td style="text-align: center;">
             <label class="mark-checkbox-hit"><input type="checkbox" class="mark-checkbox" aria-label="Mark ${escapeHtml(card.name)} done" ${isMarked ? "checked" : ""}></label>
           </td>
-          <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(previewName)}">${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${tokenExtras}${typeCaption(card)}</td>
+          <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(previewName)}"${batchAttr}>${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${tokenExtras}${typeCaption(card)}</td>
           ${typeCell(card)}
           ${proxyCell(card)}
           ${stripes.cell}
@@ -794,7 +835,7 @@ export function renderResults({ preserveRows = false } = {}) {
         ? 'Core (dedicated)'
         : `${b.isPool ? 'Pool' : 'Core'}${b.isSeparateSleeve ? ' (separate sleeve)' : ''}`;
       const markNames = b.stripes.filter(s => s.markType !== 'membership').map(s => s.deckName).join(' + ');
-      const stripes = stripesCell(b.stripes, band, card.name, b.key);
+      const stripes = stripesCell(marksWithPool(state.currentPrism, b), band, card.name, b.key);
       return `
         <tr class="batch-subrow ${marked ? 'marked-row' : ''}${band}" data-card-key="${escapeHtml(b.key)}">
           <td style="text-align: center;">
@@ -870,6 +911,8 @@ export function renderResults({ preserveRows = false } = {}) {
 
     if (filter === 'removed') {
       emptyMessage = 'No marks to clear. A mark to clear is paint for a deck that no longer needs the card.';
+    } else if (filter === 'pool-marks' && !search) {
+      emptyMessage = 'No Pool marks to add. Every Pool sleeve has its white dot.';
     } else if (filter === 'tokens') {
       if (!search && state.selectedDeckIds.size === 0 && !state.elements.undoneFilter?.checked) emptyMessage = tokenEmptyMessage();
     } else if (processedCards.length === 0) {
@@ -1113,6 +1156,7 @@ function updateFiltersButtonLabel() {
   if (state.selectedDeckIds.size > 0) facets.push(`Decks (${state.selectedDeckIds.size})`);
   if (state.selectedTypes.size > 0) facets.push(`Types (${state.selectedTypes.size})`);
   if (showProxyColumn(resultsFilterValue()) && state.elements.proxiesFilter?.checked) facets.push('Proxies');
+  if (resultsFilterValue() === 'pool-marks') facets.push('Pool marks to add');
   if (state.elements.undoneFilter?.checked) facets.push('Undone');
   if (state.elements.oneMarkFilter?.checked) facets.push('One Mark at a Time');
   if (state.elements.showAllSlots?.checked) facets.push('All slots');

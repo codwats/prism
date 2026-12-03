@@ -65,6 +65,11 @@ A printed stand-in for a card. A PRISM counts its proxies per card, across every
 _Avoid_: fake, counterfeit, printout
 _In code_: `prism.proxies` (normalized card name → copies) with `proxyTimes`, the toggle `useProxies` (#547).
 
+**Pool mark**:
+A white dot painted through a jig hole on every sleeve of a Pool batch, so a deck can be broken up quickly: a sleeve with the dot is Pool and goes back to the shared box, one without stays with its deck. It sits on the Side B edge, in from the stripes, at the end away from Slot 1, and follows the stripe starting corner. Painted only while the PRISM's **Pool marks** toggle is on. It has its own Done tick per marking batch, apart from the stripe Done, so turning the toggle on lists the Pool marks to add and never un-marks a card. A Pool batch that becomes Core keeps a Pool mark to clear until it is Pool again.
+_Avoid_: pool dot, shared mark, pool hole (the hole is in the jig, the mark is on the sleeve)
+_In code_: the toggle `usePoolMarks` (#548); the Done tick is a `markedCards` key, `pool:` + the card name while it has one batch, else the batch key (`poolMarkKey`, `js/modules/pool-mark.js`); its Marks to Clear row has `poolMark: true` and `deckId` `pool`. The hole positions are `MARK_HOLES` in `card-preview.js`.
+
 **Swap**:
 One card replacing another in a deck: a pair of an outgoing card and an incoming card, never two unrelated edits. What a Swap costs is counted in marks: the marks to clear and the marks that must be added.
 _Avoid_: replacement (as a term), substitution, paint cost

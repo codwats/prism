@@ -8,6 +8,7 @@
 import { processCards, unsplitGroup } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
+import { POOL_MARK_COLOR, poolMarkKey } from "./pool-mark.js";
 
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
 // A time strictly after `floor`, so mergeRemovedCards reads a changed row as newer.
@@ -193,6 +194,8 @@ function trackStaleParentStripes(prism, before, after, now) {
 }
 
 /**
+ * Stale marks an edit leaves on copies still in the PRISM. The Pool mark
+ * (#548) goes through here too, via trackStalePoolMarks.
  * #423: a variant's child mark an edit no longer needs on copies the variant
  * keeps (another variant gained the card, so it is shared) stays painted.
  * Record it as a stillInDeck row: previousQuantity counts the copies painted
@@ -252,7 +255,75 @@ export function trackStaleChildMarks(prism, before, now) {
     if (needed >= rc.previousQuantity) closeRemoval(rc);
     else rc.newQuantity = needed;
   }
+  trackStalePoolMarks(prism, before, now, after);
   return [...painted, ...trackStaleParentStripes(prism, before, after, now)];
+}
+
+const poolCopies = (card, ticked = () => true) =>
+  (card?.batches || []).filter((b) => b.isPool && ticked(b)).reduce((n, b) => n + b.copyCount, 0);
+
+/**
+ * #548: the Pool mark on copies no longer in a pool batch. One row per card,
+ * counted by copies like a parent-stripe row: previousQuantity = copies of
+ * pool batches whose Pool mark was ticked done, newQuantity = copies in pool
+ * batches now. It closes once every painted copy is in a pool batch again.
+ * Owned by no deck (deckId 'pool', poolMark), so the auto-clear, the return
+ * check and Sleeve reuse pass it by. `before` is processCards before the change.
+ */
+export function trackStalePoolMarks(prism, before, now = new Date().toISOString(), after = processCards(prism)) {
+  prism.removedCards ??= [];
+  const marked = new Set(prism.markedCards || []);
+  for (const card of before) {
+    const painted = poolCopies(card, (b) => marked.has(poolMarkKey(card, b)));
+    const left = poolCopies(findCard(after, card.name));
+    if (left >= painted) continue;
+    trackRemovedCard(prism, {
+      cardName: card.name,
+      deckId: 'pool',
+      deckName: 'Pool mark',
+      deckColor: POOL_MARK_COLOR,
+      stripePosition: null,
+      removedAt: now,
+      previousQuantity: painted,
+      newQuantity: left,
+      isCommander: false,
+      poolMark: true,
+    });
+  }
+  const openRows = openRemovals(prism).filter((rc) => rc.poolMark);
+  // A card-name tick covers the copies that were Pool, or under an open row
+  // (still painted): more copies needing the mark retire it.
+  const retired = new Set();
+  for (const card of after) {
+    if (card.batches.length !== 1) continue; // a batch key carries its own copy count
+    const rows = openRows.filter((rc) => sameName(rc.cardName, card.name));
+    const covered = Math.max(poolCopies(findCard(before, card.name)), ...rows.map((rc) => rc.previousQuantity));
+    if (poolCopies(card) > covered) retired.add(poolMarkKey(card, card.batches[0]));
+  }
+  if (retired.size) prism.markedCards = prism.markedCards.filter((k) => !retired.has(k));
+  for (const rc of openRows) {
+    // Uncleared, its ticks stay: back in a pool batch, the mark is still painted.
+    const needed = poolCopies(findCard(after, rc.cardName));
+    if (needed >= rc.previousQuantity) closeRemoval(rc);
+    else if (needed > (rc.newQuantity ?? 0)) {
+      rc.newQuantity = needed;
+      rc.removedAt = stampPast(now, rc.removedAt);
+    }
+  }
+}
+
+/**
+ * Close a row the player cleared (#501). A cleared Pool mark row (#548) took
+ * the mark off its sleeves, so the card's ticks for pool batches gone since
+ * go too: one back with the same decks and copies reads as to add.
+ */
+export function clearRemoval(prism, row) {
+  closeRemoval(row);
+  if (!row.poolMark) return;
+  const card = findCard(processCards(prism), row.cardName);
+  const live = new Set((card?.batches || []).filter((b) => b.isPool).map((b) => poolMarkKey(card, b)));
+  const ownTick = (k) => k === `pool:${row.cardName}` || k.startsWith(`pool:${row.cardName}|#b|`);
+  prism.markedCards = (prism.markedCards || []).filter((k) => !ownTick(k) || live.has(k));
 }
 
 // Removal rows for every card of a deck leaving the PRISM. Returns the count of new rows.
@@ -320,9 +391,10 @@ export function clearReturnedRemovals(prism, deck, now = new Date().toISOString(
     // in from another device) no longer has its mark on every copy; the
     // quantity auto-clear takes it instead. So does a row whose card's
     // sleeve a Sleeve swap gave to another card (#401).
-    // A stillInDeck row (#423) never left: trackStaleChildMarks closes it.
+    // A stillInDeck row (#423) never left, nor did a Pool mark (#548): trackStaleChildMarks closes them.
     const back = rc.deckId === deck.id
       && !rc.stillInDeck
+      && !rc.poolMark
       && !rc.clearedQuantity
       && !rc.sleeveSwappedQuantity
       && quantity > (rc.newQuantity ?? 0)

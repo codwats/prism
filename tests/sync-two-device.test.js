@@ -80,15 +80,16 @@ function setDedicated(value) {
 	S.savePrism(p);
 }
 
-// The PRISM menu's Proxies checkbox (#547).
-function setUseProxies(value) {
+// The PRISM menu's Proxies (#547) and Pool marks (#548) checkboxes.
+function setToggle(field, value) {
 	const p = prism();
 	const now = new Date().toISOString();
-	p.useProxies = value;
-	p.useProxiesUpdatedAt = now;
+	p[field] = value;
+	p[`${field}UpdatedAt`] = now;
 	p.updatedAt = now;
 	S.savePrism(p);
 }
+const setUseProxies = (value) => setToggle('useProxies', value);
 
 // The Proxy column's checkbox or stepper.
 const processed = (p, name) => P.processCards(p).find((c) => c.name === name);
@@ -656,6 +657,44 @@ test('two tabs on A: a toggle stamped before the other tab\'s Proxies toggle nev
 	});
 
 	await on('A', T(7), () => assert.equal(prism().useProxies, false));
+});
+
+test('Pool marks turned on at A survives a later mark on B', async () => {
+	await seed();
+	await on('A', T(10), () => setToggle('usePoolMarks', true));
+	await on('B', T(11), () => setMarked(['Sol Ring'], true));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => assert.equal(prism().usePoolMarks, true, name));
+	}
+});
+
+test('clock skew: a Pool marks toggle on the device whose clock is behind sticks', async () => {
+	await seed();
+	await on('B', T(65), () => setToggle('usePoolMarks', true)); // real T(5)
+	await on('B', T(66), sync);
+	await on('A', T(7), load);
+	await on('A', T(10), () => setToggle('usePoolMarks', false));
+	await on('A', T(11), sync);
+	await on('B', T(72), load);
+
+	await on('B', T(73), () => assert.equal(prism().usePoolMarks, false));
+});
+
+test('two tabs on A: a toggle stamped before the other tab\'s Pool marks toggle never rolls it back', async () => {
+	await seed();
+	let tab = await on('A', T(2), prism);
+	await on('A', T(3), () => setToggle('usePoolMarks', true));
+	await on('A', T(5), () => setToggle('usePoolMarks', false));
+	await on('A', T(6), () => {
+		tab = { ...tab, usePoolMarks: true, usePoolMarksUpdatedAt: T(4), updatedAt: T(4) };
+		S.savePrism(tab);
+	});
+
+	await on('A', T(7), () => assert.equal(prism().usePoolMarks, false));
 });
 
 // ---------------------------------------------------------------------------

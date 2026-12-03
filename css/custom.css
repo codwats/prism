@@ -1367,6 +1367,13 @@ wa-page[view='desktop'] [data-toggle-nav] {
   right: auto;
 }
 
+/* Pool mark (#548) at its jig hole; card-preview.js sets place and size */
+.stripe-hole-mark {
+  position: absolute;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(1,1,1, .7), 0 0 3px rgba(1,1,1, .8);
+}
+
 /* Reference ruler — faint tick + number at every 5th slot down a card edge,
    drawn even on empty slots so any lone stripe can be located by eye. */
 .stripe-ruler-tick {
@@ -1441,6 +1448,17 @@ wa-page[view='desktop'] [data-toggle-nav] {
   min-height: 10px;
   align-items: center;
   justify-content: center;
+}
+
+/* Pool mark (#548) in the results table: round, after the slots; the dark
+   ring keeps its white fill visible on a light surface */
+.stripe-indicator.stripe-pool-indicator {
+  border-radius: 50%;
+  width: 14px;
+  height: 14px;
+  align-self: center;
+  border-color: var(--wa-color-neutral-border-loud);
+  flex-shrink: 0;
 }
 
 /* Dot variant indicators in results table */

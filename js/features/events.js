@@ -5,6 +5,7 @@
 import { state } from '../core/state.js';
 import { downloadCSV, downloadJSON, openPrintableGuide, downloadUndoneTxt, copyUndoneToClipboard } from '../modules/export.js';
 import { wireCardPreview, refreshOpenPreview } from '../modules/card-preview.js';
+import { marksWithPool } from '../modules/pool-mark.js';
 import {
   handleDeckFormSubmit,
   resetDeckForm,
@@ -101,13 +102,14 @@ export function setupEventListeners() {
   refs.toggle?.addEventListener('change', () => handleTwoCommandersToggle(refs));
   state.elements.deckFormat?.addEventListener('change', () => setDeckFormat(state.elements.deckFormat.value));
 
-  // Dedicated commander copies (#145) and Proxies (#547) — per-PRISM synced
+  // Dedicated commander copies (#145), Proxies (#547) and Pool marks (#548) — per-PRISM synced
   // settings; write path: flag + its own merge timestamp + prism.updatedAt,
   // mirroring mark-toggle. Checkbox items in the PRISM menu: the dropdown
   // toggles `checked` itself before wa-select, and stays open so the new state shows.
   const prismToggles = new Map([
     [state.elements.dedicatedCommanderToggle, 'useDedicatedCommanderCopies'],
     [state.elements.proxiesToggle, 'useProxies'],
+    [state.elements.poolMarksToggle, 'usePoolMarks'],
   ]);
   state.elements.prismOverflow?.addEventListener('wa-select', (e) => {
     const field = e.detail.item && prismToggles.get(e.detail.item);
@@ -398,7 +400,8 @@ export function setupEventListeners() {
       // Cells carry rowImageName: a card's name, a token row's token:<oracleId> (#412)
       const card = [...(state.processedCards || []), ...(state.tokenRows || [])].find(c => rowImageName(c) === name);
       const batchKey = cell.dataset.batchKey || cell.closest('tr.batch-subrow')?.dataset.cardKey;
-      return (batchKey && card?.batches?.find(b => b.key === batchKey)?.stripes) || card?.stripes || [];
+      const row = (batchKey && card?.batches?.find(b => b.key === batchKey)) || card;
+      return row ? marksWithPool(state.currentPrism, row) : []; // a pool batch shows its Pool mark (#548)
     });
   }
 }

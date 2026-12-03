@@ -1965,3 +1965,19 @@ BEGIN;
     BEFORE UPDATE OF proxies, proxy_times ON prisms
     FOR EACH ROW EXECUTE FUNCTION prisms_merge_proxies();
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Add prisms Pool marks toggle (#548)
+-- ============================================
+-- use_pool_marks: the PRISM menu's Pool marks toggle, merged on its own
+-- use_pool_marks_updated_at, not updated_at, which every mark bumps (like
+-- use_proxies). Off and NULL on existing rows. The Pool mark's Done ticks are
+-- marked_cards keys (`pool:` + card name or batch key) and its Marks to Clear rows ride
+-- removed_cards, so they need no column.
+-- Deploy before the client that selects them: PRISM_SELECT reads the columns,
+-- so a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS use_pool_marks BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS use_pool_marks_updated_at TIMESTAMPTZ DEFAULT NULL;
+COMMIT;
