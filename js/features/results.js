@@ -6,14 +6,16 @@ import { state } from '../core/state.js';
 import { escapeHtml, stripeNumberLabel, countVisibleMarks, STRIPE_SPARSE_MAX, isCardDone, batchTally, rowDoneKey, rowImageName } from '../core/utils.js';
 import { markingPrereqVisible, retireMarkingPrereq } from '../core/marking-prereq.js';
 import { getStripeNumbersMode, savePrism } from '../modules/storage.js';
-import { processCards, formatSlotLabel, getColorName } from '../modules/processor.js';
+import { processCards, formatSlotLabel } from '../modules/processor.js';
 import { normalizeCardName } from '../modules/parser.js';
-import { removalOpenCopies, openRemovals, removalKey } from '../modules/swap.js';
+import { removalOpenCopies, openRemovals, removalKey, trackStaleProxyMarks } from '../modules/swap.js';
 import { planSleeveReuse } from '../modules/sleeve-reuse.js';
 import { prefetchCards, getCardAttributes } from '../modules/scryfall.js';
 import { savedCopiesByCard, savedDollars, formatUsd } from '../modules/savings.js';
 import { proxyCopies, setProxyCopies } from '../modules/proxies.js';
-import { POOL_MARK, POOL_MARK_TEXT, poolMarkKey, marksWithPool } from '../modules/pool-mark.js';
+import { POOL_MARK, POOL_MARK_TEXT, poolMarkKey } from '../modules/pool-mark.js';
+import { PROXY_MARK_COLOR, paintsProxyMarks, proxyMark, proxyMarkKey, proxyMarksPainted, marksWithHoles, isHoleMark, holeMarkText } from '../modules/proxy-mark.js';
+import { scryLegend } from './scry-mode.js';
 import { mainType, compareByMainType, matchesMainTypes } from '../modules/comparables.js';
 import { handleMarkToggle, handleClearRemoved, handleClearAllRemovedClick } from './deck-list.js';
 import { renderOverlapMatrix } from './analysis.js';
@@ -28,7 +30,8 @@ import { requestTokenTypes, currentTokenRows, tokenEmptyMessage, tokenRowExtras,
 function buildSlotMap(stripes) {
   const slotMap = new Map();
   for (const s of stripes) {
-    if (s.markType === 'pool') continue; // no slot: stripeHtml draws it after them (#548)
+    // No slot: stripeHtml draws the Pool mark after them (#548), the proxy mark before (#549)
+    if (isHoleMark(s)) continue;
     if (!slotMap.has(s.position)) slotMap.set(s.position, { square: null, dots: [] });
     const slot = slotMap.get(s.position);
     if (s.markType === 'dot') slot.dots.push(s);
@@ -207,19 +210,33 @@ function bindResultsDelegation(tbody) {
 function setRowProxies(cardName, nextCount, focusSelector) {
   const card = state.processedCards?.find(c => c.name === cardName);
   if (!card || !setProxyCopies(state.currentPrism, card, nextCount(proxyCopies(state.currentPrism, card)))) return;
+  trackStaleProxyMarks(state.currentPrism); // fewer proxies than marks ticked: Marks to Clear (#549)
   const tbody = state.elements.resultsTbody;
   const edited = () => tbody?.querySelector(`${focusSelector}[data-card-name="${CSS.escape(cardName)}"]`);
   const controls = () => [...(tbody?.querySelectorAll('.proxy-checkbox, .proxy-step') || [])];
   const index = controls().indexOf(edited());
   savePrism(state.currentPrism);
   renderResults({ preserveRows: true });
+  updateRemovedFilterBadge(); // the tracking above can open a row
   const left = controls();
   (edited() || left[Math.min(Math.max(index, 0), left.length - 1)]
     || state.elements.deckFilterDropdown?.querySelector('wa-button[slot="trigger"]'))?.focus();
 }
 
 // The Proxy column shows on card views while the PRISM's Proxies toggle is on.
-const showProxyColumn = (filter) => !!state.currentPrism?.useProxies && !['tokens', 'removed', 'pool-marks'].includes(filter);
+const showProxyColumn = (filter) => !!state.currentPrism?.useProxies && !['tokens', 'removed', 'pool-marks', 'proxy-marks'].includes(filter);
+
+// Where a proxy mark row's stale marks are (#549): a Sleeve swap moved them to
+// the sleeves the incoming cards hold (sleeveNowHolds, copies per card); copies
+// the row has past those are on the card's own sleeves.
+function sleeveSwapNote(card, openCopies) {
+  const held = card.removedSleeveNowHolds;
+  const holders = Object.entries(held && typeof held === 'object' ? held : {}).filter(([, n]) => Number(n) > 0);
+  if (!holders.length) return '';
+  const names = holders.map(([name]) => escapeHtml(name));
+  const own = openCopies > holders.reduce((s, [, n]) => s + Number(n), 0) ? `, and on ${escapeHtml(card.name)}'s own` : '';
+  return `. Look on the sleeves now holding ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}${own}`;
+}
 
 // "Reuse for Cultivate: clear E, add F" — the full instruction, free (ADR 0003).
 function reuseHintText({ incomingBatch, marksToClear, marksToAdd }, freedSleeve) {
@@ -295,6 +312,7 @@ function resultsFilterValue() {
   const view = state.elements.resultsFilter?.value || 'all';
   if (view !== 'all' && view !== 'shared') return view;
   if (state.currentPrism?.usePoolMarks && state.elements.poolMarksFilter?.checked) return 'pool-marks';
+  if (paintsProxyMarks(state.currentPrism) && state.elements.proxyMarksFilter?.checked) return 'proxy-marks';
   if (state.elements.oneMarkFilter?.checked) return 'basics-by-deck';
   return view;
 }
@@ -338,6 +356,7 @@ export function renderResults({ preserveRows = false } = {}) {
     : []);
   state.elements.proxiesOnly?.forEach(el => { el.hidden = !useProxies; });
   state.elements.poolMarksOnly?.forEach(el => { el.hidden = !state.currentPrism.usePoolMarks; });
+  state.elements.proxyMarksOnly?.forEach(el => { el.hidden = !paintsProxyMarks(state.currentPrism); });
   if (state.elements.statProxies) state.elements.statProxies.textContent = [...proxiesByName.values()].reduce((s, n) => s + n, 0);
   updateCardAttributes(state.currentPrism, processedCards);
   updateMarkedProgress();
@@ -427,6 +446,24 @@ export function renderResults({ preserveRows = false } = {}) {
         poolBatchKey: b.key,
         stripes: [...b.stripes, POOL_MARK],
       })));
+  } else if (filter === 'proxy-marks') {
+    // Proxy marks to add (#549): one row per card with fewer proxy marks
+    // ticked than proxies, for the marks still to paint; its tick says every
+    // proxy has one. Nothing says which sleeve, so the card's marks ride as
+    // membership only, for the deck filter. A ticked row stays until the next render.
+    displayCards = filteredCards.flatMap(card => {
+      const copies = proxyCopies(state.currentPrism, card);
+      const toAdd = copies - proxyMarksPainted(state.currentPrism.markedCards, card.name);
+      return toAdd > 0 ? [{
+        name: card.name,
+        isBasicLand: card.isBasicLand,
+        totalQuantity: toAdd,
+        deckCount: card.deckCount,
+        logicalDeckCount: card.logicalDeckCount,
+        doneKey: proxyMarkKey(card.name, copies),
+        stripes: [proxyMark(toAdd), ...card.stripes.map(s => ({ ...s, markType: 'membership' }))],
+      }] : [];
+    });
   } else if (filter === 'removed') {
     // Show cards that have been removed from decks and need marks cleared
     displayCards = [];
@@ -457,6 +494,8 @@ export function renderResults({ preserveRows = false } = {}) {
         removedPreviousQuantity: removed.previousQuantity,
         removedNewQuantity: removed.newQuantity,
         removedPoolMark: !!removed.poolMark, // #548
+        removedProxyMark: !!removed.proxyMark, // #549
+        removedSleeveNowHolds: removed.sleeveNowHolds, // a Sleeve swap moved the proxy mark's sleeve
         deckCount: 0, // Not in any deck now (for this stripe)
         stripes: [{
           position: removed.stripePosition,
@@ -525,12 +564,13 @@ export function renderResults({ preserveRows = false } = {}) {
 
   // Multi-batch cards flatten to one entry per batch (#149): the parent row
   // is not markable, so it is not a screen. A pool batch's screen carries the
-  // Pool mark (#548), while Pool marks is on.
+  // Pool mark (#548), while Pool marks is on; every screen of a proxied card
+  // its proxy mark (#549), as nothing says which sleeve holds the proxy.
   const flattenBatches = cards => cards.flatMap(card => {
     const batches = card.batches || [];
     if (card.isRemoved || card.isPassRow) return [card];
     if (batches.length <= 1) {
-      const stripes = marksWithPool(state.currentPrism, card);
+      const stripes = marksWithHoles(state.currentPrism, card);
       return [stripes === card.stripes ? card : { ...card, stripes }];
     }
     return batches.map(b => ({
@@ -539,7 +579,7 @@ export function renderResults({ preserveRows = false } = {}) {
       batchKey: b.key,
       copyCount: b.copyCount,
       totalQuantity: b.copyCount,
-      stripes: marksWithPool(state.currentPrism, b)
+      stripes: marksWithHoles(state.currentPrism, card, b)
     }));
   });
 
@@ -588,7 +628,11 @@ export function renderResults({ preserveRows = false } = {}) {
     const exact = numbersMode === 'all' || countVisibleMarks(stripes) <= STRIPE_SPARSE_MAX;
     const opts = { showNums, exact };
     const slotMap = buildSlotMap(stripes);
-    let html = '';
+    // The proxy mark (#549) sits at the Slot 1 end of Side B: before every slot.
+    const proxy = stripes.find(s => s.markType === 'proxy');
+    let html = proxy
+      ? `<div class="stripe-indicator stripe-pool-indicator stripe-proxy-indicator" style="background-color: ${PROXY_MARK_COLOR};" title="${holeMarkText(proxy)}"></div>`
+      : '';
     if (allPositions) {
       for (const pos of allPositions) {
         const slot = slotMap.get(pos);
@@ -617,25 +661,9 @@ export function renderResults({ preserveRows = false } = {}) {
   // only in a `title`, which touch devices never fire and screen readers do not
   // reliably announce. The strip is therefore wrapped in one focusable control
   // (one tab stop per row, not one per mark) carrying the full list as its
-  // accessible name, and activating it reveals the same list as text.
-  const markDescriptors = (stripes) =>
-    (stripes || [])
-      .filter((s) => s.markType !== 'membership')
-      .slice()
-      .sort((a, b) => a.position - b.position)
-      .map((s) => ({
-        position: s.position,
-        deckName: s.deckName,
-        color: s.color,
-        isDot: s.markType === 'dot',
-        isPool: s.markType === 'pool',
-      }));
-
-  // Color name, deck, slot: the three things a player checks against the pen
-  const describeMark = (m) => (m.isPool
-    ? POOL_MARK_TEXT
-    : `${getColorName(m.color)}${m.isDot ? ' dot' : ''}, ${m.deckName}, ${formatSlotLabel(m.position)}`);
-
+  // accessible name, and activating it reveals the same list as text. One line
+  // per mark, the same legend as SCRY: color name, deck, slot, the three things
+  // a player checks against the pen (scryLegend).
   let detailRowSeq = 0;
   // Done / Card name / Type / Proxy / Marks; Tokens have no main type, so no Type (#538).
   const showType = filter !== 'tokens';
@@ -678,19 +706,19 @@ export function renderResults({ preserveRows = false } = {}) {
   // previewName/batchKey feed Show card, which opens wireCardPreview with the
   // same marks as the row (a batch row previews only its batch, never the union).
   const stripesCell = (stripes, band, previewName, batchKey = '') => {
-    const marks = markDescriptors(stripes);
+    const marks = scryLegend(stripes);
     const strip = `<div class="stripe-indicators">${stripeHtml(stripes)}</div>`;
     if (marks.length === 0) return { cell: `<td>${strip}</td>`, detailRow: '' };
 
     const id = `stripe-detail-${++detailRowSeq}`;
     const summary = `${marks.length} ${marks.length === 1 ? 'mark' : 'marks'}: ${marks
-      .map(describeMark)
+      .map((m) => m.text)
       .join('; ')}`;
     const items = marks
       .map(
         (m) => `<li>
-          <span class="stripe-detail-swatch${m.isDot || m.isPool ? ' stripe-detail-swatch-dot' : ''}" style="background-color: ${m.color};"></span>
-          <span>${escapeHtml(describeMark(m))}</span>
+          <span class="stripe-detail-swatch${m.isDot ? ' stripe-detail-swatch-dot' : ''}" style="background-color: ${m.color};"></span>
+          <span>${escapeHtml(m.text)}</span>
         </li>`,
       )
       .join('');
@@ -741,12 +769,14 @@ export function renderResults({ preserveRows = false } = {}) {
           ${typeCell(card)}
           <td>
             <div class="wa-cluster wa-gap-xs wa-align-items-center">
-              ${card.removedPoolMark ? `<div
+              ${card.removedProxyMark || card.removedPoolMark ? `<div
                 class="stripe-indicator stripe-pool-indicator"
                 style="background-color: ${card.removedDeckColor};"
-                title="${POOL_MARK_TEXT}"
+                title="${card.removedProxyMark ? 'Proxy mark' : POOL_MARK_TEXT}"
               ></div>
-              <span class="removed-deck-label">Clear the white Pool mark${copiesNote}: no longer Pool</span>` : `<div
+              <span class="removed-deck-label">${card.removedProxyMark
+                ? `Clear the navy proxy mark on ${clearCopies} ${clearCopies === 1 ? 'sleeve' : 'sleeves'}: fewer proxies${sleeveSwapNote(card, clearCopies)}`
+                : `Clear the white Pool mark${copiesNote}: no longer Pool`}</span>` : `<div
                 class="stripe-indicator"
                 style="background-color: ${card.removedDeckColor};"
                 title="Remove from ${card.removedStripePosition != null ? formatSlotLabel(card.removedStripePosition) : 'this deck’s group slot'}"
@@ -786,7 +816,7 @@ export function renderResults({ preserveRows = false } = {}) {
       const previewName = rowImageName(card);
       // A Pool marks to add row (#548) previews its own batch, as a batch row does.
       const batchAttr = card.poolBatchKey ? ` data-batch-key="${escapeHtml(card.poolBatchKey)}"` : '';
-      const stripes = stripesCell(marksWithPool(state.currentPrism, card), band, previewName, card.poolBatchKey);
+      const stripes = stripesCell(marksWithHoles(state.currentPrism, card), band, previewName, card.poolBatchKey);
       const tokenExtras = card.isToken ? tokenRowExtras(card) : '';
       return `
         <tr class="${isMarked ? 'marked-row' : ''}${band}" data-card-key="${escapeHtml(cardKey)}">
@@ -835,7 +865,7 @@ export function renderResults({ preserveRows = false } = {}) {
         ? 'Core (dedicated)'
         : `${b.isPool ? 'Pool' : 'Core'}${b.isSeparateSleeve ? ' (separate sleeve)' : ''}`;
       const markNames = b.stripes.filter(s => s.markType !== 'membership').map(s => s.deckName).join(' + ');
-      const stripes = stripesCell(marksWithPool(state.currentPrism, b), band, card.name, b.key);
+      const stripes = stripesCell(marksWithHoles(state.currentPrism, card, b), band, card.name, b.key);
       return `
         <tr class="batch-subrow ${marked ? 'marked-row' : ''}${band}" data-card-key="${escapeHtml(b.key)}">
           <td style="text-align: center;">
@@ -913,6 +943,8 @@ export function renderResults({ preserveRows = false } = {}) {
       emptyMessage = 'No marks to clear. A mark to clear is paint for a deck that no longer needs the card.';
     } else if (filter === 'pool-marks' && !search && state.selectedDeckIds.size === 0 && state.selectedTypes.size === 0) {
       emptyMessage = 'No Pool marks to add. Every Pool sleeve has its white dot.';
+    } else if (filter === 'proxy-marks' && !search && state.selectedDeckIds.size === 0 && state.selectedTypes.size === 0) {
+      emptyMessage = 'No proxy marks to add. Every proxy has its navy dot.';
     } else if (filter === 'tokens') {
       if (!search && state.selectedDeckIds.size === 0 && !state.elements.undoneFilter?.checked) emptyMessage = tokenEmptyMessage();
     } else if (processedCards.length === 0) {
@@ -1157,6 +1189,7 @@ function updateFiltersButtonLabel() {
   if (state.selectedTypes.size > 0) facets.push(`Types (${state.selectedTypes.size})`);
   if (showProxyColumn(resultsFilterValue()) && state.elements.proxiesFilter?.checked) facets.push('Proxies');
   if (resultsFilterValue() === 'pool-marks') facets.push('Pool marks to add');
+  if (resultsFilterValue() === 'proxy-marks') facets.push('Proxy marks to add');
   if (state.elements.undoneFilter?.checked) facets.push('Undone');
   if (state.elements.oneMarkFilter?.checked) facets.push('One Mark at a Time');
   if (state.elements.showAllSlots?.checked) facets.push('All slots');

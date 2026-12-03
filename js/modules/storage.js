@@ -4,7 +4,7 @@
  */
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
-import { removalKey, unsplitWithRemovals, clearReturnedRemovals } from './swap.js';
+import { removalKey, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
@@ -332,6 +332,7 @@ function rebasePrism(base, mine, theirs) {
     ['useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'],
     ['useProxies', 'useProxiesUpdatedAt'],
     ['usePoolMarks', 'usePoolMarksUpdatedAt'],
+    ['useProxyMarks', 'useProxyMarksUpdatedAt'],
     ['name', 'nameUpdatedAt'],
   ];
   for (const fields of ownTimed) {
@@ -393,7 +394,7 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
     }
   };
   const byId = item => item.id;
-  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt', 'useProxiesUpdatedAt', 'usePoolMarksUpdatedAt', 'nameUpdatedAt']) {
+  for (const field of ['updatedAt', 'useDedicatedCommanderCopiesUpdatedAt', 'useProxiesUpdatedAt', 'usePoolMarksUpdatedAt', 'useProxyMarksUpdatedAt', 'nameUpdatedAt']) {
     if (previousPrism && nextPrism[field] && nextPrism[field] !== previousPrism[field]) {
       nextPrism[field] = stampAfter(nextPrism[field], previousPrism[field]);
     }
@@ -526,6 +527,8 @@ function buildPrismFromRow(prism) {
     useProxiesUpdatedAt: prism.use_proxies_updated_at || null,
     usePoolMarks: prism.use_pool_marks || false,
     usePoolMarksUpdatedAt: prism.use_pool_marks_updated_at || null,
+    useProxyMarks: prism.use_proxy_marks || false,
+    useProxyMarksUpdatedAt: prism.use_proxy_marks_updated_at || null,
     proxies: prism.proxies || {},
     proxyTimes: prism.proxy_times || {},
     nameUpdatedAt: prism.name_updated_at || null,
@@ -666,7 +669,7 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
   const nameSource = !localPrism.nameUpdatedAt && !cloudPrism.nameUpdatedAt ? basePrism
     : getTimestampMs(localPrism.nameUpdatedAt) >= getTimestampMs(cloudPrism.nameUpdatedAt) ? localPrism : cloudPrism;
 
-  return repairMergedStructure({
+  return withStaleProxyMarks(repairMergedStructure({
     ...basePrism,
     ...mergeMarks(localPrism, cloudPrism),
     ...mergeProxies(localPrism, cloudPrism),
@@ -676,6 +679,7 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     ...byOwnTime('useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'),
     ...byOwnTime('useProxies', 'useProxiesUpdatedAt'),
     ...byOwnTime('usePoolMarks', 'usePoolMarksUpdatedAt'),
+    ...byOwnTime('useProxyMarks', 'useProxyMarksUpdatedAt'),
     name: nameSource.name,
     nameUpdatedAt: nameSource.nameUpdatedAt || null,
     removedCards: mergeRemovedCards(
@@ -689,7 +693,16 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     updatedAt: getTimestampMs(localUpdatedAt) >= getTimestampMs(cloudUpdatedAt)
       ? localUpdatedAt
       : cloudUpdatedAt
-  }, [localPrism, cloudPrism]);
+  }, [localPrism, cloudPrism]));
+}
+
+// #549: proxy mark ticks from one side and a lowered proxy count from the other
+// leave stale marks neither side listed. A no-op once the row is there.
+function withStaleProxyMarks(prism) {
+  if (!(prism.markedCards || []).some(key => String(key).startsWith('proxy:'))) return prism;
+  const next = withOwnRemovalRows(prism); // merged rows can be the sides' own objects
+  trackStaleProxyMarks(next);
+  return next;
 }
 
 // #504: a split on one device and an edit to that deck on the other merge the
@@ -822,6 +835,8 @@ const PRISM_SELECT = `
   use_proxies_updated_at,
   use_pool_marks,
   use_pool_marks_updated_at,
+  use_proxy_marks,
+  use_proxy_marks_updated_at,
   proxies,
   proxy_times,
   name_updated_at,
@@ -1076,6 +1091,8 @@ async function savePrismToSupabase(prism) {
         use_proxies_updated_at: prism.useProxiesUpdatedAt || null,
         use_pool_marks: prism.usePoolMarks || false,
         use_pool_marks_updated_at: prism.usePoolMarksUpdatedAt || null,
+        use_proxy_marks: prism.useProxyMarks || false,
+        use_proxy_marks_updated_at: prism.useProxyMarksUpdatedAt || null,
         proxies: prism.proxies || {},
         proxy_times: prism.proxyTimes || {},
         name_updated_at: prism.nameUpdatedAt || null,

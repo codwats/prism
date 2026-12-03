@@ -32,6 +32,7 @@ import {
   removalMark,
   trackStaleMarks,
   trackStalePoolMarks,
+  trackStaleProxyMarks,
   trackDeckRemoval,
   unsplitWithRemovals,
   keepSeparateSleeves,
@@ -120,8 +121,8 @@ export function autoClearRemovedCards(deck) {
     const newCard = newByName.get(normalizeCardName(rc.cardName));
     if (!newCard) continue; // still absent — keep the row
     // Never left (#423) or a group's parent stripe (#509): trackStaleMarks closes it;
-    // a Pool mark (#548): trackStalePoolMarks
-    if (rc.stillInDeck || rc.parentStripe || rc.poolMark) continue;
+    // a Pool mark (#548) or proxy mark (#549): trackStalePoolMarks, trackStaleProxyMarks
+    if (rc.stillInDeck || rc.parentStripe || rc.poolMark || rc.proxyMark) continue;
     // Quantity-decrease rows (#151) only clear once the quantity is fully
     // restored — otherwise the very save that created the row would clear it.
     // Legacy rows without quantity fields keep the present-in-list rule.
@@ -485,6 +486,7 @@ export function handleDeleteConfirm() {
     );
     // A pool batch the deck leaves core keeps its painted Pool mark (#548).
     trackStalePoolMarks(state.currentPrism, beforeCards, now);
+    trackStaleProxyMarks(state.currentPrism, now); // copies gone take their proxies' marks (#549)
   }
   savePrism(state.currentPrism);
 

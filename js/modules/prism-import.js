@@ -57,6 +57,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
   newPrism.useDedicatedCommanderCopies = prismData.useDedicatedCommanderCopies || false;
   newPrism.useProxies = prismData.useProxies === true; // #547, timestamp as above
   newPrism.usePoolMarks = prismData.usePoolMarks === true; // #548, timestamp as above
+  newPrism.useProxyMarks = prismData.useProxyMarks === true; // #549, timestamp as above
   // Untrusted file: card name -> whole positive copies (an array or string yields none).
   newPrism.proxies = Object.fromEntries(Object.entries(prismData.proxies || {})
     .filter(([, copies]) => Number.isInteger(copies) && copies > 0));
