@@ -195,6 +195,31 @@ test('the proxy mark and the Pool mark never overlap each other or a stripe, for
 	}
 });
 
+test('a Sleeve swap that lowers the capped proxy count lists the extra proxy marks', () => {
+	const prism = proxied();
+	prism.markedCards.push(proxyMarkKey('Forest', 2));
+	// Alpha's 2 core Forests go, sleeves and all, to Island: Forest needs 1 copy now.
+	const next = applySwap(prism, { outgoing: 'Forest', incoming: 'Island', deckIds: ['A'], copies: 2, sleeve: true }).prism;
+	assert.deepEqual(proxyRows(next).map((r) => [r.cardName, r.previousQuantity, r.newQuantity]), [['Forest', 2, 1]]);
+});
+
+test('turning Dedicated commander copies off lowers the capped proxy count: the extra proxy mark is listed', async () => {
+	const { setPrismToggle } = await import('../js/features/events.js');
+	const prism = createPrism('Dedicated');
+	prism.decks = [
+		createDeck({ id: 'A', name: 'Alpha', bracket: 3, color: '#FF0000', stripePosition: 1, cards: [{ ...card('Atraxa'), isCommander: true }] }),
+		createDeck({ id: 'B', name: 'Beta', bracket: 3, color: '#00FF00', stripePosition: 2, cards: [card('Atraxa')] }),
+	];
+	Object.assign(prism, { useProxies: true, useProxyMarks: true });
+	setPrismToggle(prism, 'useDedicatedCommanderCopies', true);
+	const atraxa = () => processCards(prism).find((c) => c.name === 'Atraxa');
+	assert.equal(atraxa().totalQuantity, 2, 'one dedicated copy, one for Beta');
+	setProxyCopies(prism, atraxa(), 2);
+	prism.markedCards = [proxyMarkKey('Atraxa', 2)];
+	setPrismToggle(prism, 'useDedicatedCommanderCopies', false);
+	assert.deepEqual(proxyRows(prism).map((r) => [r.cardName, r.previousQuantity, r.newQuantity]), [['Atraxa', 2, 1]]);
+});
+
 test('the hover preview says "proxy mark on N sleeves" in its caption, not only in a title', async () => {
 	const { createCardCaption } = await import('../js/modules/card-preview.js');
 	const { proxyMark } = await import('../js/modules/proxy-mark.js');

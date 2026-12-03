@@ -7,6 +7,7 @@ import { downloadCSV, downloadJSON, openPrintableGuide, downloadUndoneTxt, copyU
 import { wireCardPreview, refreshOpenPreview } from '../modules/card-preview.js';
 import { marksWithPool } from '../modules/pool-mark.js';
 import { marksWithProxy } from '../modules/proxy-mark.js';
+import { trackStaleProxyMarks } from '../modules/swap.js';
 import {
   handleDeckFormSubmit,
   resetDeckForm,
@@ -117,10 +118,7 @@ export function setupEventListeners() {
     const field = e.detail.item && prismToggles.get(e.detail.item);
     if (!field) return;
     e.preventDefault();
-    const now = new Date().toISOString();
-    state.currentPrism[field] = !!e.detail.item.checked;
-    state.currentPrism[`${field}UpdatedAt`] = now;
-    state.currentPrism.updatedAt = now;
+    setPrismToggle(state.currentPrism, field, !!e.detail.item.checked);
     savePrism(state.currentPrism);
     renderAll();
   });
@@ -407,4 +405,14 @@ export function setupEventListeners() {
       return row ? marksWithProxy(state.currentPrism, card, marksWithPool(state.currentPrism, row)) : [];
     });
   }
+}
+
+/** Set a per-PRISM toggle with its own merge time; the caller saves. */
+export function setPrismToggle(prism, field, value) {
+  const now = new Date().toISOString();
+  prism[field] = value;
+  prism[`${field}UpdatedAt`] = now;
+  prism.updatedAt = now;
+  // Dedicated copies off can lower a card's copies, and its capped proxy count (#549).
+  if (field === 'useDedicatedCommanderCopies') trackStaleProxyMarks(prism, now);
 }

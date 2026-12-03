@@ -678,8 +678,10 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   const beforeTallies = markTallies(prism);
   // A Separate sleeve's marks are on the new sleeve, never the existing ones.
   if (separateSleeve) beforeTallies.set(incomingBefore.name, { get: () => Infinity });
-  // A Sleeve swap moves the outgoing copies' marks with their sleeve: none goes stale.
+  // A Sleeve swap moves the outgoing copies' marks with their sleeve: none goes
+  // stale, but copies gone can lower the card's capped proxy count (#549).
   const stalePainted = sleeveBatch ? [] : trackStaleMarks(next, before, now);
+  if (sleeveBatch) trackStaleProxyMarks(next, now);
   const unmarkedKeys = unmarkCardsWithNewStripes(next, beforeTallies, [...returned, ...stalePainted]);
 
   const after = processCards(next);
