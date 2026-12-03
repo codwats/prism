@@ -56,6 +56,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
   // now, so the restored value wins the next cloud merge (#145).
   newPrism.useDedicatedCommanderCopies = prismData.useDedicatedCommanderCopies || false;
   newPrism.useProxies = prismData.useProxies === true; // #547, timestamp as above
+  newPrism.usePoolMarks = prismData.usePoolMarks === true; // #548, timestamp as above
   // Untrusted file: card name -> whole positive copies (an array or string yields none).
   newPrism.proxies = Object.fromEntries(Object.entries(prismData.proxies || {})
     .filter(([, copies]) => Number.isInteger(copies) && copies > 0));

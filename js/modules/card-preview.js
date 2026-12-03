@@ -33,6 +33,28 @@ export function cornerToConfig(corner) {
   };
 }
 
+// The jig's two holes on the Side B edge (#548), shared by every renderer
+// that draws a card (the preview here, MPC Stripes in #550): `inset` in from
+// the Side B edge, past the stripe lane, and `along` it from the Slot 1 end,
+// both as fractions of the card. The proxy mark at the Slot 1 end (#549), the
+// Pool mark at the other. `diameter` is a fraction of the card's width.
+// shortcut: placeholder values until the plate is measured (#551).
+export const MARK_HOLES = {
+  diameter: 0.03,
+  proxy: { inset: 0.15, along: 0.05 },
+  pool: { inset: 0.15, along: 0.95 },
+};
+
+// A hole's centre on a width × height card, for a cornerToConfig result:
+// Side B is the edge opposite Side A, and Slot 1's end follows topDown.
+export function markHolePoint(hole, { sideARight, topDown }, width, height) {
+  const { inset, along } = MARK_HOLES[hole];
+  return {
+    x: (sideARight ? inset : 1 - inset) * width,
+    y: (topDown ? along : 1 - along) * height,
+  };
+}
+
 // Parse the local corner preference into rendering config
 function getCornerConfig() {
   return cornerToConfig(getPreferences().stripeStartCorner);
@@ -137,6 +159,20 @@ function createStripeOverlay(stripes) {
 
     // Membership entries carry deckId for filtering only — not rendered visually
     if (stripe.markType === 'membership') continue;
+
+    // The Pool mark (#548): a dot at its jig hole, wherever the corner puts it
+    if (stripe.markType === 'pool') {
+      const hole = document.createElement('div');
+      const { x, y } = markHolePoint('pool', { sideARight, topDown }, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+      const size = MARK_HOLES.diameter * DISPLAY_WIDTH;
+      hole.className = 'stripe-hole-mark';
+      Object.assign(hole.style, {
+        left: `${x - size / 2}px`, top: `${y - size / 2}px`, width: `${size}px`, height: `${size}px`, backgroundColor: stripe.color,
+      });
+      hole.title = stripe.deckName;
+      container.appendChild(hole);
+      continue;
+    }
 
     // Standard stripe rendering — edge derived purely from position + corner
     const mark = document.createElement('div');

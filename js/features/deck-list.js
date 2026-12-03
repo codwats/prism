@@ -30,13 +30,15 @@ import {
   unmarkCardsWithNewStripes as unmarkCardsWithNewStripesIn,
   clearReturnedRemovals,
   removalMark,
-  trackStaleChildMarks,
+  trackStaleMarks,
+  trackStalePoolMarks,
   trackDeckRemoval,
   unsplitWithRemovals,
   keepSeparateSleeves,
   openRemovals,
   removalOpenCopies,
   closeRemoval,
+  clearRemoval,
   removalKey,
   getRemovalStripePosition,
 } from "../modules/swap.js";
@@ -117,8 +119,9 @@ export function autoClearRemovedCards(deck) {
     if (!ownsRow(rc)) continue;
     const newCard = newByName.get(normalizeCardName(rc.cardName));
     if (!newCard) continue; // still absent — keep the row
-    // Never left (#423), or a group's parent stripe (#509): trackStaleChildMarks closes it
-    if (rc.stillInDeck || rc.parentStripe) continue;
+    // Never left (#423) or a group's parent stripe (#509): trackStaleMarks closes it;
+    // a Pool mark (#548): trackStalePoolMarks
+    if (rc.stillInDeck || rc.parentStripe || rc.poolMark) continue;
     // Quantity-decrease rows (#151) only clear once the quantity is fully
     // restored — otherwise the very save that created the row would clear it.
     // Legacy rows without quantity fields keep the present-in-list rule.
@@ -228,7 +231,7 @@ export function handleClearRemoved(cardName, key) {
 
   openRemovals(state.currentPrism)
     .filter((rc) => removalKey(rc) === key)
-    .forEach(closeRemoval); // close, never drop (#501)
+    .forEach((rc) => clearRemoval(state.currentPrism, rc)); // close, never drop (#501)
 
   state.currentPrism.updatedAt = new Date().toISOString();
   savePrism(state.currentPrism);
@@ -265,7 +268,7 @@ export function handleClearAllRemoved() {
 
   const open = openRemovals(state.currentPrism);
   const count = open.length;
-  open.forEach(closeRemoval); // close, never drop (#501)
+  open.forEach((rc) => clearRemoval(state.currentPrism, rc)); // close, never drop (#501)
   state.currentPrism.updatedAt = new Date().toISOString();
   savePrism(state.currentPrism);
 
@@ -431,7 +434,7 @@ export async function handleEditConfirm() {
   const autoClearedCount = stillPainted.filter((r) => removalOpenCopies(r) === 0).length
     + autoClearRemovedCards(deck);
 
-  const stalePainted = trackStaleChildMarks(state.currentPrism, beforeCards, now);
+  const stalePainted = trackStaleMarks(state.currentPrism, beforeCards, now);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
   const unmarkedCount = unmarkedKeys.length;
 
@@ -463,7 +466,7 @@ export function handleDeleteConfirm() {
   if (!deck) return;
 
   const now = new Date().toISOString();
-  const beforeCards = deck.splitGroupId ? processCards(state.currentPrism) : [];
+  const beforeCards = processCards(state.currentPrism);
   const removedCount = trackDeckRemoval(state.currentPrism, deck, beforeCards, now);
 
   const deckName = deck.name;
@@ -474,12 +477,14 @@ export function handleDeleteConfirm() {
       state.deckToDelete,
     );
     // Cards the remaining variants now all share leave child marks painted (#428).
-    trackStaleChildMarks(state.currentPrism, beforeCards, now);
+    trackStaleMarks(state.currentPrism, beforeCards, now);
   } else {
     state.currentPrism = removeDeckFromPrism(
       state.currentPrism,
       state.deckToDelete,
     );
+    // A pool batch the deck leaves core keeps its painted Pool mark (#548).
+    trackStalePoolMarks(state.currentPrism, beforeCards, now);
   }
   savePrism(state.currentPrism);
 

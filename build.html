@@ -114,6 +114,13 @@
                   <p class="prism-menu-note wa-caption-s">
                     Count the proxy copies of each card, and leave them out of what this PRISM saved. Synced with this PRISM.
                   </p>
+                  <!-- Per-PRISM, synced (#548). Write path in features/events.js -->
+                  <wa-dropdown-item id="use-pool-marks" type="checkbox">
+                    Pool marks
+                  </wa-dropdown-item>
+                  <p class="prism-menu-note wa-caption-s">
+                    Paint a white dot on every Pool sleeve, so a deck comes apart quickly. Synced with this PRISM.
+                  </p>
                   <wa-divider></wa-divider>
                   <wa-dropdown-item id="btn-export-json">
                     <wa-icon slot="icon" name="file-code"></wa-icon>
@@ -519,6 +526,8 @@
                       </wa-button>
                       <wa-dropdown-item id="undone-filter" type="checkbox">Undone only</wa-dropdown-item>
                       <wa-dropdown-item id="one-mark-filter" type="checkbox">One Mark at a Time</wa-dropdown-item>
+                      <!-- Pool marks toggle on only (#548, results.js) -->
+                      <wa-dropdown-item id="pool-marks-filter" class="pool-marks-only" type="checkbox" hidden>Pool marks to add</wa-dropdown-item>
                       <wa-dropdown-item id="show-all-slots" type="checkbox">All slots</wa-dropdown-item>
                       <wa-divider></wa-divider>
                       <p class="wa-caption-s prism-menu-note">Type</p>

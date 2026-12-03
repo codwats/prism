@@ -57,6 +57,7 @@ function getElements() {
     btnDeckFile: document.getElementById('btn-deck-file'),
     dedicatedCommanderToggle: document.getElementById('dedicated-commander-copies'),
     proxiesToggle: document.getElementById('use-proxies'),
+    poolMarksToggle: document.getElementById('use-pool-marks'),
     colorSwatches: document.getElementById('color-swatches'),
     colorWarning: document.getElementById('color-warning'),
     parseErrors: document.getElementById('parse-errors'),
@@ -98,6 +99,8 @@ function getElements() {
     undoneFilter: document.getElementById('undone-filter'),
     oneMarkFilter: document.getElementById('one-mark-filter'),
     proxiesFilter: document.getElementById('proxies-filter'),
+    poolMarksFilter: document.getElementById('pool-marks-filter'),
+    poolMarksOnly: document.querySelectorAll('.pool-marks-only'), // shown while Pool marks is on (#548)
     deckFilterDropdown: document.getElementById('deck-filter-dropdown'),
     resultsSortMenu: document.getElementById('results-sort-menu'),
     markingLayout: document.getElementById('marking-layout'),
@@ -288,6 +291,7 @@ export function renderAll() {
     state.elements.dedicatedCommanderToggle.checked = !!state.currentPrism?.useDedicatedCommanderCopies;
   }
   if (state.elements.proxiesToggle) state.elements.proxiesToggle.checked = !!state.currentPrism?.useProxies;
+  if (state.elements.poolMarksToggle) state.elements.poolMarksToggle.checked = !!state.currentPrism?.usePoolMarks;
   renderDecksList();
   placeDeckForm();
   renderResults();

@@ -180,6 +180,8 @@ export function createPrism(name = "") {
 		useDedicatedCommanderCopiesUpdatedAt: now,
 		useProxies: false, // Synced per-PRISM setting (#547)
 		useProxiesUpdatedAt: now,
+		usePoolMarks: false, // Synced per-PRISM setting (#548)
+		usePoolMarksUpdatedAt: now,
 		nameUpdatedAt: now, // name merges on its own timestamp (#506)
 		removedCards: [], // Track cards removed from decks that need marks removed
 		createdAt: now,
