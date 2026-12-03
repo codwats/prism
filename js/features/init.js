@@ -56,6 +56,7 @@ function getElements() {
     deckFileInput: document.getElementById('deck-file-input'),
     btnDeckFile: document.getElementById('btn-deck-file'),
     dedicatedCommanderToggle: document.getElementById('dedicated-commander-copies'),
+    proxiesToggle: document.getElementById('use-proxies'),
     colorSwatches: document.getElementById('color-swatches'),
     colorWarning: document.getElementById('color-warning'),
     parseErrors: document.getElementById('parse-errors'),
@@ -87,6 +88,8 @@ function getElements() {
     statShared: document.getElementById('stat-shared'),
     statSaved: document.getElementById('stat-saved'),
     statSavedWrap: document.getElementById('stat-saved-wrap'),
+    statProxies: document.getElementById('stat-proxies'),
+    proxiesOnly: document.querySelectorAll('.proxies-only'), // shown while Proxies is on (#547)
     statMarked: document.getElementById('stat-marked'),
     markedProgress: document.getElementById('marked-progress'),
     resultsFilter: document.getElementById('results-filter'),
@@ -94,6 +97,7 @@ function getElements() {
     showAllSlots: document.getElementById('show-all-slots'),
     undoneFilter: document.getElementById('undone-filter'),
     oneMarkFilter: document.getElementById('one-mark-filter'),
+    proxiesFilter: document.getElementById('proxies-filter'),
     deckFilterDropdown: document.getElementById('deck-filter-dropdown'),
     resultsSortMenu: document.getElementById('results-sort-menu'),
     markingLayout: document.getElementById('marking-layout'),
@@ -279,10 +283,11 @@ export function renderAll() {
   renderPrismHeader();
   renderSyncPausedNotice();
   renderLocalOnlyNotice();
-  // Per-PRISM toggle reflects the loaded/synced prism, not just user clicks
+  // Per-PRISM toggles reflect the loaded/synced prism, not just user clicks
   if (state.elements.dedicatedCommanderToggle) {
     state.elements.dedicatedCommanderToggle.checked = !!state.currentPrism?.useDedicatedCommanderCopies;
   }
+  if (state.elements.proxiesToggle) state.elements.proxiesToggle.checked = !!state.currentPrism?.useProxies;
   renderDecksList();
   placeDeckForm();
   renderResults();

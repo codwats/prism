@@ -169,7 +169,8 @@ wa-page[view='desktop'] [data-toggle-nav] {
    the rows that are actually saving the user money. The stale-mark tint below
    stays: that one marks real outstanding work. */
 
-.results-table .mark-checkbox {
+.results-table .mark-checkbox,
+.results-table .proxy-checkbox {
   width: 18px;
   height: 18px;
   cursor: pointer;
@@ -292,6 +293,44 @@ wa-page[view='desktop'] [data-toggle-nav] {
   color: var(--wa-color-neutral-text-subtle);
   font-size: var(--wa-font-size-s);
   white-space: nowrap;
+}
+
+/* Proxy column (#547): a checkbox, or "N of M" between − and + */
+.results-table .proxy-cell {
+  white-space: nowrap;
+}
+.results-table .proxy-label {
+  display: none;
+}
+.results-table .proxy-cell .mark-checkbox-hit,
+.results-table .proxy-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wa-space-2xs);
+  font-variant-numeric: tabular-nums;
+}
+/* height, not min-height: WA's native button styles set a form-control height */
+.results-table .proxy-step {
+  min-width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  font: inherit;
+  line-height: 1;
+  color: inherit;
+  background: var(--wa-color-surface-default);
+  border: 1px solid var(--wa-color-surface-border);
+  border-radius: var(--wa-border-radius-s);
+  cursor: pointer;
+}
+.results-table .proxy-step[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+@media (pointer: coarse) {
+  .results-table .proxy-step {
+    min-width: 44px;
+    height: 44px;
+  }
 }
 
 /* ============================================================================
@@ -742,6 +781,20 @@ wa-page[view='desktop'] [data-toggle-nav] {
   }
   .results-table tr > :nth-child(2):not(:last-child) {
     padding-bottom: 0;
+  }
+  /* Proxy (#547): its own line under the marks, named, since the header is hidden */
+  .results-table td.proxy-cell {
+    grid-column: 2;
+    grid-row: 3;
+    padding-top: 0;
+  }
+  .results-table td.proxy-cell:empty {
+    display: none;
+  }
+  .results-table .proxy-label {
+    display: inline;
+    color: var(--wa-color-neutral-text-subtle);
+    font-size: var(--wa-font-size-s);
   }
   /* Marks to Clear: name over "Remove from", Clear button at the end. The
      2nd child is Type (#538): hidden in rows, a sort choice in the header. */

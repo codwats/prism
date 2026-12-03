@@ -69,7 +69,8 @@ Feature modules import circularly (`deck-form ↔ deck-list`, `deck-list → ini
 
 ```
 Prism: { id, name, decks[], splitGroups[], markedCards[], markTimes{}, removedCards[], plannedSwaps[], tokenChoices[],
-         useDedicatedCommanderCopies, useDedicatedCommanderCopiesUpdatedAt, nameUpdatedAt, createdAt, updatedAt }
+         useDedicatedCommanderCopies, useDedicatedCommanderCopiesUpdatedAt, useProxies, useProxiesUpdatedAt,
+         proxies{}, proxyTimes{}, nameUpdatedAt, createdAt, updatedAt }   (proxies #547: see docs/agents/sync.md)
 TokenChoice: { kind ('added'|'paired'|'hidden'), oracleId, updatedAt, deckId+name+included | pairedWith | hidden }  (#412, one per kind+oracleId+deckId)
 Deck:  { id, name, bracket (1-5), color (hex), stripePosition (1-48), cards[], splitGroupId?, sourceUrl?, cardsUpdatedAt? }
 SplitGroup: { id, name, sideAPosition, sideAColor, childDeckIds[], splitStyle ('stripes'|'dots'), createdAt?, updatedAt? }
@@ -169,7 +170,7 @@ Preview viewport 1280px+ for desktop layout (sidebar nav); below 768px = mobile.
 - Bracket 1–5 = Commander power level
 - `formatSlotLabel(position, side?)` renders "Side A - Slot 1" labels
 - Header account menu (`#account-menu`, `accountMenuHtml` in layout.js) on every page: Profile, Settings, Membership, Log out, or Log in and Settings; auth states are `data-auth` children toggled by `showAuthState` (auth.js), since `wa-dropdown` only sees direct-child items. Opening it loads nothing; only Log in calls `ensureAuthReady()` (#455)
-- Settings drawer (`layout.js`, opened from the account menu) holds device-level prefs only (#398). Per-PRISM actions live in build.html's PRISM menu (`#prism-overflow`, the page title): switch, New PRISM, CubeCobra import, Rename (in place, swaps in `#prism-name`), Dedicated commander copies, backup download and import
+- Settings drawer (`layout.js`, opened from the account menu) holds device-level prefs only (#398). Per-PRISM actions live in build.html's PRISM menu (`#prism-overflow`, the page title): switch, New PRISM, CubeCobra import, Rename (in place, swaps in `#prism-name`), Dedicated commander copies, Proxies (#547), backup download and import
 - Menu items with click listeners: wrap the dropdown in `clickItemsOnKeyboardSelect` (core/utils.js), or a keyboard choice fires only `wa-select` and the action never runs
 - Stripe Positions reorder card removed from Decks tab — Move button (⊕) on each deck card opens slot-picker dialog; Export tab dropdown for bulk reorder
 

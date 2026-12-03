@@ -6,6 +6,7 @@
 import { processCards, getColorName, formatSlotLabel, commanderNames, isConstructedDeck } from './processor.js';
 import { stripeNumberLabel, countVisibleMarks, STRIPE_SPARSE_MAX, escapeHtml, isCardDone } from '../core/utils.js';
 import { getPreferences, getStripeNumbersMode } from './storage.js';
+import { proxyCopies } from './proxies.js';
 
 /**
  * Escape a value for CSV (handle commas, quotes, newlines)
@@ -59,6 +60,7 @@ export function exportToCSV(prism) {
     'Card Name',
     'Is Basic Land',
     'Copies Needed',
+    ...(prism.useProxies ? ['Proxies'] : []), // #547: with Copies Needed, the buy list
     'Total Decks',
     'Stripe Summary'
   ];
@@ -86,6 +88,7 @@ export function exportToCSV(prism) {
       escapeCSV(card.name),
       escapeCSV(card.isBasicLand ? 'Yes' : 'No'),
       escapeCSV(card.totalQuantity),
+      ...(prism.useProxies ? [escapeCSV(proxyCopies(prism, card))] : []),
       escapeCSV(card.deckCount),
       escapeCSV(generateStripeSummary(card.stripes))
     ];
@@ -193,6 +196,8 @@ export function exportToJSON(prism) {
       plannedSwaps: prism.plannedSwaps || [],
       tokenChoices: prism.tokenChoices || [],
       useDedicatedCommanderCopies: prism.useDedicatedCommanderCopies || false,
+      useProxies: prism.useProxies || false,
+      proxies: prism.proxies || {},
       statistics: {
         totalUniqueCards: processedCards.length,
         sharedCards: processedCards.filter(c => c.logicalDeckCount > 1).length,
