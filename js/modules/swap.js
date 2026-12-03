@@ -8,7 +8,7 @@
 import { processCards, unsplitGroup } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
-import { POOL_MARK_COLOR, poolMarkKey } from "./pool-mark.js";
+import { POOL_MARK_COLOR, poolMarkKey, poolNameKey, isPoolTickOf } from "./pool-mark.js";
 
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
 // A time strictly after `floor`, so mergeRemovedCards reads a changed row as newer.
@@ -125,7 +125,7 @@ const removalRowFor = (prism, cardName, deckId, mark) =>
  * { deckName, deckColor, stripePosition }, or null when there is no row to
  * write (#423). A split variant's row stands for its child mark only: a card
  * every variant shared had none painted, so it gets no row. The group's
- * parent stripe has its own row (trackStaleChildMarks, #509). An open
+ * parent stripe has its own row (trackStaleMarks, #509). An open
  * stillInDeck row already lists the variant's stale copies while the variant
  * keeps some. `before` is processCards of the PRISM before the change.
  */
@@ -194,8 +194,10 @@ function trackStaleParentStripes(prism, before, after, now) {
 }
 
 /**
- * Stale marks an edit leaves on copies still in the PRISM. The Pool mark
- * (#548) goes through here too, via trackStalePoolMarks.
+ * Marks an edit leaves painted that the copies no longer need, other than a
+ * deck's own mark on copies that left it (those rows come from the edit
+ * path): a variant's child marks, a group's parent stripe and the Pool mark
+ * (trackStalePoolMarks, #548).
  * #423: a variant's child mark an edit no longer needs on copies the variant
  * keeps (another variant gained the card, so it is shared) stays painted.
  * Record it as a stillInDeck row: previousQuantity counts the copies painted
@@ -208,7 +210,7 @@ function trackStaleParentStripes(prism, before, after, now) {
  * and the closed parent-stripe rows, for unmarkCardsWithNewStripes. `before`
  * is processCards before the change.
  */
-export function trackStaleChildMarks(prism, before, now) {
+export function trackStaleMarks(prism, before, now) {
   prism.removedCards ??= [];
   const after = processCards(prism);
   for (const card of before) {
@@ -264,17 +266,23 @@ const poolCopies = (card, ticked = () => true) =>
 
 /**
  * #548: the Pool mark on copies no longer in a pool batch. One row per card,
- * counted by copies like a parent-stripe row: previousQuantity = copies of
- * pool batches whose Pool mark was ticked done, newQuantity = copies in pool
- * batches now. It closes once every painted copy is in a pool batch again.
- * Owned by no deck (deckId 'pool', poolMark), so the auto-clear, the return
- * check and Sleeve reuse pass it by. `before` is processCards before the change.
+ * counted by copies like a parent-stripe row: previousQuantity = copies whose
+ * Pool mark was ticked done, newQuantity = copies in pool batches now. It
+ * closes once every painted copy is in a pool batch again. Owned by no deck
+ * (deckId 'pool', poolMark), so the auto-clear, the return check and Sleeve
+ * reuse pass it by. Also un-ticks a card's name tick once more copies need
+ * the mark than it stood for. `before` is processCards before the change.
  */
 export function trackStalePoolMarks(prism, before, now = new Date().toISOString(), after = processCards(prism)) {
   prism.removedCards ??= [];
   const marked = new Set(prism.markedCards || []);
   for (const card of before) {
-    const painted = poolCopies(card, (b) => marked.has(poolMarkKey(card, b)));
+    // A name tick stands for every copy that was Pool since it was ticked (the
+    // retire below keeps that so); a batch tick for its own batch.
+    const painted = Math.max(
+      marked.has(poolNameKey(card.name)) ? poolCopies(card) : 0,
+      poolCopies(card, (b) => marked.has(poolMarkKey(card, b))),
+    );
     const left = poolCopies(findCard(after, card.name));
     if (left >= painted) continue;
     trackRemovedCard(prism, {
@@ -291,14 +299,15 @@ export function trackStalePoolMarks(prism, before, now = new Date().toISOString(
     });
   }
   const openRows = openRemovals(prism).filter((rc) => rc.poolMark);
-  // A card-name tick covers the copies that were Pool, or under an open row
-  // (still painted): more copies needing the mark retire it.
+  // A name tick covers the copies that were Pool, or under an open row (still
+  // painted). More copies needing the mark retire it, whatever the card's
+  // batches now: it reads Done again once the card has one batch. A batch
+  // tick carries its own copy count.
   const retired = new Set();
   for (const card of after) {
-    if (card.batches.length !== 1) continue; // a batch key carries its own copy count
     const rows = openRows.filter((rc) => sameName(rc.cardName, card.name));
     const covered = Math.max(poolCopies(findCard(before, card.name)), ...rows.map((rc) => rc.previousQuantity));
-    if (poolCopies(card) > covered) retired.add(poolMarkKey(card, card.batches[0]));
+    if (poolCopies(card) > covered) retired.add(poolNameKey(card.name));
   }
   if (retired.size) prism.markedCards = prism.markedCards.filter((k) => !retired.has(k));
   for (const rc of openRows) {
@@ -322,8 +331,7 @@ export function clearRemoval(prism, row) {
   if (!row.poolMark) return;
   const card = findCard(processCards(prism), row.cardName);
   const live = new Set((card?.batches || []).filter((b) => b.isPool).map((b) => poolMarkKey(card, b)));
-  const ownTick = (k) => k === `pool:${row.cardName}` || k.startsWith(`pool:${row.cardName}|#b|`);
-  prism.markedCards = (prism.markedCards || []).filter((k) => !ownTick(k) || live.has(k));
+  prism.markedCards = (prism.markedCards || []).filter((k) => !isPoolTickOf(k, row.cardName) || live.has(k));
 }
 
 // Removal rows for every card of a deck leaving the PRISM. Returns the count of new rows.
@@ -362,7 +370,7 @@ export function unsplitWithRemovals(prism, groupId, before = processCards(prism)
     if (deck) trackDeckRemoval(prism, deck, before, now);
   }
   const next = unsplitGroup(prism, groupId, now);
-  trackStaleChildMarks(next, before, now);
+  trackStaleMarks(next, before, now);
   return next;
 }
 
@@ -391,7 +399,8 @@ export function clearReturnedRemovals(prism, deck, now = new Date().toISOString(
     // in from another device) no longer has its mark on every copy; the
     // quantity auto-clear takes it instead. So does a row whose card's
     // sleeve a Sleeve swap gave to another card (#401).
-    // A stillInDeck row (#423) never left, nor did a Pool mark (#548): trackStaleChildMarks closes them.
+    // A stillInDeck row (#423) never left, nor did a Pool mark (#548): trackStaleMarks
+    // and trackStalePoolMarks close them.
     const back = rc.deckId === deck.id
       && !rc.stillInDeck
       && !rc.poolMark
@@ -448,7 +457,7 @@ function gainedMarks(card, painted, stillPainted) {
 // runs more copies. Drops the plain key and the pass key of each such mark;
 // batch keys carry their own copy count and re-key themselves. A mark a
 // stillPainted row accounts for is already on the sleeve, on the copies the
-// row recorded: rows from clearReturnedRemovals and trackStaleChildMarks. Returns the removed keys
+// row recorded: rows from clearReturnedRemovals and trackStaleMarks. Returns the removed keys
 // (savePrism records the un-mark for sync, #500).
 export function unmarkCardsWithNewStripes(prism, before, stillPainted = []) {
   if (!prism?.markedCards?.length) return [];
@@ -620,7 +629,7 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   // A Separate sleeve's marks are on the new sleeve, never the existing ones.
   if (separateSleeve) beforeTallies.set(incomingBefore.name, { get: () => Infinity });
   // A Sleeve swap moves the outgoing copies' marks with their sleeve: none goes stale.
-  const stalePainted = sleeveBatch ? [] : trackStaleChildMarks(next, before, now);
+  const stalePainted = sleeveBatch ? [] : trackStaleMarks(next, before, now);
   const unmarkedKeys = unmarkCardsWithNewStripes(next, beforeTallies, [...returned, ...stalePainted]);
 
   const after = processCards(next);

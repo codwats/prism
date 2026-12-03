@@ -30,7 +30,7 @@ import {
   unmarkCardsWithNewStripes as unmarkCardsWithNewStripesIn,
   clearReturnedRemovals,
   removalMark,
-  trackStaleChildMarks,
+  trackStaleMarks,
   trackStalePoolMarks,
   trackDeckRemoval,
   unsplitWithRemovals,
@@ -119,7 +119,8 @@ export function autoClearRemovedCards(deck) {
     if (!ownsRow(rc)) continue;
     const newCard = newByName.get(normalizeCardName(rc.cardName));
     if (!newCard) continue; // still absent — keep the row
-    // Never left (#423), a group's parent stripe (#509) or a Pool mark (#548): trackStaleChildMarks closes it
+    // Never left (#423) or a group's parent stripe (#509): trackStaleMarks closes it;
+    // a Pool mark (#548): trackStalePoolMarks
     if (rc.stillInDeck || rc.parentStripe || rc.poolMark) continue;
     // Quantity-decrease rows (#151) only clear once the quantity is fully
     // restored — otherwise the very save that created the row would clear it.
@@ -433,7 +434,7 @@ export async function handleEditConfirm() {
   const autoClearedCount = stillPainted.filter((r) => removalOpenCopies(r) === 0).length
     + autoClearRemovedCards(deck);
 
-  const stalePainted = trackStaleChildMarks(state.currentPrism, beforeCards, now);
+  const stalePainted = trackStaleMarks(state.currentPrism, beforeCards, now);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
   const unmarkedCount = unmarkedKeys.length;
 
@@ -476,7 +477,7 @@ export function handleDeleteConfirm() {
       state.deckToDelete,
     );
     // Cards the remaining variants now all share leave child marks painted (#428).
-    trackStaleChildMarks(state.currentPrism, beforeCards, now);
+    trackStaleMarks(state.currentPrism, beforeCards, now);
   } else {
     state.currentPrism = removeDeckFromPrism(
       state.currentPrism,

@@ -126,3 +126,22 @@ test('a Pool mark back in the same pool batch stays ticked, unless its row was c
 	const cleared = back(state.currentPrism);
 	assert.ok(!cleared.markedCards.includes(key), 'cleared off the sleeve, so to add again');
 });
+
+test('a Pool mark tick left over from one batch never reads Done over copies painted since', () => {
+	// Alpha and Beta run one Sol Ring; its Pool mark is painted on that one sleeve.
+	const prism = sharedSolRing();
+	prism.decks[1].cards.push(card('Ponder'));
+	prism.decks.push(createDeck({ id: 'C', name: 'Gamma', bracket: 3, color: '#0000FF', stripePosition: 3, cards: [card('Ponder', 2)] }));
+	const swap = (p, outgoing, deckId, copies = 1) => applySwap(p, { outgoing, incoming: 'Sol Ring', deckIds: [deckId], copies }).prism;
+	const alpha2 = swap(prism, 'Opt', 'A'); // two batches: Pool A+B, Core A
+	const gamma2 = swap(alpha2, 'Ponder', 'C', 2); // two Pool batches, two Pool copies
+	const beta2 = swap(gamma2, 'Ponder', 'B'); // one batch of two Pool copies
+	assert.equal(find(beta2, 'Sol Ring').batches.length, 1);
+	assert.ok(!beta2.markedCards.includes(poolTick(beta2)), 'only one of the two copies has its Pool mark');
+});
+
+test('a card with two batches that leaves Pool lists the Pool mark its one-batch tick stood for', () => {
+	const alpha2 = applySwap(sharedSolRing(), { outgoing: 'Opt', incoming: 'Sol Ring', deckIds: ['A'] }).prism;
+	const core = applySwap(alpha2, { outgoing: 'Sol Ring', incoming: 'Arcane Signet', deckIds: ['B'] }).prism;
+	assert.deepEqual(poolRows(core).map((r) => [r.cardName, r.previousQuantity, r.newQuantity]), [['Sol Ring', 1, 0]]);
+});

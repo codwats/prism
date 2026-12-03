@@ -8,7 +8,8 @@
 export const POOL_MARK_COLOR = '#EEEEEE'; // White: one fixed colour, no setting
 
 // A render-only mark, never in processCards output: Swap costs, Sleeve reuse
-// and Marks to Clear never count it. Position Infinity sorts it after every slot.
+// and the stripe rows of Marks to Clear never count it (a stale one gets its
+// own row, trackStalePoolMarks). Position Infinity sorts it after every slot.
 export const POOL_MARK = Object.freeze({
   markType: 'pool', side: 'b', position: Infinity, color: POOL_MARK_COLOR, deckName: 'Pool mark',
 });
@@ -22,7 +23,13 @@ export const POOL_MARK_TEXT = 'White Pool mark, Side B, at the end away from Slo
  * keeps the tick (trackStalePoolMarks retires it once more copies need the
  * mark); else the batch key, which re-keys with its decks and copies.
  */
-export const poolMarkKey = (card, batch) => `pool:${card.batches.length === 1 ? card.name : batch.key}`;
+export const poolMarkKey = (card, batch) => (card.batches.length === 1 ? poolNameKey(card.name) : `pool:${batch.key}`);
+
+/** The tick of a one-batch card's Pool mark. */
+export const poolNameKey = (name) => `pool:${name}`;
+
+/** Whether a markedCards key is one of the card's Pool mark ticks: its name tick or a batch tick. */
+export const isPoolTickOf = (key, name) => key === poolNameKey(name) || key.startsWith(`${poolNameKey(name)}|#b|`);
 
 /**
  * A row's marks plus the Pool mark when it shows one: a pool batch, or a
