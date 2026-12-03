@@ -911,7 +911,7 @@ export function renderResults({ preserveRows = false } = {}) {
 
     if (filter === 'removed') {
       emptyMessage = 'No marks to clear. A mark to clear is paint for a deck that no longer needs the card.';
-    } else if (filter === 'pool-marks' && !search) {
+    } else if (filter === 'pool-marks' && !search && state.selectedDeckIds.size === 0 && state.selectedTypes.size === 0) {
       emptyMessage = 'No Pool marks to add. Every Pool sleeve has its white dot.';
     } else if (filter === 'tokens') {
       if (!search && state.selectedDeckIds.size === 0 && !state.elements.undoneFilter?.checked) emptyMessage = tokenEmptyMessage();

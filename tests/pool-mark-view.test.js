@@ -146,3 +146,22 @@ test('a token shared by two decks shows no Pool mark: tokens are not sleeves of 
 	const token = { ...shared, isToken: true, doneKey: shared.batches[0].key };
 	assert.equal(marksWithPool(prism, token), token.stripes);
 });
+
+test('a filter that hides every Pool mark to add says so, not that every Pool sleeve is done', () => {
+	const prism = fullyMarked();
+	prism.usePoolMarks = true;
+	const tbody = { innerHTML: '', addEventListener() {}, querySelectorAll: () => [] };
+	state.currentPrism = prism;
+	state.elements = { resultsFilter: { value: 'all' }, poolMarksFilter: { checked: true }, resultsTbody: tbody };
+	state.selectedTypes = new Set(['Planeswalker']); // no card here is one
+	try {
+		renderResults();
+		assert.match(tbody.innerHTML, /No cards match your filters/);
+		state.selectedTypes = new Set();
+		prism.markedCards.push('pool:Sol Ring', 'pool:Forest|#b|A,B|1');
+		renderResults();
+		assert.match(tbody.innerHTML, /No Pool marks to add/);
+	} finally {
+		state.selectedTypes = new Set();
+	}
+});
