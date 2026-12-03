@@ -259,16 +259,22 @@ export function cardHoles(card, printProxy) {
   return { proxy: !!printProxy, pool: !!card.poolMark };
 }
 
-// Jig holes as pixel circles, placed by the builder preview's fractions of the cut card.
-export function holeMarks(layout, cornerConfig, { proxy, pool }) {
+// Jig holes as pixel circles, placed by the builder preview's fractions of the
+// cut card, but always inboard of the Side B stripes, however far the geometry
+// has them reach onto the face.
+export function holeMarks(layout, cornerConfig, { proxy, pool }, geometry = MPC_GEOMETRY_DEFAULTS) {
   const width = layout.cutRight - layout.cutLeft;
   const height = layout.cutBottom - layout.cutTop;
   const r = (MARK_HOLES.diameter * width) / 2;
+  const minInset = (geometry.stripeVisibleMm + 0.5) * layout.pxPerMm + r; // 0.5 mm clear of the stripe end
   return [[proxy, 'proxy', PROXY_MARK_COLOR], [pool, 'pool', POOL_MARK_COLOR]]
     .filter(([on]) => on)
     .map(([, hole, color]) => {
       const p = markHolePoint(hole, cornerConfig, width, height);
-      return { x: layout.cutLeft + p.x, y: layout.cutTop + p.y, r, color };
+      // Side B is the left edge when Side A is on the right.
+      const inset = Math.max(cornerConfig.sideARight ? p.x : width - p.x, minInset);
+      const x = cornerConfig.sideARight ? layout.cutLeft + inset : layout.cutRight - inset;
+      return { x, y: layout.cutTop + p.y, r, color };
     });
 }
 
@@ -314,7 +320,7 @@ function drawMarks(ctx, imgW, imgH, stripes, geometry, cornerConfig, holes = {})
     ctx.fillRect(onRight ? imgW - stripeLenPx : 0, yTop, stripeLenPx, thicknessPx);
   }
 
-  for (const h of holeMarks(layout, cornerConfig, holes)) {
+  for (const h of holeMarks(layout, cornerConfig, holes, geometry)) {
     ctx.beginPath();
     ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
     ctx.fillStyle = h.color;
