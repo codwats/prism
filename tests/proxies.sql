@@ -55,6 +55,20 @@ BEGIN
     RAISE EXCEPTION 'proxy_times saved as a string';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
+
+  -- The row merges counts per name on write: a device whose merge read the row
+  -- before another device saved it can't drop or roll back that device's counts.
+  UPDATE public.prisms SET
+    proxies = '{"sol ring": 1, "mind stone": 1}',
+    proxy_times = '{"sol ring": "2026-12-02T09:00:00.000Z", "mind stone": "2026-12-02T10:05:00.000Z"}'
+  WHERE id = p.id;
+  SELECT * INTO p FROM public.prisms WHERE id = p.id;
+  ASSERT p.proxies = '{"sol ring": 2, "mind stone": 1}', 'an older count must not replace a newer one: ' || p.proxies::text;
+  ASSERT p.proxy_times->>'sol ring' = '2026-12-02T10:00:00.000Z', 'the newer time must stay: ' || p.proxy_times::text;
+
+  UPDATE public.prisms SET proxies = '{}', proxy_times = '{"sol ring": "2026-12-02T11:00:00.000Z"}' WHERE id = p.id;
+  SELECT * INTO p FROM public.prisms WHERE id = p.id;
+  ASSERT p.proxies = '{"mind stone": 1}', 'a newer removal must win, a name the write lacks must stay: ' || p.proxies::text;
 END $$;
 RESET ROLE;
 

@@ -200,13 +200,20 @@ function bindResultsDelegation(tbody) {
 
 // Proxy column (#547): save the card's new count, re-render (totals, the
 // savings figure, the Proxies filter), and give focus back to the control
-// the re-render replaced.
+// the re-render replaced. With "Proxies only" on, a count of 0 drops the row:
+// focus goes to the control now in its place, or to Filters once none remain.
 function setRowProxies(cardName, nextCount, focusSelector) {
   const card = state.processedCards?.find(c => c.name === cardName);
   if (!card || !setProxyCopies(state.currentPrism, card, nextCount(proxyCopies(state.currentPrism, card)))) return;
+  const tbody = state.elements.resultsTbody;
+  const edited = () => tbody?.querySelector(`${focusSelector}[data-card-name="${CSS.escape(cardName)}"]`);
+  const controls = () => [...(tbody?.querySelectorAll('.proxy-checkbox, .proxy-step') || [])];
+  const index = controls().indexOf(edited());
   savePrism(state.currentPrism);
   renderResults({ preserveRows: true });
-  state.elements.resultsTbody?.querySelector(`${focusSelector}[data-card-name="${CSS.escape(cardName)}"]`)?.focus();
+  const left = controls();
+  (edited() || left[Math.min(Math.max(index, 0), left.length - 1)]
+    || state.elements.deckFilterDropdown?.querySelector('wa-button[slot="trigger"]'))?.focus();
 }
 
 // The Proxy column shows on card views while the PRISM's Proxies toggle is on.

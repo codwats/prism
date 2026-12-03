@@ -1917,6 +1917,10 @@ COMMIT;
 -- use_dedicated_commander_copies). Off and NULL on existing rows.
 -- Deploy before the client that selects them: PRISM_SELECT reads the columns,
 -- so a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+-- prisms_merge_proxies runs the client's per-name merge again on every write
+-- of the counts, against the row as it is then: a device whose merge read the
+-- row before another device saved it can't drop or roll back that device's
+-- counts. Ties go to the write, like the client's ties to local.
 BEGIN;
   ALTER TABLE prisms
     ADD COLUMN IF NOT EXISTS proxies JSONB NOT NULL DEFAULT '{}'::jsonb
@@ -1926,4 +1930,38 @@ BEGIN;
       CHECK (jsonb_typeof(proxy_times) = 'object'),
     ADD COLUMN IF NOT EXISTS use_proxies BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS use_proxies_updated_at TIMESTAMPTZ DEFAULT NULL;
+
+  CREATE OR REPLACE FUNCTION prisms_merge_proxies()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    -- Not objects: leave the row for the CHECKs to refuse.
+    IF jsonb_typeof(NEW.proxies) <> 'object' OR jsonb_typeof(NEW.proxy_times) <> 'object' THEN
+      RETURN NEW;
+    END IF;
+    -- Per name, the stored side wins only with a newer time (no time is oldest).
+    WITH names AS (
+      SELECT name, COALESCE((OLD.proxy_times->>name)::timestamptz, '-infinity')
+                 > COALESCE((NEW.proxy_times->>name)::timestamptz, '-infinity') AS stored_wins
+      FROM jsonb_object_keys(OLD.proxies || NEW.proxies || OLD.proxy_times || NEW.proxy_times) AS name
+    ), kept AS (
+      SELECT name,
+        CASE WHEN stored_wins THEN OLD.proxies->name ELSE NEW.proxies->name END AS copies,
+        CASE WHEN stored_wins THEN OLD.proxy_times->name ELSE NEW.proxy_times->name END AS changed_at
+      FROM names
+    )
+    SELECT COALESCE(jsonb_object_agg(name, copies) FILTER (WHERE copies IS NOT NULL), '{}'),
+           COALESCE(jsonb_object_agg(name, changed_at) FILTER (WHERE changed_at IS NOT NULL), '{}')
+    INTO NEW.proxies, NEW.proxy_times
+    FROM kept;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS prisms_merge_proxies ON prisms;
+  CREATE TRIGGER prisms_merge_proxies
+    BEFORE UPDATE OF proxies, proxy_times ON prisms
+    FOR EACH ROW EXECUTE FUNCTION prisms_merge_proxies();
 COMMIT;
