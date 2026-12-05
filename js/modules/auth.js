@@ -592,6 +592,10 @@ function setupAuthListeners() {
         discordBtn.loading = false;
       }
     });
+    // Back from Discord can restore this page from the back/forward cache, still spinning.
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) discordBtn.loading = false;
+    });
   }
 
   // View toggle buttons

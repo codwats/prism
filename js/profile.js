@@ -212,6 +212,10 @@ function setupEventListeners() {
         elements.btnConnectDiscord.loading = false;
       }
     });
+    // Back from Discord can restore this page from the back/forward cache, still spinning.
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) elements.btnConnectDiscord.loading = false;
+    });
   }
   if (elements.btnDisconnectDiscord) {
     elements.btnDisconnectDiscord.addEventListener('click', async () => {
@@ -361,7 +365,7 @@ async function renderDiscordRow(user) {
   try {
     identities = await getIdentities();
   } catch (err) {
-    if (seq !== discordRowSeq) return;
+    if (seq !== discordRowSeq || user.id !== getCurrentUser()?.id) return;
     console.error('Identity lookup failed:', err);
     caption.textContent = "Couldn't check your Discord connection.";
     discordIdentity = null;
