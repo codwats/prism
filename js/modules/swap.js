@@ -700,7 +700,8 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
     // a sleeve the incoming card holds. Copies per holder, as swaps add up.
     const row = proxyRow();
     const moved = row ? removalOpenCopies(row) - openBefore : 0;
-    if (moved > 0) row.sleeveNowHolds = { ...row.sleeveNowHolds, [incoming]: (row.sleeveNowHolds?.[incoming] || 0) + moved };
+    const held = typeof row?.sleeveNowHolds === 'object' ? row.sleeveNowHolds : null; // an older row holds one card's name
+    if (moved > 0) row.sleeveNowHolds = { ...held, [incoming]: (held?.[incoming] || 0) + moved };
   }
   const unmarkedKeys = unmarkCardsWithNewStripes(next, beforeTallies, [...returned, ...stalePainted]);
 

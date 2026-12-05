@@ -262,6 +262,15 @@ test('the printed guide says how many of the card\'s sleeves get the proxy mark,
 	assert.match(generatePrintableGuide(single), /<div class="proxy-note">Proxy mark on 2 sleeves<\/div>/);
 });
 
+test('a Sleeve swap onto a row saved before holders were counted starts a fresh count, not one keyed by letters', () => {
+	const prism = proxied();
+	prism.markedCards.push(proxyMarkKey('Forest', 2));
+	let next = applySwap(prism, { outgoing: 'Forest', incoming: 'Island', deckIds: ['A'], copies: 2, sleeve: true }).prism;
+	proxyRows(next)[0].sleeveNowHolds = 'Island'; // the older shape: one card's name
+	next = applySwap(next, { outgoing: 'Forest', incoming: 'Plains', deckIds: ['A', 'B'], copies: 1, sleeve: true }).prism;
+	assert.deepEqual(proxyRows(next).map((r) => r.sleeveNowHolds), [{ Plains: 1 }]);
+});
+
 test('two Sleeve swaps name both sleeves the stale proxy marks went to; a later lowered count adds the card\'s own', () => {
 	const prism = proxied();
 	prism.markedCards.push(proxyMarkKey('Forest', 2));

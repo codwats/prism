@@ -261,6 +261,7 @@ export function cardHoles(card, printProxy) {
 }
 
 const HOLE_CLEARANCE_MM = 0.5; // a hole's gap to the end of a stripe
+const HOLES_NO_ROOM = 'Too long: the proxy and Pool mark holes need room between the stripes. Not saved.';
 
 // Whether the holes still fit between the two stripe lanes: a longer stripe
 // pushes them inboard (holeMarks), until they would meet Side A's stripes.
@@ -582,6 +583,7 @@ function renderGeometryInputs() {
   for (const input of els.geomInputs) {
     const key = input.dataset.key;
     if (key in state.geometry) setInputValue(input, state.geometry[key]);
+    input.removeAttribute('hint');
   }
 }
 
@@ -677,8 +679,13 @@ function handleGeometryInput(event) {
   if (!input) return;
   const key = input.dataset.key;
   const value = parseFloat(readInputValue(input));
+  input.removeAttribute('hint');
   if (!(key in state.geometry) || !Number.isFinite(value) || value < 0) return;
-  if (!holesFit({ ...state.geometry, [key]: value })) return; // would print the holes on a stripe or off the card
+  if (!holesFit({ ...state.geometry, [key]: value })) {
+    // The value stays in the field but isn't used: say why under it.
+    input.setAttribute('hint', HOLES_NO_ROOM);
+    return;
+  }
   state.geometry[key] = value;
   saveGeometry();
   drawPreview();
