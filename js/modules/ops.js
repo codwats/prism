@@ -88,13 +88,6 @@ export function waitOptions(items, selfId) {
     .sort(byDue);
 }
 
-// The event line a due-date move writes.
-export function dateMoveText(from, to, reason) {
-  const what = from && to ? `Moved the due date from ${formatDay(from)} to ${formatDay(to)}.`
-    : to ? `Set the due date to ${formatDay(to)}.` : `Cleared the due date (was ${formatDay(from)}).`;
-  return reason?.trim() ? `${what} Reason: ${reason.trim()}` : what;
-}
-
 export function initials(name) {
   return (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 }

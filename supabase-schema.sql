@@ -2111,11 +2111,16 @@ BEGIN;
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (waits_on IS NULL OR waits_on_item IS NULL),
-    CHECK (waits_on_item IS DISTINCT FROM id),
-    -- A commitment has an owner and a due date; an idea needs neither.
-    CHECK (kind <> 'task' OR (owner IS NOT NULL AND due IS NOT NULL))
+    CHECK (waits_on_item IS DISTINCT FROM id)
   );
   CREATE INDEX IF NOT EXISTS ops_items_waits_on_item ON ops_items (waits_on_item);
+  -- Why the due date moved: set with the update that moves it, turned into an
+  -- event comment by ops_items_guard and never kept on the row.
+  ALTER TABLE ops_items ADD COLUMN IF NOT EXISTS due_reason TEXT CHECK (length(due_reason) <= 200);
+  -- A commitment has an owner and a due date; an idea needs neither.
+  ALTER TABLE ops_items DROP CONSTRAINT IF EXISTS ops_items_task_has_owner_and_due;
+  ALTER TABLE ops_items ADD CONSTRAINT ops_items_task_has_owner_and_due
+    CHECK (kind <> 'task' OR (owner IS NOT NULL AND due IS NOT NULL));
 
   CREATE TABLE IF NOT EXISTS ops_comments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2140,9 +2145,10 @@ BEGIN;
   );
   CREATE INDEX IF NOT EXISTS contact_notes_contact ON contact_notes (contact);
 
-  -- Stamps updated_at and done_at (the board's Done this week), and refuses a
-  -- waits-on cycle (A waits on B, B waits on A) however long. Invoker: the
-  -- caller already reads every item.
+  -- Stamps updated_at and done_at (the board's Done this week), writes the
+  -- event line when a commitment's due date moves (in the same statement, from
+  -- the date the update replaces), and refuses a waits-on cycle (A waits on B,
+  -- B waits on A) however long. Invoker: the caller already reads every item.
   CREATE OR REPLACE FUNCTION ops_items_guard()
   RETURNS TRIGGER
   LANGUAGE plpgsql
@@ -2154,6 +2160,16 @@ BEGIN;
       NEW.done_at := now();
     ELSIF NEW.status <> 'done' THEN
       NEW.done_at := NULL;
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.kind = 'task' AND NEW.kind = 'task' AND NEW.due IS DISTINCT FROM OLD.due THEN
+      INSERT INTO ops_comments (item, type, body) VALUES (NEW.id, 'event',
+        'Moved the due date from ' || to_char(OLD.due, 'Mon FMDD') || ' to ' || to_char(NEW.due, 'Mon FMDD') || '.'
+        || coalesce(' Reason: ' || nullif(btrim(NEW.due_reason), ''), ''));
+    END IF;
+    NEW.due_reason := NULL;
+    IF NEW.waits_on_item IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.waits_on_item IS DISTINCT FROM OLD.waits_on_item) THEN
+      -- One waits-on write at a time, so two concurrent edits can't each pass the check and close a cycle.
+      PERFORM pg_advisory_xact_lock(hashtext('ops_items_waits_on'));
     END IF;
     IF NEW.waits_on_item IS NOT NULL AND EXISTS (
       WITH RECURSIVE chain(id) AS (

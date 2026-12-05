@@ -3,13 +3,13 @@
 // anyone else a blank page. Domain notes: docs/agents/ops.md.
 
 import { initLayout } from './layout.js';
-import { ensureAuthReady, getCurrentUser, getIdentities } from './modules/auth.js';
+import { ensureAuthReady, getCurrentUser, getIdentities, onAuthChange } from './modules/auth.js';
 import { getSupabase, hasStoredSession } from './modules/supabase-client.js';
 import { escapeHtml } from './core/utils.js';
 import { showToast, showSuccess, showError } from './core/notifications.js';
 import {
   boardColumns, weekTiles, weekRange, blockerOf, waitOptions, matchesQuery,
-  dateMoveText, formatDay, initials, itemIdFromHash
+  formatDay, initials, itemIdFromHash
 } from './modules/ops.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +27,8 @@ let form = { mode: 'add', item: null };
 let contactForm = { contact: null };
 // The comment being edited in the panel, if any.
 let editingComment = null;
+// Bumped per load, so an older load finishing last never overwrites a newer one.
+let loadSeq = 0;
 
 initLayout({ activePage: '' });
 boot();
@@ -44,6 +46,10 @@ async function boot() {
   if (!supabase || !me) return away();
   const { data: onTeam, error } = await supabase.rpc('is_team');
   if (error || !onTeam) return away();
+  // Signed out or switched account: leave, so no team data stays on screen.
+  onAuthChange((user) => {
+    if (user?.id !== me.id) away();
+  });
 
   wire();
   try {
@@ -63,6 +69,7 @@ async function boot() {
 // shortcut: loads every row on each refresh; fine for a three-person team, page it if the tables grow past a few thousand rows.
 async function load() {
   const client = getSupabase();
+  const seq = ++loadSeq;
   const results = await Promise.all([
     client.from('team_members').select('user_id, name').order('name'),
     client.from('ops_items').select('*'),
@@ -72,6 +79,7 @@ async function load() {
   ]);
   const failed = results.find((r) => r.error);
   if (failed) throw failed.error;
+  if (seq !== loadSeq) return;
   [data.team, data.items, data.comments, data.contacts, data.notes] = results.map((r) => r.data);
 }
 
@@ -226,8 +234,15 @@ function closePanel() {
   $('ops-panel').removeAttribute('open');
 }
 
+// A redraw keeps what's typed in the panel's boxes, while it shows the same item or contact.
 function renderPanel() {
   const body = $('ops-panel-body');
+  const key = `${panel.type}:${panel.id}`;
+  const boxes = 'form[data-post] wa-textarea, form[data-edit-form] wa-textarea';
+  const drafts = body.dataset.key === key
+    ? new Map([...body.querySelectorAll(boxes)].map((t) => [t.closest('form').dataset.post || t.closest('form').dataset.editForm, t.value]))
+    : new Map();
+  body.dataset.key = key;
   if (panel.type === 'item') {
     const item = itemById(panel.id);
     if (!item) return closePanel();
@@ -236,6 +251,10 @@ function renderPanel() {
     const contact = contactById(panel.id);
     if (!contact) return closePanel();
     body.innerHTML = contactPanelHtml(contact);
+  }
+  for (const t of body.querySelectorAll(boxes)) {
+    const draft = drafts.get(t.closest('form').dataset.post || t.closest('form').dataset.editForm);
+    if (draft) t.value = draft;
   }
 }
 
@@ -375,9 +394,11 @@ async function removeEntry(table, id) {
   await refresh();
 }
 
+// Throws { code: 'gone' } when no row matched: someone deleted the item meanwhile.
 async function updateItem(id, patch) {
-  const { error } = await db().from('ops_items').update(patch).eq('id', id);
+  const { data: rows, error } = await db().from('ops_items').update(patch).eq('id', id).select('id');
   if (error) throw error;
+  if (!rows?.length) throw { code: 'gone' };
 }
 
 // A toast with Undo. Built by hand so the message stays text, never HTML.
@@ -439,7 +460,11 @@ function openItemForm(mode, item = null, kind = 'task') {
   fillSelect($('item-owner'), data.team.map((m) => [m.user_id, m.name]), item?.owner || (mode === 'edit' ? '' : me.id));
   $('item-due').value = item?.due || '';
   fillSelect($('item-vendor'), data.contacts.filter((c) => c.kind === 'vendor').map((c) => [c.id, c.name]), item?.contact);
-  fillSelect($('item-waits-item'), waitOptions(data.items, item?.id).map((i) => [i.id, i.title]), item?.waits_on_item);
+  // The current blocker stays listed when it's done or dropped, or the select would read empty and the save would drop the link.
+  const blocker = itemById(item?.waits_on_item);
+  const options = waitOptions(data.items, item?.id);
+  if (blocker && !options.includes(blocker)) options.unshift(blocker);
+  fillSelect($('item-waits-item'), options.map((i) => [i.id, i.title]), item?.waits_on_item);
   $('item-waits-text').value = item?.waits_on || '';
   $('item-status').value = item?.status || 'open';
   $('item-notes').value = item?.notes || '';
@@ -476,6 +501,8 @@ function readItemForm() {
     topic: $('item-topic').value || 'other'
   };
   if (task) Object.assign(row, { owner, due, contact: $('item-vendor').value || null, waits_on_item: waitsItem, waits_on: waitsText });
+  // Read now, before any await. The ops_items trigger turns a due-date change into its event line.
+  if (task && form.mode === 'edit') row.due_reason = $('item-due-reason').hidden ? null : $('item-due-reason').value.trim() || null;
   if (form.mode === 'edit') row.status = $('item-status').value;
   return { row };
 }
@@ -499,21 +526,14 @@ async function saveItem(event) {
       if (error) throw error;
     } else {
       await updateItem(item.id, row);
-      const moved = mode === 'edit' && item.kind === 'task' && (row.due || null) !== (item.due || null);
-      if (moved) {
-        const body = dateMoveText(item.due, row.due, $('item-due-reason').value);
-        const { error } = await db().from('ops_comments').insert({ item: item.id, author: me.id, type: 'event', body });
-        if (error) {
-          console.error('Date move note failed:', error);
-          showError("The date moved, but the note about it didn't save.");
-        }
-      }
     }
   } catch (err) {
     console.error('Ops save failed:', err);
     $('item-error-text').textContent = err?.code === '23514'
       ? 'That would make two commitments wait on each other. Your changes are still here.'
-      : "That didn't save. Your changes are still here, so try again.";
+      : err?.code === 'gone'
+        ? 'Someone deleted this item, so there is nothing to save it to. Your changes are still here to copy.'
+        : "That didn't save. Your changes are still here, so try again.";
     callout.hidden = false;
     save.loading = false;
     return;
@@ -628,6 +648,7 @@ function wire() {
     btn.loading = true;
     try {
       await post(formEl.dataset.post, body);
+      field.value = '';
       await refresh();
     } catch (err) {
       console.error('Post failed:', err);

@@ -196,7 +196,21 @@ BEGIN
   INSERT INTO public.ops_comments (item, body) VALUES ('55700000-0000-0000-0002-000000000004', 'On the idea');
   UPDATE public.ops_items SET kind = 'task', owner = '55700000-0000-0000-0000-000000000001', due = '2026-12-12'
     WHERE id = '55700000-0000-0000-0002-000000000004';
-  ASSERT (SELECT count(*) FROM public.ops_comments WHERE item = '55700000-0000-0000-0002-000000000004') = 1, 'a promoted idea keeps its comments';
+  ASSERT (SELECT kind FROM public.ops_items WHERE id = '55700000-0000-0000-0002-000000000004') = 'task', 'the idea became a task';
+  ASSERT (SELECT count(*) FROM public.ops_comments WHERE item = '55700000-0000-0000-0002-000000000004') = 1,
+    'a promoted idea keeps its comments, and setting its first due date writes no event';
+
+  -- Moving a due date writes the event in the same statement, from the date it replaces, and keeps no reason on the row.
+  UPDATE public.ops_items SET due = '2026-12-12', due_reason = '  Sample reason ' WHERE id = '55700000-0000-0000-0002-000000000001';
+  ASSERT (SELECT body FROM public.ops_comments WHERE item = '55700000-0000-0000-0002-000000000001' AND type = 'event' ORDER BY created_at DESC, body DESC LIMIT 1)
+    = 'Moved the due date from Dec 9 to Dec 12. Reason: Sample reason', 'a date move writes its event line';
+  ASSERT (SELECT author FROM public.ops_comments WHERE body LIKE '%to Dec 12.%') = '55700000-0000-0000-0000-000000000001', 'the event is in the mover''s name';
+  ASSERT (SELECT due_reason IS NULL FROM public.ops_items WHERE id = '55700000-0000-0000-0002-000000000001'), 'the reason is not kept on the row';
+  UPDATE public.ops_items SET due = '2026-12-14' WHERE id = '55700000-0000-0000-0002-000000000001';
+  ASSERT EXISTS (SELECT 1 FROM public.ops_comments WHERE body = 'Moved the due date from Dec 12 to Dec 14.'), 'a move with no reason says so plainly';
+  UPDATE public.ops_items SET title = 'Sample task A, renamed' WHERE id = '55700000-0000-0000-0002-000000000001';
+  ASSERT (SELECT count(*) FROM public.ops_comments WHERE item = '55700000-0000-0000-0002-000000000001' AND type = 'event') = 3,
+    'an edit that keeps the date writes no event';
 END $$;
 RESET ROLE;
 
