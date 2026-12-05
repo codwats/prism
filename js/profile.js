@@ -3,7 +3,7 @@
  * Handles user profile, PRISM management, and account settings
  */
 
-import { startAuth, onAuthChange, getCurrentUser, signOut, updatePassword, updateEmail, updateAuthUI, ensureAuthReady, canPaintAuthState } from './modules/auth.js';
+import { startAuth, onAuthChange, getCurrentUser, signOut, updatePassword, updateEmail, updateAuthUI, ensureAuthReady, canPaintAuthState, connectDiscord, getIdentities, disconnectIdentity } from './modules/auth.js';
 import { getAllPrisms, setCurrentPrism, deletePrism, savePrism, getCurrentPrism, getLastCloudSyncDate } from './modules/storage.js';
 import { createPrism, processCards } from './modules/processor.js';
 import { downloadJSON } from './modules/export.js';
@@ -54,6 +54,11 @@ function getElements() {
     passwordSuccess: document.getElementById('password-success'),
     btnChangePassword: document.getElementById('btn-change-password'),
 
+    // Discord
+    discordCaption: document.getElementById('discord-caption'),
+    btnConnectDiscord: document.getElementById('btn-connect-discord'),
+    btnDisconnectDiscord: document.getElementById('btn-disconnect-discord'),
+
     // Data download / restore
     btnDownloadData: document.getElementById('btn-download-data'),
     restoreDialog: document.getElementById('restore-dialog'),
@@ -86,6 +91,9 @@ function getElements() {
 
 // PRISM id pending deletion while the confirm dialog is open.
 let pendingDeleteId = null;
+
+// The account's Discord identity, as the Discord row last read it.
+let discordIdentity = null;
 
 async function init() {
   // Wait for Web Awesome components, for this function's own rendering below.
@@ -188,6 +196,37 @@ function setupEventListeners() {
   }
   if (elements.btnChangePassword) {
     elements.btnChangePassword.addEventListener('click', () => elements.changePasswordForm?.requestSubmit());
+  }
+
+  // Discord: Connect leaves for Discord and comes back here (#556)
+  if (elements.btnConnectDiscord) {
+    elements.btnConnectDiscord.addEventListener('click', async () => {
+      elements.btnConnectDiscord.loading = true;
+      try {
+        await connectDiscord();
+      } catch (err) {
+        console.error('Connect Discord error:', err);
+        showError(err.message || 'Could not connect Discord.');
+        elements.btnConnectDiscord.loading = false;
+      }
+    });
+  }
+  if (elements.btnDisconnectDiscord) {
+    elements.btnDisconnectDiscord.addEventListener('click', async () => {
+      if (!discordIdentity) return;
+      elements.btnDisconnectDiscord.loading = true;
+      try {
+        await disconnectIdentity(discordIdentity);
+        showSuccess('Discord disconnected.');
+        const user = getCurrentUser();
+        if (user) await renderDiscordRow(user);
+      } catch (err) {
+        console.error('Disconnect Discord error:', err);
+        showError(err.message || 'Could not disconnect Discord.');
+      } finally {
+        elements.btnDisconnectDiscord.loading = false;
+      }
+    });
   }
 
   // Download my data — one .json backup per PRISM (each restorable on its own)
@@ -297,6 +336,7 @@ function handleAuthChange(user) {
     // Subscription section (hidden unless enforcement flag or PRISM_DEBUG)
     renderSubscriptionSection();
     renderArtistPageSection(user);
+    renderDiscordRow(user);
   } else {
     // Show logged out state
     if (elements.profileLoggedOut) elements.profileLoggedOut.style.display = '';
@@ -304,6 +344,35 @@ function handleAuthChange(user) {
     if (elements.subscriptionSection) elements.subscriptionSection.hidden = true;
     if (elements.artistPageSection) elements.artistPageSection.hidden = true;
   }
+}
+
+/**
+ * The Discord row (#556): the connected Discord username, Connect when there
+ * is none, and Disconnect only while the account keeps another way to sign in
+ * (Supabase refuses to remove the last one).
+ */
+async function renderDiscordRow(user) {
+  const { discordCaption: caption, btnConnectDiscord: connect, btnDisconnectDiscord: disconnect } = elements;
+  if (!caption) return;
+  let identities;
+  try {
+    identities = await getIdentities();
+  } catch (err) {
+    console.error('Identity lookup failed:', err);
+    caption.textContent = "Couldn't check your Discord connection.";
+    discordIdentity = null;
+    connect.hidden = disconnect.hidden = true;
+    return;
+  }
+  if (user.id !== getCurrentUser()?.id) return;
+  discordIdentity = identities.find(i => i.provider === 'discord') || null;
+  const onlyWay = identities.length < 2;
+  const username = discordIdentity?.identity_data?.full_name || discordIdentity?.identity_data?.name;
+  connect.hidden = !!discordIdentity;
+  disconnect.hidden = !discordIdentity || onlyWay;
+  if (!discordIdentity) caption.textContent = 'Connect it to sign in with Discord too';
+  else caption.textContent = `Connected${username ? ` as ${username}` : ''}`
+    + (onlyWay ? '. Your account was made with Discord, so it stays connected.' : '');
 }
 
 /**

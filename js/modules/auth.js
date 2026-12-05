@@ -3,6 +3,7 @@ import { getSupabase, isConfigured, logToSupabase, loadSupabaseSdk, hasStoredSes
 import { syncWithSupabase } from './storage.js';
 import { clearEntitlementCache } from './billing.js';
 import { debugLog } from '../core/utils.js';
+import { showError } from '../core/notifications.js';
 
 // Current user state
 let currentUser = null;
@@ -33,6 +34,25 @@ const SDK_WAIT_MS = 3500;
 const LANDING_HASH = globalThis.window?.location?.hash || '';
 const LANDING_TYPE = LANDING_HASH.match(/type=(recovery|invite)/)?.[1] || null;
 const LANDING_TOKEN = LANDING_HASH.match(/access_token=([^&]+)/)?.[1] || null;
+
+// An auth redirect that failed (a cancelled Discord sign-in or Connect Discord,
+// an expired email link) lands with error params in the query and the hash
+// (#556). The SDK reads them when it starts and signs the user out, which a
+// cancelled Connect Discord must not do, so they leave the URL here, before
+// any SDK exists. setupAuthListeners shows the message.
+const LANDING_ERROR = takeLandingError();
+
+function takeLandingError() {
+  const loc = globalThis.window?.location;
+  const message = new URLSearchParams(loc?.search).get('error_description')
+    || new URLSearchParams(loc?.hash?.slice(1)).get('error_description');
+  if (!message) return null;
+  const url = new URL(loc.href);
+  for (const key of ['error', 'error_code', 'error_description']) url.searchParams.delete(key);
+  url.hash = '';
+  window.history.replaceState(null, '', url);
+  return message;
+}
 
 // Subscribe to auth state changes
 export function onAuthChange(callback) {
@@ -294,6 +314,58 @@ export async function signIn(email, password) {
   return data;
 }
 
+// Discord sends the user back to this page, signed in (#556). Supabase sends
+// them to the Site URL instead when the page isn't on its Redirect URLs list.
+function returnUrl() {
+  return window.location.origin + window.location.pathname;
+}
+
+// Sign in (or sign up) with Discord. Leaves the page on success.
+export async function signInWithDiscord() {
+  await ensureAuthReady();
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'discord',
+    options: { redirectTo: returnUrl() }
+  });
+  if (error) throw error;
+}
+
+// Add Discord to the signed-in account, never a second account. Leaves the
+// page on success. Needs manual linking on in Supabase Auth.
+export async function connectDiscord() {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+
+  const { error } = await supabase.auth.linkIdentity({
+    provider: 'discord',
+    options: { redirectTo: returnUrl() }
+  });
+  if (error) throw error;
+}
+
+// The account's sign-in identities, read from the server: the session's copy
+// is stale after a link or unlink.
+export async function getIdentities() {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+
+  const { data, error } = await supabase.auth.getUserIdentities();
+  if (error) throw error;
+  return data.identities;
+}
+
+// Supabase refuses to remove an account's last identity.
+export async function disconnectIdentity(identity) {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase not configured');
+
+  const { error } = await supabase.auth.unlinkIdentity(identity);
+  if (error) throw error;
+}
+
 // Sign out
 export async function signOut() {
   const supabase = getSupabase();
@@ -501,6 +573,26 @@ function setupAuthListeners() {
     });
   }
 
+  // Log in with Discord
+  const discordBtn = document.getElementById('btn-login-discord');
+  if (discordBtn) {
+    discordBtn.addEventListener('click', async () => {
+      const errorEl = document.getElementById('login-error');
+      try {
+        discordBtn.loading = true;
+        if (errorEl) errorEl.hidden = true;
+        await signInWithDiscord();
+      } catch (err) {
+        console.error('Discord sign-in error:', err);
+        if (errorEl) {
+          errorEl.textContent = err.message;
+          errorEl.hidden = false;
+        }
+        discordBtn.loading = false;
+      }
+    });
+  }
+
   // View toggle buttons
   const btnShowSignup = document.getElementById('btn-show-signup');
   if (btnShowSignup) {
@@ -687,4 +779,28 @@ function setupAuthListeners() {
   if (canPaintAuthState()) {
     updateAuthUI(currentUser);
   }
+
+  if (LANDING_ERROR) showLandingError(LANDING_ERROR);
+}
+
+// Signed in (Connect Discord, an expired email-change link): a toast, adding
+// the container on pages without one. Signed out, a sign-in: the login dialog.
+function showLandingError(message) {
+  if (hasStoredSession()) {
+    if (!document.getElementById('toast-container')) {
+      const toast = document.createElement('wa-toast');
+      toast.id = 'toast-container';
+      toast.setAttribute('placement', 'bottom-end');
+      document.body.append(toast);
+    }
+    customElements.whenDefined('wa-toast').then(() => showError(message));
+    return;
+  }
+  showAuthView('login');
+  const errorEl = document.getElementById('login-error');
+  if (errorEl) {
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+  }
+  document.getElementById('auth-dialog')?.setAttribute('open', '');
 }

@@ -4,6 +4,17 @@
 -- GoTrue adds this to auth.users in its own migrations at start-up.
 ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS email_confirmed_at TIMESTAMPTZ;
 
+-- GoTrue creates auth.identities too (#556 reads it): the columns we touch, its unique key.
+CREATE TABLE IF NOT EXISTS auth.identities (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  provider_id TEXT NOT NULL,
+  user_id UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  identity_data JSONB NOT NULL DEFAULT '{}',
+  provider TEXT NOT NULL,
+  UNIQUE (provider_id, provider)
+);
+GRANT SELECT, INSERT ON auth.identities TO postgres;
+
 -- Storage is created by the storage-api service.
 CREATE SCHEMA IF NOT EXISTS storage;
 GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role;
