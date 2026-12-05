@@ -1,0 +1,17 @@
+# Team ops
+
+Read before touching `ops.html`, `js/ops.js`, `js/modules/ops.js`, `team_members`/`is_team()`, or the `ops_items`, `ops_comments`, `contacts` and `contact_notes` tables.
+
+`ops.html` is the founders' working page (#557): commitments with dates, an ideas list, and vendor and creator records. It is `noindex,nofollow`, out of the sitemap and the nav, and redirects to `index.html` anyone with no stored session, no user, or `is_team()` false. The redirect only spares a blank page: RLS is the guard.
+
+- **The team** is `team_members (user_id, name)`, rows added by hand in the SQL editor. `is_team()` (SECURITY DEFINER, anon revoked) is the `gallery_admins` / `is_gallery_admin()` pattern. The team reads its own roster (names for owners, authors and the owner filter); nobody writes it through the API. Names live only in this table: the page builds the owner filter from it, never from code.
+- **RLS**: every row of `ops_items` and `contacts` is read and written only when `is_team()`. `ops_comments` and `contact_notes`: the team reads and adds, each in their own name (`author = auth.uid()`), and only the author edits or deletes. A site insert into `ops_comments` must be `source = 'site'`; the Discord bot (#558) writes `source = 'discord'` as the service role, which bypasses RLS. anon holds no privilege on any of them. Vendor quotes and creator contact details are private business data: they stay in the database, never in fixtures, tests or docs (the repo is public; tests use made-up sample data).
+- **Items**: one table for both kinds. `kind` `task` (a commitment: owner and due date required by the form) or `idea` (`topic` merch, cons or other; no owner or date). Making an idea a commitment changes `kind` on the same row, so its comments stay with it; the Undo toast changes it back.
+- **Waits on**: `waits_on` (text, something outside the team) or `waits_on_item` (another item), never both (CHECK). Whether a task is waiting is worked out when reading (`blockerOf` in `js/modules/ops.js`): it waits on another task only while that task is `open`, so it moves to Up next the moment the other is done or dropped, with nothing stored to drift. The `ops_items_guard` trigger refuses a cycle of any length (`check_violation`, 23514), and the form's select leaves out tasks that already wait on this one (`waitOptions`).
+- **Board**: Up next (open, not waiting), Waiting on (open, waiting), Done this week (`done_at` since Monday). `done_at` is stamped and cleared by the trigger as `status` moves. Weeks run Monday to Sunday, local time (`weekRange`). There is no overdue styling anywhere: a past date shows as the date.
+- **Date moves**: editing a task's due date writes an `ops_comments` row with `type = 'event'` ("Moved the due date from Dec 4 to Dec 9. Reason: ..."; `dateMoveText`), shown as a grey line in the panel. The reason is optional.
+- **Deep links**: `ops.html#item-<id>` opens that item's panel on load (the Monday digest links, #558). An id that isn't there clears the hash and says "That item is gone or was moved." Opening a panel writes the hash; closing it clears it.
+- **Discord**: a team member with no Discord identity sees a callout linking to Connect Discord on `profile.html` (#556), so what they add from Discord comes in under their name.
+- **Loading**: the page reads every row of the five tables on each change (`load` in `js/ops.js`). Fine for three people; page it if the tables grow.
+
+Tests: `tests/ops.sql` (RLS, authors, cycle, `done_at`), `tests/ops.test.js` (the board).

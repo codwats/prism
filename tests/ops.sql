@@ -1,0 +1,171 @@
+-- Run with `npm run test:sql` (throwaway Docker database), or in a DISPOSABLE
+-- Supabase project's SQL editor after supabase-schema.sql.
+-- Never run on production. Fixtures roll back.
+-- Team ops page (#557): every ops table is team-only, anon holds no privilege,
+-- comment and note authors edit or delete only their own, a waits-on cycle is
+-- refused, and done_at follows status. Sample data is made up.
+BEGIN;
+
+INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+  ('55700000-0000-0000-0000-000000000001', 'teammate-a@example.invalid', now()),
+  ('55700000-0000-0000-0000-000000000002', 'teammate-b@example.invalid', now()),
+  ('55700000-0000-0000-0000-000000000003', 'outsider@example.invalid', now());
+INSERT INTO public.team_members (user_id, name) VALUES
+  ('55700000-0000-0000-0000-000000000001', 'Ada'),
+  ('55700000-0000-0000-0000-000000000002', 'Bo');
+INSERT INTO public.contacts (id, kind, name, quote, created_by) VALUES
+  ('55700000-0000-0000-0001-000000000001', 'vendor', 'Sample Sleeve Co', 'Sample quote', NULL);
+INSERT INTO public.ops_items (id, kind, title, owner, due, created_by) VALUES
+  ('55700000-0000-0000-0002-000000000001', 'task', 'Sample task A', '55700000-0000-0000-0000-000000000001', '2026-12-09', NULL),
+  ('55700000-0000-0000-0002-000000000002', 'task', 'Sample task B', '55700000-0000-0000-0000-000000000002', '2026-12-10', NULL),
+  ('55700000-0000-0000-0002-000000000003', 'task', 'Sample task C', NULL, NULL, NULL);
+INSERT INTO public.ops_comments (id, item, author, body) VALUES
+  ('55700000-0000-0000-0003-000000000001', '55700000-0000-0000-0002-000000000001', '55700000-0000-0000-0000-000000000002', 'Sample comment by B');
+INSERT INTO public.contact_notes (id, contact, author, body) VALUES
+  ('55700000-0000-0000-0004-000000000001', '55700000-0000-0000-0001-000000000001', '55700000-0000-0000-0000-000000000002', 'Sample note by B');
+
+DO $$
+DECLARE t TEXT;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['team_members', 'ops_items', 'ops_comments', 'contacts', 'contact_notes'] LOOP
+    ASSERT (SELECT relrowsecurity FROM pg_class WHERE oid = ('public.' || t)::regclass), t || ' must have RLS on';
+    ASSERT NOT has_table_privilege('anon', 'public.' || t, 'SELECT'), 'anon must not read ' || t;
+    ASSERT NOT has_table_privilege('anon', 'public.' || t, 'INSERT'), 'anon must not write ' || t;
+  END LOOP;
+  ASSERT NOT has_function_privilege('anon', 'public.is_team()', 'EXECUTE'), 'anon must not call is_team';
+  ASSERT has_function_privilege('authenticated', 'public.is_team()', 'EXECUTE'), 'authenticated must call is_team';
+END $$;
+
+-- ---- Signed in, not on the team: reads nothing, writes nothing ----
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '55700000-0000-0000-0000-000000000003', true);
+DO $$
+DECLARE t TEXT; n INT;
+BEGIN
+  ASSERT NOT public.is_team(), 'the outsider must not be on the team';
+  FOREACH t IN ARRAY ARRAY['team_members', 'ops_items', 'ops_comments', 'contacts', 'contact_notes'] LOOP
+    EXECUTE format('SELECT count(*) FROM public.%I', t) INTO n;
+    ASSERT n = 0, 'an outsider read ' || t;
+  END LOOP;
+
+  BEGIN
+    INSERT INTO public.ops_items (kind, title) VALUES ('idea', 'Sneaky idea');
+    RAISE EXCEPTION 'an outsider added an ops item';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.ops_comments (item, body) VALUES ('55700000-0000-0000-0002-000000000001', 'Sneaky comment');
+    RAISE EXCEPTION 'an outsider added a comment';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.contacts (kind, name) VALUES ('creator', 'Sneaky creator');
+    RAISE EXCEPTION 'an outsider added a contact';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.contact_notes (contact, body) VALUES ('55700000-0000-0000-0001-000000000001', 'Sneaky note');
+    RAISE EXCEPTION 'an outsider added a contact note';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.team_members (user_id, name) VALUES ('55700000-0000-0000-0000-000000000003', 'Me');
+    RAISE EXCEPTION 'an outsider added themselves to the team';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  UPDATE public.ops_items SET title = 'Changed' WHERE id = '55700000-0000-0000-0002-000000000001';
+  UPDATE public.contacts SET quote = 'Changed' WHERE id = '55700000-0000-0000-0001-000000000001';
+  DELETE FROM public.ops_comments;
+  DELETE FROM public.contact_notes;
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  ASSERT (SELECT title FROM public.ops_items WHERE id = '55700000-0000-0000-0002-000000000001') = 'Sample task A', 'an outsider changed an ops item';
+  ASSERT (SELECT quote FROM public.contacts WHERE id = '55700000-0000-0000-0001-000000000001') = 'Sample quote', 'an outsider changed a contact';
+  ASSERT (SELECT count(*) FROM public.ops_comments) = 1, 'an outsider deleted a comment';
+  ASSERT (SELECT count(*) FROM public.contact_notes) = 1, 'an outsider deleted a contact note';
+END $$;
+
+-- ---- On the team (A) ----
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '55700000-0000-0000-0000-000000000001', true);
+DO $$
+DECLARE n INT;
+BEGIN
+  ASSERT public.is_team(), 'A must be on the team';
+  ASSERT (SELECT count(*) FROM public.team_members) = 2, 'the team reads its roster';
+  ASSERT (SELECT count(*) FROM public.ops_items) = 3, 'the team reads every item';
+  ASSERT (SELECT count(*) FROM public.contacts) = 1, 'the team reads contacts';
+
+  INSERT INTO public.ops_items (id, kind, title) VALUES ('55700000-0000-0000-0002-000000000004', 'idea', 'Sample idea');
+  ASSERT (SELECT created_by FROM public.ops_items WHERE id = '55700000-0000-0000-0002-000000000004') = '55700000-0000-0000-0000-000000000001',
+    'created_by defaults to the caller';
+  INSERT INTO public.contacts (kind, name, handle) VALUES ('creator', 'Sample Creator', '@sample');
+  INSERT INTO public.contact_notes (contact, body) VALUES ('55700000-0000-0000-0001-000000000001', 'Sample note by A');
+  INSERT INTO public.ops_comments (item, type, body) VALUES
+    ('55700000-0000-0000-0002-000000000001', 'event', 'Moved the due date from Dec 9 to Dec 11.');
+
+  -- A comment or note must be in the caller's own name.
+  BEGIN
+    INSERT INTO public.ops_comments (item, author, body) VALUES
+      ('55700000-0000-0000-0002-000000000001', '55700000-0000-0000-0000-000000000002', 'Posing as B');
+    RAISE EXCEPTION 'A posted a comment as B';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Someone else's comment and note can't be edited or deleted.
+  UPDATE public.ops_comments SET body = 'Edited by A' WHERE id = '55700000-0000-0000-0003-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, 'A edited B''s comment';
+  DELETE FROM public.ops_comments WHERE id = '55700000-0000-0000-0003-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, 'A deleted B''s comment';
+  DELETE FROM public.contact_notes WHERE id = '55700000-0000-0000-0004-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, 'A deleted B''s note';
+
+  -- Their own they can.
+  UPDATE public.ops_comments SET body = 'Edited by A' WHERE author = '55700000-0000-0000-0000-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 1, 'A must edit their own comment';
+  DELETE FROM public.contact_notes WHERE author = '55700000-0000-0000-0000-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 1, 'A must delete their own note';
+
+  -- Waits on: one or the other, and never a cycle, however long.
+  UPDATE public.ops_items SET waits_on_item = '55700000-0000-0000-0002-000000000002' WHERE id = '55700000-0000-0000-0002-000000000001';
+  UPDATE public.ops_items SET waits_on_item = '55700000-0000-0000-0002-000000000003' WHERE id = '55700000-0000-0000-0002-000000000002';
+  BEGIN
+    UPDATE public.ops_items SET waits_on_item = '55700000-0000-0000-0002-000000000001' WHERE id = '55700000-0000-0000-0002-000000000003';
+    RAISE EXCEPTION 'a three-item waits-on cycle was accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.ops_items SET waits_on_item = id WHERE id = '55700000-0000-0000-0002-000000000003';
+    RAISE EXCEPTION 'an item waited on itself';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.ops_items SET waits_on = 'Sample payout' WHERE id = '55700000-0000-0000-0002-000000000001';
+    RAISE EXCEPTION 'an item waited on another task and something outside at once';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  -- done_at follows status.
+  UPDATE public.ops_items SET status = 'done' WHERE id = '55700000-0000-0000-0002-000000000002';
+  ASSERT (SELECT done_at IS NOT NULL FROM public.ops_items WHERE id = '55700000-0000-0000-0002-000000000002'), 'marking done stamps done_at';
+  UPDATE public.ops_items SET status = 'open' WHERE id = '55700000-0000-0000-0002-000000000002';
+  ASSERT (SELECT done_at IS NULL FROM public.ops_items WHERE id = '55700000-0000-0000-0002-000000000002'), 'reopening clears done_at';
+
+  -- Promoting an idea keeps its id, so its comments stay with it.
+  INSERT INTO public.ops_comments (item, body) VALUES ('55700000-0000-0000-0002-000000000004', 'On the idea');
+  UPDATE public.ops_items SET kind = 'task', owner = '55700000-0000-0000-0000-000000000001', due = '2026-12-12'
+    WHERE id = '55700000-0000-0000-0002-000000000004';
+  ASSERT (SELECT count(*) FROM public.ops_comments WHERE item = '55700000-0000-0000-0002-000000000004') = 1, 'a promoted idea keeps its comments';
+END $$;
+RESET ROLE;
+
+ROLLBACK;

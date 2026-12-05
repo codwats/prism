@@ -8,6 +8,7 @@ Helps MTG players who share cards across decks mark sleeves with colored stripes
 - **Billing, Membership, entitlement** (`billing.js`, `stripe-*-edge.ts`, `founders`/`subscriptions`/`app_config`, `isEntitled()`) → `docs/agents/billing.md`
 - **Deck export / `sourceUrl`** (`deck-export.js`, Copy for Moxfield/Archidekt) → `docs/agents/deck-export.md`
 - **Gallery** (`gallery.html`, `js/gallery.js`, `gallery_*` tables/RPCs, `gallery-artist`/`gallery-notify`/`commission` edge functions) → `docs/agents/gallery.md`
+- **Team ops** (`ops.html`, `js/ops.js`, `team_members`/`is_team()`, `ops_items`/`ops_comments`/`contacts`/`contact_notes`) → `docs/agents/ops.md`
 - **Token pack** (`tokens.js`, `features/token-pack.js`, `getTokenTypes`/`searchTokens`, `tokenChoices`/`token_choices`) → `docs/agents/token-pack.md`
 - **Domain terms** → `CONTEXT.md`; product policy → `PRODUCT.md`; decisions → `docs/adr/`
 - **Reviewing a diff** → `CODING_STANDARDS.md` (judgement calls; mechanical rules are in lint and `tests/schema-rules.test.js`)
