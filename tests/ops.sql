@@ -2,7 +2,7 @@
 -- Supabase project's SQL editor after supabase-schema.sql.
 -- Never run on production. Fixtures roll back.
 -- Team ops page (#557): every ops table is team-only, anon holds no privilege,
--- comment and note authors edit or delete only their own, a waits-on cycle is
+-- comment and note authors edit (comments, body only) or delete only their own, a waits-on cycle is
 -- refused, and done_at follows status. Sample data is made up.
 BEGIN;
 
@@ -18,7 +18,7 @@ INSERT INTO public.contacts (id, kind, name, quote, created_by) VALUES
 INSERT INTO public.ops_items (id, kind, title, owner, due, created_by) VALUES
   ('55700000-0000-0000-0002-000000000001', 'task', 'Sample task A', '55700000-0000-0000-0000-000000000001', '2026-12-09', NULL),
   ('55700000-0000-0000-0002-000000000002', 'task', 'Sample task B', '55700000-0000-0000-0000-000000000002', '2026-12-10', NULL),
-  ('55700000-0000-0000-0002-000000000003', 'task', 'Sample task C', NULL, NULL, NULL);
+  ('55700000-0000-0000-0002-000000000003', 'task', 'Sample task C', '55700000-0000-0000-0000-000000000002', '2026-12-11', NULL);
 INSERT INTO public.ops_comments (id, item, author, body) VALUES
   ('55700000-0000-0000-0003-000000000001', '55700000-0000-0000-0002-000000000001', '55700000-0000-0000-0000-000000000002', 'Sample comment by B');
 INSERT INTO public.contact_notes (id, contact, author, body) VALUES
@@ -127,10 +127,35 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT;
   ASSERT n = 0, 'A deleted B''s note';
 
-  -- Their own they can.
-  UPDATE public.ops_comments SET body = 'Edited by A' WHERE author = '55700000-0000-0000-0000-000000000001';
+  UPDATE public.contact_notes SET body = 'Edited by A' WHERE id = '55700000-0000-0000-0004-000000000001';
   GET DIAGNOSTICS n = ROW_COUNT;
-  ASSERT n = 1, 'A must edit their own comment';
+  ASSERT n = 0, 'A edited B''s note';
+  BEGIN
+    PERFORM public.edit_own_ops_comment('55700000-0000-0000-0003-000000000001', 'Edited by A');
+    RAISE EXCEPTION 'A edited B''s comment through the RPC';
+  EXCEPTION WHEN no_data_found THEN NULL;
+  END;
+
+  -- A site comment can't claim to come from Discord.
+  BEGIN
+    INSERT INTO public.ops_comments (item, body, source) VALUES ('55700000-0000-0000-0002-000000000001', 'Fake Discord', 'discord');
+    RAISE EXCEPTION 'a team member posted a comment as from Discord';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Their own they can: the body only, through the RPC. A direct UPDATE changes nothing.
+  UPDATE public.ops_comments SET type = 'comment', source = 'discord' WHERE author = '55700000-0000-0000-0000-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, 'a direct UPDATE must change no comment';
+  INSERT INTO public.ops_comments (id, item, body) VALUES
+    ('55700000-0000-0000-0003-000000000002', '55700000-0000-0000-0002-000000000001', 'Typo by A');
+  PERFORM public.edit_own_ops_comment('55700000-0000-0000-0003-000000000002', 'Fixed by A');
+  ASSERT (SELECT body FROM public.ops_comments WHERE id = '55700000-0000-0000-0003-000000000002') = 'Fixed by A', 'A must edit their own comment';
+  BEGIN
+    PERFORM public.edit_own_ops_comment((SELECT id FROM public.ops_comments WHERE type = 'event'), 'Rewritten history');
+    RAISE EXCEPTION 'A edited a date-move event';
+  EXCEPTION WHEN no_data_found THEN NULL;
+  END;
   DELETE FROM public.contact_notes WHERE author = '55700000-0000-0000-0000-000000000001';
   GET DIAGNOSTICS n = ROW_COUNT;
   ASSERT n = 1, 'A must delete their own note';
@@ -159,6 +184,13 @@ BEGIN
   ASSERT (SELECT done_at IS NOT NULL FROM public.ops_items WHERE id = '55700000-0000-0000-0002-000000000002'), 'marking done stamps done_at';
   UPDATE public.ops_items SET status = 'open' WHERE id = '55700000-0000-0000-0002-000000000002';
   ASSERT (SELECT done_at IS NULL FROM public.ops_items WHERE id = '55700000-0000-0000-0002-000000000002'), 'reopening clears done_at';
+
+  -- A commitment needs an owner and a due date; an idea doesn't.
+  BEGIN
+    INSERT INTO public.ops_items (kind, title) VALUES ('task', 'No owner, no date');
+    RAISE EXCEPTION 'a commitment with no owner or date was accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
 
   -- Promoting an idea keeps its id, so its comments stay with it.
   INSERT INTO public.ops_comments (item, body) VALUES ('55700000-0000-0000-0002-000000000004', 'On the idea');

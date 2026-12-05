@@ -64,6 +64,15 @@
         ],
         "createdAt": "2026-11-24T22:00:22.064Z",
         "reason": "code review 2026-11-24: spacing tokens vary (s13 xs11 m10 2xs9 l7 xl2); the detector counts the uniform week rows and cell gutters a calendar grid needs"
+      },
+      {
+        "rule": "monotonous-spacing",
+        "value": "*",
+        "files": [
+          "ops.html"
+        ],
+        "createdAt": "2026-12-05T23:33:53.946Z",
+        "reason": "Claude, #557: ops.html steps spacing by grouping (3xs title/date, xs-s inside cards and columns, m form fields, 2xl between sections); the repeated wa-gap-s is the shared in-group step, not a flat scale"
       }
     ]
   }

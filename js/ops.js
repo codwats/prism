@@ -24,7 +24,9 @@ let me = null;
 let panel = null;
 // The item form's mode and the item it edits.
 let form = { mode: 'add', item: null };
-let contactForm = { item: null };
+let contactForm = { contact: null };
+// The comment being edited in the panel, if any.
+let editingComment = null;
 
 initLayout({ activePage: '' });
 boot();
@@ -60,13 +62,13 @@ async function boot() {
 
 // shortcut: loads every row on each refresh; fine for a three-person team, page it if the tables grow past a few thousand rows.
 async function load() {
-  const db = getSupabase();
+  const client = getSupabase();
   const results = await Promise.all([
-    db.from('team_members').select('user_id, name').order('name'),
-    db.from('ops_items').select('*'),
-    db.from('ops_comments').select('*').order('created_at'),
-    db.from('contacts').select('*').order('name'),
-    db.from('contact_notes').select('*').order('created_at')
+    client.from('team_members').select('user_id, name').order('name'),
+    client.from('ops_items').select('*'),
+    client.from('ops_comments').select('*').order('created_at'),
+    client.from('contacts').select('*').order('name'),
+    client.from('contact_notes').select('*').order('created_at')
   ]);
   const failed = results.find((r) => r.error);
   if (failed) throw failed.error;
@@ -214,6 +216,7 @@ function renderContacts() {
 
 function openPanel(next) {
   panel = next;
+  editingComment = null;
   renderPanel();
   $('ops-panel').setAttribute('open', '');
   if (next.type === 'item') history.replaceState(null, '', `#item-${next.id}`);
@@ -309,6 +312,15 @@ function logHtml(heading, entries, empty, kind) {
       return `<p class="ops-event">${escapeHtml(memberName(e.author))}, ${when}: ${escapeHtml(e.body)}</p>`;
     }
     const mine = e.author === me.id;
+    if (kind === 'comment' && e.id === editingComment) {
+      return `<form class="wa-stack wa-gap-xs" data-edit-form="${e.id}">
+        <wa-textarea name="body" label="Edit your comment" rows="2" maxlength="4000" value="${escapeHtml(e.body)}"></wa-textarea>
+        <div class="wa-cluster wa-gap-xs" style="justify-content: end;">
+          <wa-button size="s" appearance="plain" data-cancel-edit>Cancel</wa-button>
+          <wa-button size="s" variant="brand" type="submit">Save</wa-button>
+        </div>
+      </form>`;
+    }
     return `<div class="ops-comment wa-flank wa-gap-s wa-align-items-start">
       ${avatar(e.author) || '<span></span>'}
       <div class="wa-stack wa-gap-2xs">
@@ -316,6 +328,7 @@ function logHtml(heading, entries, empty, kind) {
           <strong>${escapeHtml(memberName(e.author))}</strong>
           <span class="wa-caption-s">${when}</span>
           ${e.source === 'discord' ? '<wa-tag size="s" variant="brand" appearance="outlined">From Discord</wa-tag>' : ''}
+          ${mine && kind === 'comment' ? `<wa-button size="s" appearance="plain" data-edit-comment="${e.id}">Edit</wa-button>` : ''}
           ${mine ? `<wa-button size="s" appearance="plain" data-delete-${kind}="${e.id}">Delete</wa-button>` : ''}
         </div>
         <div class="ops-comment-body">${escapeHtml(e.body)}</div>
@@ -343,9 +356,22 @@ async function post(kind, body) {
   if (error) throw error;
 }
 
+async function saveCommentEdit(event, formEl) {
+  event.preventDefault();
+  const body = (formEl.querySelector('wa-textarea').value || '').trim();
+  if (!body) return;
+  const { error } = await db().rpc('edit_own_ops_comment', { p_id: formEl.dataset.editForm, p_body: body });
+  if (error) {
+    console.error('Comment edit failed:', error);
+    return showError("That didn't save. Your text is still in the box.");
+  }
+  editingComment = null;
+  await refresh();
+}
+
 async function removeEntry(table, id) {
   const { error } = await db().from(table).delete().eq('id', id);
-  if (error) return showError('That did not delete. Try again.');
+  if (error) return showError("That didn't delete. Try again.");
   await refresh();
 }
 
@@ -373,7 +399,7 @@ function undoToast(message, undo) {
       await refresh();
     } catch (err) {
       console.error('Undo failed:', err);
-      showError('That did not undo. Try again.');
+      showError("That didn't undo. Try again.");
     }
   });
   toastItem.append(text, btn);
@@ -386,7 +412,7 @@ async function markDone(id) {
     await updateItem(id, { status: 'done' });
   } catch (err) {
     console.error('Mark done failed:', err);
-    return showError('That did not save. Try again.');
+    return showError("That didn't save. Try again.");
   }
   await refresh();
   undoToast(`Marked done: ${item.title}`, () => updateItem(id, { status: item.status }));
@@ -477,7 +503,10 @@ async function saveItem(event) {
       if (moved) {
         const body = dateMoveText(item.due, row.due, $('item-due-reason').value);
         const { error } = await db().from('ops_comments').insert({ item: item.id, author: me.id, type: 'event', body });
-        if (error) console.error('Date move note failed:', error);
+        if (error) {
+          console.error('Date move note failed:', error);
+          showError("The date moved, but the note about it didn't save.");
+        }
       }
     }
   } catch (err) {
@@ -512,7 +541,7 @@ const CONTACT_FIELDS = {
 };
 
 function openContactForm(contact = null) {
-  contactForm = { item: contact };
+  contactForm = { contact };
   const kind = contact?.kind || CONTACT_VIEW;
   $('contact-dialog').label = `${contact ? 'Edit' : 'Add'} ${kind}`;
   $('contact-error').hidden = true;
@@ -523,7 +552,7 @@ function openContactForm(contact = null) {
 
 async function saveContact(event) {
   event.preventDefault();
-  const kind = contactForm.item?.kind || CONTACT_VIEW;
+  const kind = contactForm.contact?.kind || CONTACT_VIEW;
   const row = { kind };
   for (const [id, col] of Object.entries(CONTACT_FIELDS)) {
     const value = String($(id).value ?? '').trim();
@@ -531,26 +560,26 @@ async function saveContact(event) {
   }
   const callout = $('contact-error');
   if (!row.name) {
-    callout.textContent = 'Add a name.';
+    $('contact-error-text').textContent = 'Add a name.';
     callout.hidden = false;
     return;
   }
   const save = $('contact-save');
   save.loading = true;
-  const query = contactForm.item
-    ? db().from('contacts').update(row).eq('id', contactForm.item.id)
+  const query = contactForm.contact
+    ? db().from('contacts').update(row).eq('id', contactForm.contact.id)
     : db().from('contacts').insert({ ...row, created_by: me.id });
   const { error } = await query;
   save.loading = false;
   if (error) {
     console.error('Contact save failed:', error);
-    callout.textContent = "That didn't save. Your changes are still here, so try again.";
+    $('contact-error-text').textContent = "That didn't save. Your changes are still here, so try again.";
     callout.hidden = false;
     return;
   }
   $('contact-dialog').removeAttribute('open');
   await refresh();
-  showSuccess(contactForm.item ? 'Saved' : 'Added');
+  showSuccess(contactForm.contact ? 'Saved' : 'Added');
 }
 
 // ---------- deep links ----------
@@ -567,7 +596,7 @@ function openFromHash() {
 
 function wire() {
   document.addEventListener('click', (event) => {
-    const t = event.target.closest('[data-open-item], [data-open-contact], [data-promote], [data-edit-item], [data-edit-contact], [data-done], [data-panel-close], [data-add-task], [data-delete-comment], [data-delete-note], [data-dialog="close"]');
+    const t = event.target.closest('[data-open-item], [data-open-contact], [data-promote], [data-edit-item], [data-edit-contact], [data-done], [data-panel-close], [data-add-task], [data-delete-comment], [data-delete-note], [data-edit-comment], [data-cancel-edit], [data-dialog="close"]');
     if (!t) return;
     const d = t.dataset;
     if (d.openItem) openPanel({ type: 'item', id: d.openItem });
@@ -580,11 +609,15 @@ function wire() {
     else if ('addTask' in d) openItemForm('add', null, 'task');
     else if (d.deleteComment) removeEntry('ops_comments', d.deleteComment);
     else if (d.deleteNote) removeEntry('contact_notes', d.deleteNote);
+    else if (d.editComment) { editingComment = d.editComment; renderPanel(); }
+    else if ('cancelEdit' in d) { editingComment = null; renderPanel(); }
     else if (d.dialog === 'close') t.closest('wa-dialog')?.removeAttribute('open');
   });
 
   // Comment and note boxes in the panel.
   $('ops-panel-body').addEventListener('submit', async (event) => {
+    const editEl = event.target.closest('form[data-edit-form]');
+    if (editEl) return saveCommentEdit(event, editEl);
     const formEl = event.target.closest('form[data-post]');
     if (!formEl) return;
     event.preventDefault();
@@ -598,7 +631,7 @@ function wire() {
       await refresh();
     } catch (err) {
       console.error('Post failed:', err);
-      showError('That did not post. Your text is still in the box.');
+      showError("That didn't post. Your text is still in the box.");
     } finally {
       btn.loading = false;
     }

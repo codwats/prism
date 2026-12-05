@@ -2111,7 +2111,9 @@ BEGIN;
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (waits_on IS NULL OR waits_on_item IS NULL),
-    CHECK (waits_on_item IS DISTINCT FROM id)
+    CHECK (waits_on_item IS DISTINCT FROM id),
+    -- A commitment has an owner and a due date; an idea needs neither.
+    CHECK (kind <> 'task' OR (owner IS NOT NULL AND due IS NOT NULL))
   );
   CREATE INDEX IF NOT EXISTS ops_items_waits_on_item ON ops_items (waits_on_item);
 
@@ -2205,9 +2207,9 @@ BEGIN;
   DROP POLICY IF EXISTS "Team adds own comments" ON ops_comments;
   CREATE POLICY "Team adds own comments" ON ops_comments FOR INSERT
     WITH CHECK (is_team() AND author = auth.uid() AND source = 'site');
+  -- No UPDATE policy: WITH CHECK can't compare OLD with NEW, so it would let
+  -- an author change type, source or item. Edits go through edit_own_ops_comment.
   DROP POLICY IF EXISTS "Authors edit own comments" ON ops_comments;
-  CREATE POLICY "Authors edit own comments" ON ops_comments FOR UPDATE
-    USING (is_team() AND author = auth.uid()) WITH CHECK (is_team() AND author = auth.uid());
   DROP POLICY IF EXISTS "Authors delete own comments" ON ops_comments;
   CREATE POLICY "Authors delete own comments" ON ops_comments FOR DELETE
     USING (is_team() AND author = auth.uid());
@@ -2218,9 +2220,27 @@ BEGIN;
   CREATE POLICY "Team adds own notes" ON contact_notes FOR INSERT
     WITH CHECK (is_team() AND author = auth.uid());
   DROP POLICY IF EXISTS "Authors edit own notes" ON contact_notes;
-  CREATE POLICY "Authors edit own notes" ON contact_notes FOR UPDATE
-    USING (is_team() AND author = auth.uid()) WITH CHECK (is_team() AND author = auth.uid());
   DROP POLICY IF EXISTS "Authors delete own notes" ON contact_notes;
   CREATE POLICY "Authors delete own notes" ON contact_notes FOR DELETE
     USING (is_team() AND author = auth.uid());
+
+  -- An author rewrites the body of their own comment, nothing else. Events
+  -- (date moves) are history and can't be edited. P0002 when no such comment.
+  CREATE OR REPLACE FUNCTION edit_own_ops_comment(p_id UUID, p_body TEXT)
+  RETURNS VOID
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    UPDATE ops_comments SET body = p_body
+    WHERE id = p_id AND author = auth.uid() AND type = 'comment' AND is_team();
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'no comment of yours to edit' USING ERRCODE = 'P0002';
+    END IF;
+  END;
+  $$;
+  REVOKE EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) FROM anon;
+  GRANT EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) TO authenticated;
 COMMIT;
