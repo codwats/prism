@@ -9,6 +9,8 @@ import { processCards, unsplitGroup } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
 import { POOL_MARK_COLOR, poolMarkKey, poolNameKey, isPoolTickOf } from "./pool-mark.js";
+import { PROXY_MARK_COLOR, proxyMarkKey, proxyMarksPainted, isProxyTickOf, proxyTickName } from "./proxy-mark.js";
+import { proxyCopies } from "./proxies.js";
 
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
 // A time strictly after `floor`, so mergeRemovedCards reads a changed row as newer.
@@ -58,6 +60,8 @@ export function trackRemovedCard(prism, row) {
       // Copies already cleared stay cleared (#376): both fields only go up.
       if (old.clearedQuantity) row.clearedQuantity = old.clearedQuantity;
       if (old.sleeveSwappedQuantity) row.sleeveSwappedQuantity = old.sleeveSwappedQuantity;
+      // A proxy mark a Sleeve swap moved stays on that sleeve (#549).
+      if (old.sleeveNowHolds && !row.sleeveNowHolds) row.sleeveNowHolds = old.sleeveNowHolds;
       if (old.generation) row.generation = old.generation;
     }
     list.splice(idx, 1);
@@ -196,8 +200,8 @@ function trackStaleParentStripes(prism, before, after, now) {
 /**
  * Marks an edit leaves painted that the copies no longer need, other than a
  * deck's own mark on copies that left it (those rows come from the edit
- * path): a variant's child marks, a group's parent stripe and the Pool mark
- * (trackStalePoolMarks, #548).
+ * path): a variant's child marks, a group's parent stripe, the Pool mark
+ * (trackStalePoolMarks, #548) and the proxy mark (trackStaleProxyMarks, #549).
  * #423: a variant's child mark an edit no longer needs on copies the variant
  * keeps (another variant gained the card, so it is shared) stays painted.
  * Record it as a stillInDeck row: previousQuantity counts the copies painted
@@ -258,6 +262,7 @@ export function trackStaleMarks(prism, before, now) {
     else rc.newQuantity = needed;
   }
   trackStalePoolMarks(prism, before, now, after);
+  trackStaleProxyMarks(prism, now, after);
   return [...painted, ...trackStaleParentStripes(prism, before, after, now)];
 }
 
@@ -322,12 +327,68 @@ export function trackStalePoolMarks(prism, before, now = new Date().toISOString(
 }
 
 /**
+ * #549: proxy marks ticked on more sleeves than the card has proxies now (the
+ * count was lowered, or copies left the PRISM). One row per card, like a Pool
+ * mark row: previousQuantity = marks ticked, newQuantity = proxies now. It
+ * closes once the count is back up; its tick stays, as the marks are still
+ * painted. Owned by no deck (deckId 'proxy', proxyMark), so the auto-clear,
+ * the return check and Sleeve reuse pass it by.
+ */
+export function trackStaleProxyMarks(prism, now = new Date().toISOString(), after = processCards(prism)) {
+  prism.removedCards ??= [];
+  const proxiesNow = (name) => {
+    const card = findCard(after, name);
+    return card ? proxyCopies(prism, card) : 0;
+  };
+  const ticked = new Set((prism.markedCards || []).map(proxyTickName).filter((name) => name !== null));
+  for (const name of ticked) {
+    const painted = proxyMarksPainted(prism.markedCards, name);
+    const left = proxiesNow(name);
+    if (left >= painted) continue;
+    // An open row that already says this changes nothing: leave its time, so
+    // running this again (a sync merge, a second spelling's tick) is a no-op.
+    const open = openRemovals(prism).find((rc) => rc.proxyMark && sameName(rc.cardName, name));
+    if (open && open.previousQuantity >= painted && (open.newQuantity ?? 0) === left) continue;
+    trackRemovedCard(prism, {
+      cardName: name,
+      deckId: "proxy",
+      deckName: "Proxy mark",
+      deckColor: PROXY_MARK_COLOR,
+      stripePosition: null,
+      removedAt: now,
+      previousQuantity: painted,
+      newQuantity: left,
+      isCommander: false,
+      proxyMark: true,
+    });
+  }
+  for (const rc of openRemovals(prism)) {
+    if (rc.proxyMark && proxiesNow(rc.cardName) >= rc.previousQuantity) closeRemoval(rc);
+  }
+}
+
+/**
  * Close a row the player cleared (#501). A cleared Pool mark row (#548) took
  * the mark off its sleeves, so the card's ticks for pool batches gone since
- * go too: one back with the same decks and copies reads as to add.
+ * go too: one back with the same decks and copies reads as to add. A cleared
+ * proxy mark row (#549) leaves a mark on each proxy still counted.
  */
 export function clearRemoval(prism, row) {
   closeRemoval(row);
+  if (row.proxyMark) {
+    // #549: a mark stays on each proxy still counted, so the tick says that many.
+    prism.markedCards = (prism.markedCards || []).filter((k) => !isProxyTickOf(k, row.cardName));
+    if (row.newQuantity) prism.markedCards.push(proxyMarkKey(row.cardName, row.newQuantity));
+    // The clear beats any tick another device made before it and syncs later:
+    // each count, the one left included, changes now (markTimes, #500).
+    // shortcut: up to the copies this device knows of, raise the bound if
+    // another device's tick for more copies than that ever reopens a cleared row.
+    const most = Math.max(row.previousQuantity || 0, findCard(processCards(prism), row.cardName)?.totalQuantity || 0);
+    const now = new Date().toISOString();
+    prism.markTimes = { ...prism.markTimes };
+    for (let n = 1; n <= most; n++) prism.markTimes[proxyMarkKey(row.cardName, n)] = now;
+    return;
+  }
   if (!row.poolMark) return;
   const card = findCard(processCards(prism), row.cardName);
   const live = new Set((card?.batches || []).filter((b) => b.isPool).map((b) => poolMarkKey(card, b)));
@@ -628,8 +689,20 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   const beforeTallies = markTallies(prism);
   // A Separate sleeve's marks are on the new sleeve, never the existing ones.
   if (separateSleeve) beforeTallies.set(incomingBefore.name, { get: () => Infinity });
-  // A Sleeve swap moves the outgoing copies' marks with their sleeve: none goes stale.
+  // A Sleeve swap moves the outgoing copies' marks with their sleeve: none goes
+  // stale, but copies gone can lower the card's capped proxy count (#549).
   const stalePainted = sleeveBatch ? [] : trackStaleMarks(next, before, now);
+  if (sleeveBatch) {
+    const proxyRow = () => openRemovals(next).find((rc) => rc.proxyMark && sameName(rc.cardName, outgoing));
+    const openBefore = removalOpenCopies(proxyRow() || { previousQuantity: 0 });
+    trackStaleProxyMarks(next, now);
+    // The marks went with the sleeves: a proxy mark this swap left stale is on
+    // a sleeve the incoming card holds. Copies per holder, as swaps add up.
+    const row = proxyRow();
+    const moved = row ? removalOpenCopies(row) - openBefore : 0;
+    const held = typeof row?.sleeveNowHolds === 'object' ? row.sleeveNowHolds : null; // an older row holds one card's name
+    if (moved > 0) row.sleeveNowHolds = { ...held, [incoming]: (held?.[incoming] || 0) + moved };
+  }
   const unmarkedKeys = unmarkCardsWithNewStripes(next, beforeTallies, [...returned, ...stalePainted]);
 
   const after = processCards(next);

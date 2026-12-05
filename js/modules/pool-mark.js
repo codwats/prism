@@ -37,7 +37,11 @@ export const isPoolTickOf = (key, name) => key === poolNameKey(name) || key.star
  * Pass rows, token rows and multi-batch parents have none.
  */
 export function marksWithPool(prism, row) {
+  return hasPoolMark(prism, row) ? [...row.stripes, POOL_MARK] : row.stripes;
+}
+
+/** Whether a row shows the Pool mark: see marksWithPool. */
+export function hasPoolMark(prism, row) {
   // A token row (#412) has processCards' batches, but a token is not a sleeve.
-  const isPool = !row.isToken && (row.isPool ?? (row.batches?.length === 1 && row.batches[0].isPool));
-  return prism?.usePoolMarks && isPool ? [...row.stripes, POOL_MARK] : row.stripes;
+  return !!prism?.usePoolMarks && !row.isToken && !!(row.isPool ?? (row.batches?.length === 1 && row.batches[0].isPool));
 }

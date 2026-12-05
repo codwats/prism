@@ -10,7 +10,7 @@ import { setCardMarked } from './deck-list.js';
 import { renderResults, updateMarkedProgress } from './results.js';
 import { getColorName, formatSlotLabel } from '../modules/processor.js';
 import { escapeHtml, rowDoneKey, rowImageName } from '../core/utils.js';
-import { POOL_MARK_TEXT } from '../modules/pool-mark.js';
+import { isHoleMark, holeMarkText } from '../modules/proxy-mark.js';
 
 // Search (#478) jumps within these rows; order and membership never change.
 let session = createScrySession([]);
@@ -33,7 +33,10 @@ let scryOpts = DEFAULT_OPTS;
 // Bumped by each render and on close: an image that arrives late is dropped.
 let renderToken = 0;
 
-/** One legend line per rendered mark: color name, deck, slot (same as Mark sleeves). The Pool mark (#548) is a dot with no slot. */
+/**
+ * One legend line per rendered mark: color name, deck, slot (same as Mark sleeves).
+ * The Pool mark (#548) and proxy mark (#549, its line says on how many sleeves) are dots with no slot.
+ */
 export function scryLegend(stripes) {
   return (stripes || [])
     .filter((s) => s.markType !== 'membership')
@@ -41,9 +44,9 @@ export function scryLegend(stripes) {
     .sort((a, b) => a.position - b.position)
     .map((s) => ({
       color: s.color,
-      isDot: s.markType === 'dot' || s.markType === 'pool',
-      text: s.markType === 'pool'
-        ? POOL_MARK_TEXT
+      isDot: s.markType === 'dot' || isHoleMark(s),
+      text: isHoleMark(s)
+        ? holeMarkText(s)
         : `${getColorName(s.color)}${s.markType === 'dot' ? ' dot' : ''}, ${s.deckName}, ${formatSlotLabel(s.position)}`,
     }));
 }

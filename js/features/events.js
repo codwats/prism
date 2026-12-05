@@ -5,7 +5,8 @@
 import { state } from '../core/state.js';
 import { downloadCSV, downloadJSON, openPrintableGuide, downloadUndoneTxt, copyUndoneToClipboard } from '../modules/export.js';
 import { wireCardPreview, refreshOpenPreview } from '../modules/card-preview.js';
-import { marksWithPool } from '../modules/pool-mark.js';
+import { marksWithHoles } from '../modules/proxy-mark.js';
+import { trackStaleProxyMarks } from '../modules/swap.js';
 import {
   handleDeckFormSubmit,
   resetDeckForm,
@@ -102,7 +103,7 @@ export function setupEventListeners() {
   refs.toggle?.addEventListener('change', () => handleTwoCommandersToggle(refs));
   state.elements.deckFormat?.addEventListener('change', () => setDeckFormat(state.elements.deckFormat.value));
 
-  // Dedicated commander copies (#145), Proxies (#547) and Pool marks (#548) — per-PRISM synced
+  // Dedicated commander copies (#145), Proxies (#547), Pool marks (#548) and the proxy mark (#549) — per-PRISM synced
   // settings; write path: flag + its own merge timestamp + prism.updatedAt,
   // mirroring mark-toggle. Checkbox items in the PRISM menu: the dropdown
   // toggles `checked` itself before wa-select, and stays open so the new state shows.
@@ -110,15 +111,13 @@ export function setupEventListeners() {
     [state.elements.dedicatedCommanderToggle, 'useDedicatedCommanderCopies'],
     [state.elements.proxiesToggle, 'useProxies'],
     [state.elements.poolMarksToggle, 'usePoolMarks'],
+    [state.elements.proxyMarksToggle, 'useProxyMarks'],
   ]);
   state.elements.prismOverflow?.addEventListener('wa-select', (e) => {
     const field = e.detail.item && prismToggles.get(e.detail.item);
     if (!field) return;
     e.preventDefault();
-    const now = new Date().toISOString();
-    state.currentPrism[field] = !!e.detail.item.checked;
-    state.currentPrism[`${field}UpdatedAt`] = now;
-    state.currentPrism.updatedAt = now;
+    setPrismToggle(state.currentPrism, field, !!e.detail.item.checked);
     savePrism(state.currentPrism);
     renderAll();
   });
@@ -401,7 +400,18 @@ export function setupEventListeners() {
       const card = [...(state.processedCards || []), ...(state.tokenRows || [])].find(c => rowImageName(c) === name);
       const batchKey = cell.dataset.batchKey || cell.closest('tr.batch-subrow')?.dataset.cardKey;
       const row = (batchKey && card?.batches?.find(b => b.key === batchKey)) || card;
-      return row ? marksWithPool(state.currentPrism, row) : []; // a pool batch shows its Pool mark (#548)
+      // A pool batch shows its Pool mark (#548); any row of a proxied card its proxy mark (#549)
+      return row ? marksWithHoles(state.currentPrism, card, row) : [];
     });
   }
+}
+
+/** Set a per-PRISM toggle with its own merge time; the caller saves. */
+export function setPrismToggle(prism, field, value) {
+  const now = new Date().toISOString();
+  prism[field] = value;
+  prism[`${field}UpdatedAt`] = now;
+  prism.updatedAt = now;
+  // Dedicated copies off can lower a card's copies, and its capped proxy count (#549).
+  if (field === 'useDedicatedCommanderCopies') trackStaleProxyMarks(prism, now);
 }

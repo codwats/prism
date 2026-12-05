@@ -3,6 +3,7 @@
 import { fetchCard } from './scryfall.js';
 import { getPreferences, getStripeNumbersMode } from './storage.js';
 import { stripeNumberLabel, countVisibleMarks, STRIPE_SPARSE_MAX } from '../core/utils.js';
+import { proxyMarkText, isHoleMark } from './proxy-mark.js';
 
 // Strip back-face name from DFCs for Scryfall lookup
 // "Bala Ged Recovery // Bala Ged Sanctuary" → "Bala Ged Recovery"
@@ -160,10 +161,10 @@ function createStripeOverlay(stripes) {
     // Membership entries carry deckId for filtering only — not rendered visually
     if (stripe.markType === 'membership') continue;
 
-    // The Pool mark (#548): a dot at its jig hole, wherever the corner puts it
-    if (stripe.markType === 'pool') {
+    // The Pool (#548) and proxy (#549) marks: a dot at its jig hole, wherever the corner puts it
+    if (isHoleMark(stripe)) {
       const hole = document.createElement('div');
-      const { x, y } = markHolePoint('pool', { sideARight, topDown }, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+      const { x, y } = markHolePoint(stripe.markType, { sideARight, topDown }, DISPLAY_WIDTH, DISPLAY_HEIGHT);
       const size = MARK_HOLES.diameter * DISPLAY_WIDTH;
       hole.className = 'stripe-hole-mark';
       Object.assign(hole.style, {
@@ -262,11 +263,14 @@ function createPreviewElement(imageUri, stripes) {
 }
 
 // Type line and mana cost under the hover image. The Swap Planner prints these
-// too, so they must be free here (PRODUCT.md, "never the card data").
-function createCardCaption(cardData) {
+// too, so they must be free here (PRODUCT.md, "never the card data"). The
+// proxy mark's sleeve count (#549) is text too: the tooltip takes no hover, so
+// a title never shows.
+export function createCardCaption(cardData, stripes) {
   const caption = document.createElement('div');
   caption.className = 'card-preview-caption';
-  for (const text of [cardData.type_line, cardData.mana_cost]) {
+  const proxy = stripes?.find((s) => s.markType === 'proxy');
+  for (const text of [cardData.type_line, cardData.mana_cost, proxy && proxyMarkText(proxy.copies)]) {
     if (!text) continue;
     const line = document.createElement('div');
     line.textContent = text;
@@ -366,7 +370,7 @@ export async function showPreview(cardName, stripes, event) {
     currentStripes = stripes;
     tooltip.innerHTML = '';
     tooltip.appendChild(createPreviewElement(cardData.image_uri, stripes));
-    tooltip.appendChild(createCardCaption(cardData));
+    tooltip.appendChild(createCardCaption(cardData, stripes));
     positionTooltip(tooltip, event);
   } catch (error) {
     console.warn(`Failed to load card preview for "${cardName}":`, error.message);
@@ -396,7 +400,7 @@ export function refreshOpenPreview() {
   if (!tooltip || tooltip.hidden || !currentCardData || !currentStripes) return;
   tooltip.innerHTML = '';
   tooltip.appendChild(createPreviewElement(currentCardData.image_uri, currentStripes));
-  tooltip.appendChild(createCardCaption(currentCardData));
+  tooltip.appendChild(createCardCaption(currentCardData, currentStripes));
 }
 
 // Update tooltip position (for mousemove)

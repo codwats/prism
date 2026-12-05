@@ -17,6 +17,8 @@ const Tk = await import('../js/modules/tokens.js');
 const { exportToJSON } = await import('../js/modules/export.js');
 const { buildPrismFromJson } = await import('../js/modules/prism-import.js');
 const { setProxyCopies, proxyCopies } = await import('../js/modules/proxies.js');
+const { trackStaleProxyMarks, clearRemoval } = await import('../js/modules/swap.js');
+const { proxyMarkKey, proxyMarksPainted } = await import('../js/modules/proxy-mark.js');
 
 await ensureAuthReady();
 
@@ -672,6 +674,60 @@ test('Pool marks turned on at A survives a later mark on B', async () => {
 	}
 });
 
+test('"Also paint the proxy mark" turned on at A survives a later mark on B, and a later off on B wins', async () => {
+	await seed();
+	await on('A', T(10), () => setToggle('useProxyMarks', true));
+	await on('B', T(11), () => setMarked(['Sol Ring'], true));
+	await on('A', T(12), sync);
+	await on('B', T(13), sync);
+	await on('A', T(14), load);
+	for (const name of ['A', 'B']) {
+		await on(name, T(15), () => assert.equal(prism().useProxyMarks, true, name));
+	}
+
+	await on('B', T(16), () => setToggle('useProxyMarks', false));
+	await on('B', T(17), sync);
+	await on('A', T(18), sync);
+	await on('A', T(19), () => assert.equal(prism().useProxyMarks, false));
+});
+
+test('a proxy mark row cleared on B wins over a higher proxy mark tick A made before it and synced after', async () => {
+	await seed();
+	await on('A', T(2), async () => {
+		editCards('Alpha', [card('Sol Ring', 3), card('Alpha Card')]);
+		setUseProxies(true);
+		setToggle('useProxyMarks', true);
+		setProxies('Sol Ring', 2);
+		setMarked([proxyMarkKey('Sol Ring', 2)], true);
+		await sync();
+	});
+	await on('B', T(3), load);
+	await on('A', T(4), () => {
+		setProxies('Sol Ring', 3);
+		setMarked([proxyMarkKey('Sol Ring', 3)], true); // not synced before B clears
+	});
+	await on('B', T(5), () => {
+		setProxies('Sol Ring', 1);
+		const p = prism();
+		trackStaleProxyMarks(p);
+		clearRemoval(p, openRemovals(p).find((r) => r.proxyMark)); // B clears the extra mark: 1 left
+		p.updatedAt = new Date().toISOString();
+		S.savePrism(p);
+	});
+	await on('B', T(6), sync);
+	await on('A', T(7), sync);
+	await on('B', T(8), load);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(9), () => {
+			const p = prism();
+			assert.equal(proxyMarksPainted(p.markedCards, 'Sol Ring'), 1, name);
+			trackStaleProxyMarks(p);
+			assert.deepEqual(openRemovals(p).filter((r) => r.proxyMark), [], `${name}: the cleared row stays cleared`);
+		});
+	}
+});
+
 test('clock skew: a Pool marks toggle on the device whose clock is behind sticks', async () => {
 	await seed();
 	await on('B', T(65), () => setToggle('usePoolMarks', true)); // real T(5)
@@ -1298,4 +1354,35 @@ test('two tabs on A: a Swap and a Sleeve reuse from one tab keep the decks the o
 		assert.ok(deck(prism(), 'Gamma') && deck(prism(), 'Delta'), 'the Sleeve reuse dropped a deck');
 		assert.deepEqual(openRemovals(prism()), [], 'the reuse cleared the Beta Card row');
 	});
+});
+
+test('a proxy count lowered on B below proxy marks A ticked without syncing opens the row once the two merge', async () => {
+	await seed();
+	await on('A', T(2), async () => {
+		editCards('Alpha', [card('Sol Ring', 3), card('Alpha Card')]);
+		setUseProxies(true);
+		setToggle('useProxyMarks', true);
+		setProxies('Sol Ring', 2);
+		await sync();
+	});
+	await on('B', T(3), load);
+	await on('A', T(4), () => setMarked([proxyMarkKey('Sol Ring', 2)], true)); // not synced before B lowers the count
+	await on('B', T(5), () => {
+		setProxies('Sol Ring', 1);
+		const p = prism();
+		trackStaleProxyMarks(p);
+		assert.deepEqual(openRemovals(p).filter((r) => r.proxyMark), [], 'B saw no mark ticked');
+	});
+	await on('B', T(6), sync);
+	await on('A', T(7), sync);
+	await on('B', T(8), sync);
+
+	for (const name of ['A', 'B']) {
+		await on(name, T(9), () => {
+			const rows = openRemovals(prism()).filter((r) => r.proxyMark);
+			assert.deepEqual(rows.map((r) => [r.cardName, r.previousQuantity, r.newQuantity]), [['Sol Ring', 2, 1]], name);
+			// B's merge found the row already there and left it: re-stamping it would re-sort Marks to Clear on every sync.
+			assert.deepEqual(rows.map((r) => r.removedAt), [T(7)], `${name}: the row keeps the time A opened it`);
+		});
+	}
 });

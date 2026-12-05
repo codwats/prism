@@ -15,7 +15,10 @@
 import { getAllPrisms, getCurrentPrism, getPreferences } from '../modules/storage.js';
 import { processCards } from '../modules/processor.js';
 import { normalizeCardName } from '../modules/parser.js';
-import { cornerToConfig, getStripeEdge, RULER_ANCHORS } from '../modules/card-preview.js';
+import { cornerToConfig, getStripeEdge, markHolePoint, MARK_HOLES, RULER_ANCHORS } from '../modules/card-preview.js';
+import { PROXY_MARK_COLOR } from '../modules/proxy-mark.js';
+import { POOL_MARK_COLOR, hasPoolMark } from '../modules/pool-mark.js';
+import { buildPrismFromJson } from '../modules/prism-import.js';
 import { showError, showSuccess } from '../core/notifications.js';
 import { debugLog, escapeHtml, slotNumberLabel, countVisibleMarks } from '../core/utils.js';
 
@@ -64,6 +67,7 @@ const state = {
   geometry: { ...MPC_GEOMETRY_DEFAULTS },
   previewName: null,    // filename currently shown in the preview
   processing: false,
+  printProxy: true,     // every card printed here is a proxy, whatever the PRISM's Proxies settings say
 };
 
 let els = null;
@@ -81,6 +85,7 @@ function loadGeometry() {
       const value = Number(saved[key]);
       if (Number.isFinite(value) && value >= 0) geometry[key] = value;
     }
+    if (!holesFit(geometry)) geometry.stripeVisibleMm = MPC_GEOMETRY_DEFAULTS.stripeVisibleMm;
     return geometry;
   } catch (err) {
     console.warn('Failed to load MPC geometry, using defaults:', err);
@@ -125,29 +130,44 @@ function refreshEntryViews() {
   drawPreview();
 }
 
-function loadPrismSource(prism) {
-  if (!prism) return;
-  const processed = processCards(prism);
-  const cards = processed.map(card => ({
+// One printable entry per processed card. No pool hole on a multi-batch card:
+// MPC prints one image per card and can't tell which copies are pool.
+export function sourceCardsFromPrism(prism) {
+  return processCards(prism).map(card => ({
     name: card.name,
     normalizedName: card.normalizedName || normalizeCardName(card.name),
     stripes: card.stripes.filter(s => s.markType !== 'membership'),
+    poolMark: hasPoolMark(prism, card),
   }));
+}
+
+// An export's cards keep their stripes; its decks rebuild the batches, so a
+// one-batch pool card prints its pool hole as from a local PRISM.
+export function sourceCardsFromJson(data) {
+  const prism = data?.prism;
+  if (!prism || !Array.isArray(prism.cards)) {
+    throw new Error('Not a PRISM JSON export (missing prism.cards)');
+  }
+  const pool = new Set(Array.isArray(prism.decks) && prism.decks.length
+    ? sourceCardsFromPrism(buildPrismFromJson(data)).filter(c => c.poolMark).map(c => c.normalizedName)
+    : []);
+  return prism.cards.map(card => {
+    const normalizedName = normalizeCardName(card.name);
+    return { name: card.name, normalizedName, stripes: card.stripes || [], poolMark: pool.has(normalizedName) };
+  });
+}
+
+function loadPrismSource(prism) {
+  if (!prism) return;
+  const cards = sourceCardsFromPrism(prism);
   state.pinnedCorner = null; // local prism follows the live preference
   setCards(cards, `PRISM "${prism.name}"`);
   debugLog('MPC: loaded prism source', prism.name, cards.length, 'cards');
 }
 
 function loadJsonSource(data, filename) {
-  const prism = data?.prism;
-  if (!prism || !Array.isArray(prism.cards)) {
-    throw new Error('Not a PRISM JSON export (missing prism.cards)');
-  }
-  const cards = prism.cards.map(card => ({
-    name: card.name,
-    normalizedName: normalizeCardName(card.name),
-    stripes: card.stripes || [],
-  }));
+  const cards = sourceCardsFromJson(data);
+  const prism = data.prism;
   // Exports carry the corner preference; older exports fall back to the local one.
   state.pinnedCorner = prism.preferences?.stripeStartCorner || null;
   setCards(cards, `Imported "${filename}" (${prism.name || 'unnamed'})`);
@@ -208,7 +228,7 @@ function matchedEntries() {
 
 // Per-image pixel layout: everything derives from pxPerMm so any source
 // resolution works. Width drives the scale; aspect deviations get flagged.
-function computeLayout(imgW, imgH) {
+export function computeLayout(imgW, imgH) {
   const pxPerMm = imgW / CARD_FULL_WIDTH_MM;
   const aspectOff =
     Math.abs(imgH / imgW - FULL_BLEED_ASPECT) / FULL_BLEED_ASPECT > ASPECT_TOLERANCE;
@@ -228,16 +248,52 @@ function slotIndex(position) {
 
 // Y of a slot's stripe top edge. topDown mirrors around the card centre exactly
 // like the physical jig being flipped (slot 1 measured from the bottom cut line).
-function slotTopY(position, layout, geometry, topDown) {
+export function slotTopY(position, layout, geometry, topDown) {
   const offsetMm = geometry.firstSlotOffsetMm + slotIndex(position) * geometry.slotPitchMm;
   return topDown
     ? layout.cutTop + offsetMm * layout.pxPerMm
     : layout.cutBottom - offsetMm * layout.pxPerMm - geometry.stripeThicknessMm * layout.pxPerMm;
 }
 
+// Which holes a card prints: the proxy hole when ticked, the pool hole on pool-batch cards.
+export function cardHoles(card, printProxy) {
+  return { proxy: !!printProxy, pool: !!card.poolMark };
+}
+
+const HOLE_CLEARANCE_MM = 0.5; // a hole's gap to the end of a stripe
+const HOLES_NO_ROOM = 'Too long: the proxy and Pool mark holes need room between the stripes. Not saved.';
+
+// Whether the holes still fit between the two stripe lanes: a longer stripe
+// pushes them inboard (holeMarks), until they would meet Side A's stripes.
+export function holesFit(geometry) {
+  const r = (MARK_HOLES.diameter * CARD_CUT_WIDTH_MM) / 2;
+  const inset = Math.max(MARK_HOLES.proxy.inset, MARK_HOLES.pool.inset) * CARD_CUT_WIDTH_MM;
+  const centre = Math.max(inset, geometry.stripeVisibleMm + HOLE_CLEARANCE_MM + r);
+  return centre + r + HOLE_CLEARANCE_MM <= CARD_CUT_WIDTH_MM - geometry.stripeVisibleMm;
+}
+
+// Jig holes as pixel circles, placed by the builder preview's fractions of the
+// cut card, but always inboard of the Side B stripes, however far the geometry
+// has them reach onto the face.
+export function holeMarks(layout, cornerConfig, { proxy, pool }, geometry = MPC_GEOMETRY_DEFAULTS) {
+  const width = layout.cutRight - layout.cutLeft;
+  const height = layout.cutBottom - layout.cutTop;
+  const r = (MARK_HOLES.diameter * width) / 2;
+  const minInset = (geometry.stripeVisibleMm + HOLE_CLEARANCE_MM) * layout.pxPerMm + r;
+  return [[proxy, 'proxy', PROXY_MARK_COLOR], [pool, 'pool', POOL_MARK_COLOR]]
+    .filter(([on]) => on)
+    .map(([, hole, color]) => {
+      const p = markHolePoint(hole, cornerConfig, width, height);
+      // Side B is the left edge when Side A is on the right.
+      const inset = Math.max(cornerConfig.sideARight ? p.x : width - p.x, minInset);
+      const x = cornerConfig.sideARight ? layout.cutLeft + inset : layout.cutRight - inset;
+      return { x, y: layout.cutTop + p.y, r, color };
+    });
+}
+
 // Draw a card's marks onto a full-bleed image context. Returns the layout so
 // callers can surface aspect warnings.
-function drawMarks(ctx, imgW, imgH, stripes, geometry, cornerConfig) {
+function drawMarks(ctx, imgW, imgH, stripes, geometry, cornerConfig, holes = {}) {
   const layout = computeLayout(imgW, imgH);
   const { sideARight, topDown } = cornerConfig;
   const thicknessPx = geometry.stripeThicknessMm * layout.pxPerMm;
@@ -275,6 +331,13 @@ function drawMarks(ctx, imgW, imgH, stripes, geometry, cornerConfig) {
 
     ctx.fillStyle = stripe.color;
     ctx.fillRect(onRight ? imgW - stripeLenPx : 0, yTop, stripeLenPx, thicknessPx);
+  }
+
+  for (const h of holeMarks(layout, cornerConfig, holes, geometry)) {
+    ctx.beginPath();
+    ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+    ctx.fillStyle = h.color;
+    ctx.fill();
   }
 
   return layout;
@@ -378,7 +441,7 @@ async function compositeEntry(entry, originalsDir, cornerConfig) {
   canvas.height = bitmap.height;
   const ctx = canvas.getContext('2d');
   ctx.drawImage(bitmap, 0, 0);
-  const layout = drawMarks(ctx, bitmap.width, bitmap.height, card.stripes, state.geometry, cornerConfig);
+  const layout = drawMarks(ctx, bitmap.width, bitmap.height, card.stripes, state.geometry, cornerConfig, cardHoles(card, state.printProxy));
   bitmap.close();
 
   const type = /\.png$/i.test(entry.name) ? 'image/png' : 'image/jpeg';
@@ -417,6 +480,7 @@ function getElements() {
     previewNote: byId('mpc-preview-note'),
     guideCut: byId('mpc-guide-cut'),
     guideRuler: byId('mpc-guide-ruler'),
+    proxyHole: byId('mpc-proxy-hole'),
     geomInputs: Array.from(document.querySelectorAll('.mpc-geom-input')),
     geomResetBtn: byId('btn-mpc-geom-reset'),
     processSection: byId('mpc-process-section'),
@@ -519,6 +583,7 @@ function renderGeometryInputs() {
   for (const input of els.geomInputs) {
     const key = input.dataset.key;
     if (key in state.geometry) setInputValue(input, state.geometry[key]);
+    input.removeAttribute('hint');
   }
 }
 
@@ -547,7 +612,7 @@ async function drawPreview() {
 
     const card = state.cardsByNorm.get(entry.matchNorm);
     const cornerConfig = cornerToConfig(activeCorner());
-    const layout = drawMarks(ctx, canvas.width, canvas.height, card.stripes, state.geometry, cornerConfig);
+    const layout = drawMarks(ctx, canvas.width, canvas.height, card.stripes, state.geometry, cornerConfig, cardHoles(card, state.printProxy));
     // Fall back to the attribute while the WA switch hasn't upgraded yet
     const isOn = el => el.checked ?? el.hasAttribute('checked');
     drawGuides(ctx, canvas.width, canvas.height, state.geometry, cornerConfig, {
@@ -614,7 +679,13 @@ function handleGeometryInput(event) {
   if (!input) return;
   const key = input.dataset.key;
   const value = parseFloat(readInputValue(input));
+  input.removeAttribute('hint');
   if (!(key in state.geometry) || !Number.isFinite(value) || value < 0) return;
+  if (!holesFit({ ...state.geometry, [key]: value })) {
+    // The value stays in the field but isn't used: say why under it.
+    input.setAttribute('hint', HOLES_NO_ROOM);
+    return;
+  }
   state.geometry[key] = value;
   saveGeometry();
   drawPreview();
@@ -752,6 +823,12 @@ export function initMpcStripes() {
     guide.addEventListener('change', drawPreview);
     guide.addEventListener('wa-change', drawPreview);
   }
+  const onProxyHole = () => {
+    state.printProxy = !!(els.proxyHole.checked ?? els.proxyHole.hasAttribute('checked'));
+    drawPreview();
+  };
+  els.proxyHole.addEventListener('change', onProxyHole);
+  els.proxyHole.addEventListener('wa-change', onProxyHole);
   for (const input of els.geomInputs) {
     input.addEventListener('input', handleGeometryInput);
     input.addEventListener('wa-input', handleGeometryInput);

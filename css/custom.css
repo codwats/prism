@@ -881,6 +881,11 @@ wa-page[view='desktop'] [data-toggle-nav] {
   color: var(--wa-color-neutral-text-subtle);
 }
 
+/* An option that belongs to the item above it ("Also paint the proxy mark", #549) */
+.prism-menu-nested {
+  margin-inline-start: var(--wa-space-l);
+}
+
 /* A long PRISM name wraps inside the menu instead of pushing it off a phone
    screen. WA caps the menu at this variable with !important, and only sets it
    for horizontal auto-size, which dropdowns don't use. */
