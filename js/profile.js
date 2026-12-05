@@ -94,6 +94,8 @@ let pendingDeleteId = null;
 
 // The account's Discord identity, as the Discord row last read it.
 let discordIdentity = null;
+// Bumped per Discord row render, so a slow identity read never paints over a newer one.
+let discordRowSeq = 0;
 
 async function init() {
   // Wait for Web Awesome components, for this function's own rendering below.
@@ -354,17 +356,19 @@ function handleAuthChange(user) {
 async function renderDiscordRow(user) {
   const { discordCaption: caption, btnConnectDiscord: connect, btnDisconnectDiscord: disconnect } = elements;
   if (!caption) return;
+  const seq = ++discordRowSeq;
   let identities;
   try {
     identities = await getIdentities();
   } catch (err) {
+    if (seq !== discordRowSeq) return;
     console.error('Identity lookup failed:', err);
     caption.textContent = "Couldn't check your Discord connection.";
     discordIdentity = null;
     connect.hidden = disconnect.hidden = true;
     return;
   }
-  if (user.id !== getCurrentUser()?.id) return;
+  if (seq !== discordRowSeq || user.id !== getCurrentUser()?.id) return;
   discordIdentity = identities.find(i => i.provider === 'discord') || null;
   const onlyWay = identities.length < 2;
   const username = discordIdentity?.identity_data?.full_name || discordIdentity?.identity_data?.name;

@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS auth.identities (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   provider_id TEXT NOT NULL,
   user_id UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
-  identity_data JSONB NOT NULL DEFAULT '{}',
+  identity_data JSONB NOT NULL,
   provider TEXT NOT NULL,
   UNIQUE (provider_id, provider)
 );

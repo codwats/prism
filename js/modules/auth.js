@@ -314,10 +314,11 @@ export async function signIn(email, password) {
   return data;
 }
 
-// Discord sends the user back to this page, signed in (#556). Supabase sends
-// them to the Site URL instead when the page isn't on its Redirect URLs list.
+// Discord sends the user back to this page, signed in (#556), query and all:
+// gallery.html picks its view from it. Supabase sends them to the Site URL
+// instead when the page isn't on its Redirect URLs list.
 function returnUrl() {
-  return window.location.origin + window.location.pathname;
+  return window.location.origin + window.location.pathname + window.location.search;
 }
 
 // Sign in (or sign up) with Discord. Leaves the page on success.

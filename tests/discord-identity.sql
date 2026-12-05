@@ -9,11 +9,14 @@ BEGIN;
 INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
   ('55600000-0000-0000-0000-000000000001', 'linked@example.invalid', now()),
   ('55600000-0000-0000-0000-000000000002', 'other@example.invalid', now());
-INSERT INTO auth.identities (provider_id, user_id, provider) VALUES
-  ('111111111111111111', '55600000-0000-0000-0000-000000000001', 'discord'),
-  ('55600000-0000-0000-0000-000000000001', '55600000-0000-0000-0000-000000000001', 'email'),
+INSERT INTO auth.identities (provider_id, user_id, identity_data, provider) VALUES
+  ('111111111111111111', '55600000-0000-0000-0000-000000000001',
+   '{"sub": "111111111111111111", "full_name": "linked"}', 'discord'),
+  ('55600000-0000-0000-0000-000000000001', '55600000-0000-0000-0000-000000000001',
+   '{"sub": "55600000-0000-0000-0000-000000000001", "email": "linked@example.invalid"}', 'email'),
   -- Same id under another provider: never a Discord match.
-  ('222222222222222222', '55600000-0000-0000-0000-000000000002', 'github');
+  ('222222222222222222', '55600000-0000-0000-0000-000000000002',
+   '{"sub": "222222222222222222"}', 'github');
 
 DO $$
 BEGIN
