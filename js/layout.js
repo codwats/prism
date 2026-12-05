@@ -635,6 +635,10 @@ function injectAuthDialog() {
           <div id="login-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
           <wa-button id="btn-login-submit" type="submit" variant="brand" style="width: 100%;">Sign in</wa-button>
         </form>
+        <wa-button id="btn-login-discord" type="button" appearance="outlined" style="width: 100%;">
+          <wa-icon slot="start" name="discord" family="brands"></wa-icon>
+          Log in with Discord
+        </wa-button>
         <wa-divider></wa-divider>
         <wa-button id="btn-show-signup" type="button" appearance="plain" size="small" style="align-self: center;">
           Don't have an account? Sign up

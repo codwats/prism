@@ -1997,3 +1997,29 @@ BEGIN;
     ADD COLUMN IF NOT EXISTS use_proxy_marks BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS use_proxy_marks_updated_at TIMESTAMPTZ DEFAULT NULL;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Discord account lookup for the ops bot (#556)
+-- ============================================
+-- Discord sign-in and Connect Discord keep the Discord user id in
+-- auth.identities (provider 'discord', provider_id), so no column of ours holds
+-- it. The ops bot asks which PRISM account a Discord user belongs to; NULL
+-- when none is linked. Service role only: a client could map any Discord user
+-- to an account id. Safe to re-run (CREATE OR REPLACE).
+BEGIN;
+  CREATE OR REPLACE FUNCTION user_for_discord(discord_id TEXT)
+    RETURNS UUID
+    LANGUAGE sql
+    STABLE
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+    SELECT user_id FROM auth.identities
+    WHERE provider = 'discord' AND provider_id = discord_id;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION user_for_discord(TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION user_for_discord(TEXT) FROM anon;
+  REVOKE EXECUTE ON FUNCTION user_for_discord(TEXT) FROM authenticated;
+  GRANT EXECUTE ON FUNCTION user_for_discord(TEXT) TO service_role;
+COMMIT;
