@@ -2023,3 +2023,240 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION user_for_discord(TEXT) FROM authenticated;
   GRANT EXECUTE ON FUNCTION user_for_discord(TEXT) TO service_role;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Team ops page (#557)
+-- ============================================
+-- ops.html, team-only: commitments and ideas (ops_items), their comments and
+-- date-move events (ops_comments), vendor and creator records (contacts) and
+-- their communication log (contact_notes). Private business data: every table
+-- is readable and writable only when is_team() is true, and anon holds no
+-- privilege. Add a member with
+--   INSERT INTO team_members (user_id, name) VALUES ('<auth.users uuid>', '<first name>');
+-- The Discord bot (#558) writes as the service role, which bypasses RLS.
+-- "Waits on" for a task that waits on another task is worked out when reading,
+-- never stored; ops_items_guard refuses a cycle. Tests: tests/ops.sql.
+-- Safe to re-run.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS team_members (
+    user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
+  CREATE OR REPLACE FUNCTION is_team()
+  RETURNS BOOLEAN
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path = public, pg_temp
+  AS $$
+    SELECT EXISTS (SELECT 1 FROM team_members WHERE user_id = auth.uid());
+  $$;
+  REVOKE EXECUTE ON FUNCTION is_team() FROM public;
+  REVOKE EXECUTE ON FUNCTION is_team() FROM anon;
+  GRANT EXECUTE ON FUNCTION is_team() TO authenticated;
+
+  -- The team reads its own roster (names for owners and authors); rows are added by hand.
+  ALTER TABLE team_members ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON team_members FROM anon;
+  DROP POLICY IF EXISTS "Team reads the team" ON team_members;
+  CREATE POLICY "Team reads the team" ON team_members FOR SELECT USING (is_team());
+
+  CREATE TABLE IF NOT EXISTS contacts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    kind TEXT NOT NULL CHECK (kind IN ('vendor', 'creator')),
+    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+    contact_person TEXT CHECK (length(contact_person) <= 200),
+    email TEXT CHECK (length(email) <= 320),
+    phone TEXT CHECK (length(phone) <= 60),
+    website TEXT CHECK (length(website) <= 2000),
+    product_links TEXT CHECK (length(product_links) <= 4000),
+    -- vendor
+    quote TEXT CHECK (length(quote) <= 2000),
+    moq TEXT CHECK (length(moq) <= 200),
+    lead_time TEXT CHECK (length(lead_time) <= 200),
+    payment_terms TEXT CHECK (length(payment_terms) <= 2000),
+    -- creator
+    handle TEXT CHECK (length(handle) <= 200),
+    platform TEXT CHECK (length(platform) <= 200),
+    affiliate TEXT CHECK (length(affiliate) <= 2000),
+    kit_sent DATE,
+    content_links TEXT CHECK (length(content_links) <= 4000),
+    payout_owed NUMERIC(10, 2) CHECK (payout_owed >= 0),
+    payout_paid NUMERIC(10, 2) CHECK (payout_paid >= 0),
+    created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL DEFAULT auth.uid(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
+  CREATE TABLE IF NOT EXISTS ops_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    kind TEXT NOT NULL CHECK (kind IN ('task', 'idea')),
+    -- An idea's tag: Merch, Cons or Other.
+    topic TEXT NOT NULL DEFAULT 'other' CHECK (topic IN ('merch', 'cons', 'other')),
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
+    notes TEXT CHECK (length(notes) <= 8000),
+    owner UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    due DATE,
+    -- One or the other: something outside the team, or another task.
+    waits_on TEXT CHECK (length(waits_on) <= 200),
+    waits_on_item UUID REFERENCES ops_items(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped')),
+    done_at TIMESTAMPTZ,
+    contact UUID REFERENCES contacts(id) ON DELETE SET NULL,
+    source TEXT NOT NULL DEFAULT 'site' CHECK (source IN ('site', 'discord')),
+    source_link TEXT CHECK (length(source_link) <= 2000),
+    created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL DEFAULT auth.uid(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (waits_on IS NULL OR waits_on_item IS NULL),
+    CHECK (waits_on_item IS DISTINCT FROM id)
+  );
+  CREATE INDEX IF NOT EXISTS ops_items_waits_on_item ON ops_items (waits_on_item);
+  -- Why the due date moved: set with the update that moves it, turned into an
+  -- event comment by ops_items_guard and never kept on the row.
+  ALTER TABLE ops_items ADD COLUMN IF NOT EXISTS due_reason TEXT CHECK (length(due_reason) <= 200);
+  -- A commitment has an owner and a due date; an idea needs neither.
+  ALTER TABLE ops_items DROP CONSTRAINT IF EXISTS ops_items_task_has_owner_and_due;
+  ALTER TABLE ops_items ADD CONSTRAINT ops_items_task_has_owner_and_due
+    CHECK (kind <> 'task' OR (owner IS NOT NULL AND due IS NOT NULL));
+
+  CREATE TABLE IF NOT EXISTS ops_comments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    item UUID NOT NULL REFERENCES ops_items(id) ON DELETE CASCADE,
+    author UUID REFERENCES auth.users(id) ON DELETE SET NULL DEFAULT auth.uid(),
+    type TEXT NOT NULL DEFAULT 'comment' CHECK (type IN ('comment', 'event')),
+    body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 4000),
+    link TEXT CHECK (length(link) <= 2000),
+    source TEXT NOT NULL DEFAULT 'site' CHECK (source IN ('site', 'discord')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS ops_comments_item ON ops_comments (item);
+
+  CREATE TABLE IF NOT EXISTS contact_notes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    contact UUID NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    author UUID REFERENCES auth.users(id) ON DELETE SET NULL DEFAULT auth.uid(),
+    body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 4000),
+    link TEXT CHECK (length(link) <= 2000),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS contact_notes_contact ON contact_notes (contact);
+
+  -- Stamps updated_at and done_at (the board's Done this week), writes the
+  -- event line when a commitment's due date moves (in the same statement, from
+  -- the date the update replaces), and refuses a waits-on cycle (A waits on B,
+  -- B waits on A) however long. Invoker: the caller already reads every item.
+  CREATE OR REPLACE FUNCTION ops_items_guard()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    NEW.updated_at := now();
+    IF NEW.status = 'done' AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'done') THEN
+      NEW.done_at := now();
+    ELSIF NEW.status <> 'done' THEN
+      NEW.done_at := NULL;
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.kind = 'task' AND NEW.kind = 'task' AND NEW.due IS DISTINCT FROM OLD.due THEN
+      INSERT INTO ops_comments (item, type, body) VALUES (NEW.id, 'event',
+        'Moved the due date from ' || to_char(OLD.due, 'Mon FMDD') || ' to ' || to_char(NEW.due, 'Mon FMDD') || '.'
+        || coalesce(' Reason: ' || nullif(btrim(NEW.due_reason), ''), ''));
+    END IF;
+    NEW.due_reason := NULL;
+    IF NEW.waits_on_item IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.waits_on_item IS DISTINCT FROM OLD.waits_on_item) THEN
+      -- One waits-on write at a time, so two concurrent edits can't each pass the check and close a cycle.
+      PERFORM pg_advisory_xact_lock(hashtext('ops_items_waits_on'));
+    END IF;
+    IF NEW.waits_on_item IS NOT NULL AND EXISTS (
+      WITH RECURSIVE chain(id) AS (
+        SELECT NEW.waits_on_item
+        UNION
+        SELECT i.waits_on_item FROM ops_items i JOIN chain c ON i.id = c.id
+        WHERE i.waits_on_item IS NOT NULL
+      )
+      SELECT 1 FROM chain WHERE id = NEW.id
+    ) THEN
+      RAISE EXCEPTION 'ops item % would wait on itself', NEW.id USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+  DROP TRIGGER IF EXISTS ops_items_guard ON ops_items;
+  CREATE TRIGGER ops_items_guard BEFORE INSERT OR UPDATE ON ops_items
+    FOR EACH ROW EXECUTE FUNCTION ops_items_guard();
+
+  CREATE OR REPLACE FUNCTION ops_touch_updated_at()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    NEW.updated_at := now();
+    RETURN NEW;
+  END;
+  $$;
+  DROP TRIGGER IF EXISTS contacts_touch ON contacts;
+  CREATE TRIGGER contacts_touch BEFORE UPDATE ON contacts
+    FOR EACH ROW EXECUTE FUNCTION ops_touch_updated_at();
+  DROP TRIGGER IF EXISTS ops_comments_touch ON ops_comments;
+  CREATE TRIGGER ops_comments_touch BEFORE UPDATE ON ops_comments
+    FOR EACH ROW EXECUTE FUNCTION ops_touch_updated_at();
+
+  ALTER TABLE contacts ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE ops_items ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE ops_comments ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE contact_notes ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON contacts, ops_items, ops_comments, contact_notes FROM anon;
+
+  DROP POLICY IF EXISTS "Team only" ON contacts;
+  CREATE POLICY "Team only" ON contacts FOR ALL USING (is_team()) WITH CHECK (is_team());
+  DROP POLICY IF EXISTS "Team only" ON ops_items;
+  CREATE POLICY "Team only" ON ops_items FOR ALL USING (is_team()) WITH CHECK (is_team());
+
+  -- Comments and notes: the team reads and adds; each author edits or deletes only their own.
+  DROP POLICY IF EXISTS "Team reads comments" ON ops_comments;
+  CREATE POLICY "Team reads comments" ON ops_comments FOR SELECT USING (is_team());
+  DROP POLICY IF EXISTS "Team adds own comments" ON ops_comments;
+  CREATE POLICY "Team adds own comments" ON ops_comments FOR INSERT
+    WITH CHECK (is_team() AND author = auth.uid() AND source = 'site');
+  -- No UPDATE policy: WITH CHECK can't compare OLD with NEW, so it would let
+  -- an author change type, source or item. Edits go through edit_own_ops_comment.
+  DROP POLICY IF EXISTS "Authors edit own comments" ON ops_comments;
+  DROP POLICY IF EXISTS "Authors delete own comments" ON ops_comments;
+  CREATE POLICY "Authors delete own comments" ON ops_comments FOR DELETE
+    USING (is_team() AND author = auth.uid());
+
+  DROP POLICY IF EXISTS "Team reads notes" ON contact_notes;
+  CREATE POLICY "Team reads notes" ON contact_notes FOR SELECT USING (is_team());
+  DROP POLICY IF EXISTS "Team adds own notes" ON contact_notes;
+  CREATE POLICY "Team adds own notes" ON contact_notes FOR INSERT
+    WITH CHECK (is_team() AND author = auth.uid());
+  DROP POLICY IF EXISTS "Authors edit own notes" ON contact_notes;
+  DROP POLICY IF EXISTS "Authors delete own notes" ON contact_notes;
+  CREATE POLICY "Authors delete own notes" ON contact_notes FOR DELETE
+    USING (is_team() AND author = auth.uid());
+
+  -- An author rewrites the body of their own comment, nothing else. Events
+  -- (date moves) are history and can't be edited. P0002 when no such comment.
+  CREATE OR REPLACE FUNCTION edit_own_ops_comment(p_id UUID, p_body TEXT)
+  RETURNS VOID
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    UPDATE ops_comments SET body = p_body
+    WHERE id = p_id AND author = auth.uid() AND type = 'comment' AND is_team();
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'no comment of yours to edit' USING ERRCODE = 'P0002';
+    END IF;
+  END;
+  $$;
+  REVOKE EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) FROM anon;
+  GRANT EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) TO authenticated;
+COMMIT;

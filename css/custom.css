@@ -2798,3 +2798,101 @@ wa-page[view='desktop'] [data-toggle-nav] {
   .cal-arow.today .dt { color: var(--wa-color-brand-on-quiet); }
 }
 @media (prefers-reduced-motion: reduce) { .cal-scroller { scroll-behavior: auto; } }
+
+/* ============================================================
+   Team ops page (ops.html, #557)
+   ============================================================ */
+/* Layout utilities set display, which beats the hidden attribute. */
+.ops [hidden] { display: none !important; }
+.ops-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wa-space-xl);
+}
+/* A row of links over the content; a sidebar once there's room for it and the board. */
+.ops-nav { flex-direction: row; flex-wrap: wrap; align-items: center; }
+@media (min-width: 80rem) {
+  .ops-layout { grid-template-columns: 12rem minmax(0, 1fr); }
+  .ops-nav { flex-direction: column; flex-wrap: nowrap; align-items: stretch; position: sticky; top: var(--wa-space-m); align-self: start; }
+}
+.ops-nav wa-button::part(base) { justify-content: start; }
+.ops-nav wa-button[aria-current='page'] {
+  background: var(--wa-color-brand-fill-quiet);
+  border-radius: var(--wa-form-control-border-radius);
+}
+.ops-nav-group {
+  padding: var(--wa-space-2xs) var(--wa-form-control-padding-inline);
+  color: var(--wa-color-text-quiet);
+}
+.ops-search { inline-size: 14rem; }
+
+.ops-tiles { --min-column-size: 12rem; }
+.ops-tile {
+  padding: var(--wa-space-m);
+  border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  border-radius: var(--wa-panel-border-radius);
+  background: var(--wa-color-surface-default);
+}
+.ops-tile .wa-caption-m { color: var(--wa-color-text-quiet); }
+
+.ops-board { --min-column-size: 14rem; align-items: start; }
+.ops-column {
+  padding: var(--wa-space-s);
+  border-radius: var(--wa-panel-border-radius);
+  background: var(--wa-color-surface-lowered);
+}
+.ops-column > h3 .wa-caption-m { color: var(--wa-color-text-quiet); font-weight: var(--wa-font-weight-normal); }
+.ops-column > wa-button { align-self: start; }
+.ops-empty { color: var(--wa-color-text-quiet); padding: var(--wa-space-xs) 0; }
+
+.ops-ideas { --min-column-size: 16rem; }
+
+/* A card opens its item: the title's button stretches over the whole card. */
+.ops-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--wa-space-xs);
+  padding: var(--wa-space-m);
+  border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  border-radius: var(--wa-panel-border-radius);
+  background: var(--wa-color-surface-default);
+}
+.ops-card:hover { border-color: var(--wa-color-brand-border-normal); }
+.ops-card:has(.ops-card-open:focus-visible) {
+  outline: var(--wa-focus-ring);
+  outline-offset: var(--wa-focus-ring-offset);
+}
+.ops-card-open {
+  all: unset;
+  font-weight: var(--wa-font-weight-semibold);
+  cursor: pointer;
+}
+.ops-card-open::after { content: ''; position: absolute; inset: 0; }
+/* Buttons inside a card sit above the stretched link. */
+.ops-card wa-button { position: relative; z-index: 1; align-self: start; }
+.ops-waits strong { font-weight: var(--wa-font-weight-semibold); }
+.ops-waits span { color: var(--wa-color-text-quiet); }
+.ops-card-foot { color: var(--wa-color-text-quiet); }
+.ops-card wa-avatar, .ops-comment wa-avatar { --size: 1.75rem; font-size: var(--wa-font-size-2xs); }
+
+.ops-panel { --size: min(100vw, 28.75rem); }
+.ops-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--wa-space-s) var(--wa-space-m);
+  margin: 0;
+}
+.ops-facts dt { color: var(--wa-color-text-quiet); font-size: var(--wa-font-size-s); }
+.ops-facts dd { margin: 0; overflow-wrap: anywhere; }
+.ops-facts .ops-fact-wide { grid-column: 1 / -1; }
+.ops-event { color: var(--wa-color-text-quiet); font-size: var(--wa-font-size-s); }
+.ops-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ops-notes-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.ops-dialog { --width: min(100vw, 36rem); }
+.ops-form-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--wa-space-m);
+}

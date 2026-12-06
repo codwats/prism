@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en" class="wa-cloak">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Team-only page (#557): not in nav, not for search engines, not in the sitemap -->
+    <meta name="robots" content="noindex,nofollow" />
+    <title>Team ops - PRISM</title>
+    <style>.wa-cloak { visibility: hidden; }</style>
+    <style>wa-page:not(:defined) { visibility: hidden; }</style>
+    <!-- CDN resilience. Both rules above hide the page until Web Awesome loads, and
+         nothing removes them if it never does, so a blocked or stalled kit leaves a
+         blank white document. Reveal at 5s regardless: unstyled but readable beats
+         invisible. WA removes the class itself on a normal load, well before this. -->
+    <style>
+      @keyframes prism-uncloak { to { visibility: visible; } }
+      .wa-cloak,
+      wa-page:not(:defined) { animation: prism-uncloak 0s linear 5s forwards; }
+    </style>
+    <!-- iOS Home Screen icon (layout.js injects these as a fallback) -->
+    <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+    <link rel="manifest" href="./assets/site.webmanifest" />
+    <meta name="theme-color" content="#281645" />
+    <meta name="apple-mobile-web-app-title" content="PRISM" />
+    <!-- Preconnect to CDNs (Supabase SDK on cdn.jsdelivr.net is lazy-loaded for logged-in users) -->
+    <link rel="preconnect" href="https://ka-p.webawesome.com" />
+    <link rel="preconnect" href="https://ka-p.webawesome.com" crossorigin />
+    <link rel="preconnect" href="https://fonts.bunny.net" />
+    <link rel="preconnect" href="https://fonts.bunny.net" crossorigin />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+    <link rel="preconnect" href="https://use.typekit.net" />
+    <link rel="preconnect" href="https://use.typekit.net" crossorigin />
+    <!-- Web Awesome, fonts, and app CSS as static tags so the browser preload scanner
+         starts them immediately; layout.js injectHeadResources skips tags already present -->
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.15.0/styles/themes/default.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.15.0/styles/native.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.15.0/styles/utilities.css" />
+    <script type="module" src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.15.0/webawesome.loader.js"></script>
+    <link rel="stylesheet" href="https://fonts.bunny.net/css2?family=Geist+Mono:wght@100..900&display=swap" />
+    <link rel="stylesheet" href="https://use.typekit.net/gbw6ibc.css" />
+    <link rel="stylesheet" href="css/custom.css" />
+  </head>
+  <body>
+    <wa-page mobile-breakpoint="768">
+      <main class="ops">
+        <div id="ops-loading" class="wa-stack wa-gap-m" aria-busy="true">
+          <wa-skeleton effect="pulse" class="skeleton-line-title"></wa-skeleton>
+          <wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton>
+        </div>
+
+        <div id="ops-app" class="ops-layout" hidden>
+          <nav class="ops-nav wa-stack wa-gap-0" aria-label="Team ops">
+            <wa-button appearance="plain" href="ops.html" data-view="overview">
+              <wa-icon slot="start" name="calendar-week"></wa-icon>
+              This week
+            </wa-button>
+            <span class="ops-nav-group wa-caption-s">Contacts</span>
+            <wa-button appearance="plain" href="ops.html?view=vendors" data-view="vendors">
+              <wa-icon slot="start" name="truck"></wa-icon>
+              Vendors
+            </wa-button>
+            <wa-button appearance="plain" href="ops.html?view=creators" data-view="creators">
+              <wa-icon slot="start" name="user-group"></wa-icon>
+              Creators
+            </wa-button>
+          </nav>
+
+          <div class="ops-content wa-stack wa-gap-2xl">
+            <!-- This week -->
+            <div id="view-overview" class="wa-stack wa-gap-2xl" hidden>
+              <section class="wa-stack">
+                <div class="wa-flank:end wa-gap-m">
+                  <div class="wa-stack wa-gap-3xs">
+                    <h1>This week</h1>
+                    <p id="week-range" class="wa-caption-m"></p>
+                  </div>
+                  <div class="wa-cluster wa-gap-s wa-align-items-end">
+                    <wa-input id="ops-search" type="search" placeholder="Search" label="Search" with-clear class="ops-search">
+                      <wa-icon slot="start" name="magnifying-glass"></wa-icon>
+                    </wa-input>
+                    <wa-button id="btn-add" variant="brand">
+                      <wa-icon slot="start" name="plus"></wa-icon>
+                      Add
+                    </wa-button>
+                  </div>
+                </div>
+                <wa-divider></wa-divider>
+
+                <wa-callout id="discord-callout" variant="neutral" hidden>
+                  <wa-icon slot="icon" name="discord" family="brands"></wa-icon>
+                  Your Discord account isn't connected yet. <a href="profile.html">Connect Discord on your profile</a> so what you add from Discord comes in under your name.
+                </wa-callout>
+
+                <h2 class="wa-visually-hidden">This week in numbers</h2>
+                <div class="ops-tiles wa-grid wa-gap-s">
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Due this week</span><span id="tile-due" class="wa-heading-xl">0</span></div>
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Waiting on something</span><span id="tile-waiting" class="wa-heading-xl">0</span></div>
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">New ideas</span><span id="tile-ideas" class="wa-heading-xl">0</span></div>
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Vendor notes</span><span id="tile-notes" class="wa-heading-xl">0</span></div>
+                </div>
+                <p class="wa-caption-m">Each Monday everyone on the team gets one Discord message with what's due, what's waiting and what's new.</p>
+              </section>
+
+              <section class="wa-stack" aria-labelledby="commitments-heading">
+                <div class="wa-flank:end wa-gap-m">
+                  <h2 id="commitments-heading">Commitments</h2>
+                  <wa-radio-group id="owner-filter" label="Owner" orientation="horizontal" value="all" size="s" class="ops-owner-filter"></wa-radio-group>
+                </div>
+                <div class="ops-board wa-grid wa-gap-s">
+                  <div class="ops-column wa-stack wa-gap-s">
+                    <h3 class="wa-heading-s">Up next <span id="count-upnext" class="wa-caption-m"></span></h3>
+                    <div id="col-upnext" class="wa-stack wa-gap-s"></div>
+                    <wa-button appearance="plain" size="s" data-add-task><wa-icon slot="start" name="plus"></wa-icon>Add task</wa-button>
+                  </div>
+                  <div class="ops-column wa-stack wa-gap-s">
+                    <h3 class="wa-heading-s">Waiting on <span id="count-waiting" class="wa-caption-m"></span></h3>
+                    <div id="col-waiting" class="wa-stack wa-gap-s"></div>
+                    <wa-button appearance="plain" size="s" data-add-task><wa-icon slot="start" name="plus"></wa-icon>Add task</wa-button>
+                  </div>
+                  <div class="ops-column wa-stack wa-gap-s">
+                    <h3 class="wa-heading-s">Done this week <span id="count-done" class="wa-caption-m"></span></h3>
+                    <div id="col-done" class="wa-stack wa-gap-s"></div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="wa-stack" aria-labelledby="ideas-heading">
+                <div class="wa-flank:end wa-gap-m">
+                  <h2 id="ideas-heading">Ideas</h2>
+                  <wa-button id="btn-add-idea" appearance="outlined" size="s"><wa-icon slot="start" name="lightbulb"></wa-icon>Add idea</wa-button>
+                </div>
+                <div id="ideas-grid" class="ops-ideas wa-grid wa-gap-s"></div>
+              </section>
+            </div>
+
+            <!-- Vendors / Creators -->
+            <section id="view-contacts" class="wa-stack" hidden>
+              <div class="wa-flank:end wa-gap-m">
+                <h1 id="contacts-heading">Vendors</h1>
+                <div class="wa-cluster wa-gap-s wa-align-items-end">
+                  <wa-input id="contacts-search" type="search" placeholder="Search" label="Search" with-clear class="ops-search">
+                    <wa-icon slot="start" name="magnifying-glass"></wa-icon>
+                  </wa-input>
+                  <wa-button id="btn-add-contact" variant="brand">
+                    <wa-icon slot="start" name="plus"></wa-icon>
+                    <span id="btn-add-contact-label">Add vendor</span>
+                  </wa-button>
+                </div>
+              </div>
+              <wa-divider></wa-divider>
+              <div id="contacts-grid" class="ops-ideas wa-grid wa-gap-s"></div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Detail panel: an item or a contact -->
+        <wa-drawer id="ops-panel" placement="end" label="Details" without-header light-dismiss class="ops-panel">
+          <div id="ops-panel-body" class="wa-stack wa-gap-l"></div>
+        </wa-drawer>
+
+        <!-- Add, edit or promote an item -->
+        <wa-dialog id="item-dialog" label="Add" class="ops-dialog">
+          <form id="item-form" class="wa-stack wa-gap-m" novalidate>
+            <wa-callout id="item-error" variant="danger" hidden>
+              <wa-icon slot="icon" name="circle-exclamation"></wa-icon>
+              <span id="item-error-text">That didn't save. Your changes are still here, so try again.</span>
+            </wa-callout>
+            <wa-radio-group id="item-kind" label="Add a" orientation="horizontal" value="task">
+              <wa-radio appearance="button" value="task">Commitment</wa-radio>
+              <wa-radio appearance="button" value="idea">Idea</wa-radio>
+            </wa-radio-group>
+            <p id="promote-note" class="wa-caption-m" hidden>Its comments come along.</p>
+            <wa-input id="item-title" label="Title" required maxlength="200"></wa-input>
+            <wa-radio-group id="item-topic" label="Kind" orientation="horizontal" value="other" data-idea-only>
+              <wa-radio appearance="button" value="merch">Merch</wa-radio>
+              <wa-radio appearance="button" value="cons">Cons</wa-radio>
+              <wa-radio appearance="button" value="other">Other</wa-radio>
+            </wa-radio-group>
+            <wa-select id="item-owner" label="Owner" required data-task-only></wa-select>
+            <div class="ops-form-pair" data-task-only>
+              <wa-input id="item-due" type="date" label="Due date" required></wa-input>
+              <wa-select id="item-vendor" label="Vendor" with-clear placeholder="None"></wa-select>
+            </div>
+            <wa-input id="item-due-reason" label="Why the date moved" hint="Optional. One line for the comments." maxlength="200" hidden></wa-input>
+            <wa-select id="item-waits-item" label="Waits on another commitment" with-clear placeholder="None" data-task-only></wa-select>
+            <wa-input id="item-waits-text" label="Or waits on something outside the team" maxlength="200" data-task-only></wa-input>
+            <wa-radio-group id="item-status" label="Status" orientation="horizontal" value="open" data-edit-only>
+              <wa-radio appearance="button" value="open">Open</wa-radio>
+              <wa-radio appearance="button" value="done">Done</wa-radio>
+              <wa-radio appearance="button" value="dropped">Dropped</wa-radio>
+            </wa-radio-group>
+            <wa-textarea id="item-notes" label="Notes" rows="3" maxlength="8000"></wa-textarea>
+          </form>
+          <wa-button slot="footer" appearance="plain" data-dialog="close">Cancel</wa-button>
+          <wa-button slot="footer" id="item-save" variant="brand" type="submit" form="item-form">Save</wa-button>
+        </wa-dialog>
+
+        <!-- Add or edit a vendor or creator -->
+        <wa-dialog id="contact-dialog" label="Add vendor" class="ops-dialog">
+          <form id="contact-form" class="wa-stack wa-gap-m" novalidate>
+            <wa-callout id="contact-error" variant="danger" hidden>
+              <wa-icon slot="icon" name="circle-exclamation"></wa-icon>
+              <span id="contact-error-text">That didn't save. Your changes are still here, so try again.</span>
+            </wa-callout>
+            <wa-input id="contact-name" label="Name" required maxlength="200"></wa-input>
+            <div class="ops-form-pair">
+              <wa-input id="contact-person" label="Contact person" maxlength="200"></wa-input>
+              <wa-input id="contact-email" type="email" label="Email" maxlength="320"></wa-input>
+            </div>
+            <div class="ops-form-pair">
+              <wa-input id="contact-phone" type="tel" label="Phone" maxlength="60"></wa-input>
+              <wa-input id="contact-website" type="url" label="Website" maxlength="2000"></wa-input>
+            </div>
+            <wa-textarea id="contact-product-links" label="Product links" rows="2" maxlength="4000"></wa-textarea>
+            <div class="wa-stack wa-gap-m" data-kind="vendor">
+              <wa-textarea id="contact-quote" label="Quote" rows="2" maxlength="2000"></wa-textarea>
+              <div class="ops-form-pair">
+                <wa-input id="contact-moq" label="MOQ" maxlength="200"></wa-input>
+                <wa-input id="contact-lead-time" label="Lead time" maxlength="200"></wa-input>
+              </div>
+              <wa-input id="contact-payment-terms" label="Payment terms" maxlength="2000"></wa-input>
+            </div>
+            <div class="wa-stack wa-gap-m" data-kind="creator">
+              <div class="ops-form-pair">
+                <wa-input id="contact-handle" label="Handle" maxlength="200"></wa-input>
+                <wa-input id="contact-platform" label="Platform" maxlength="200"></wa-input>
+              </div>
+              <div class="ops-form-pair">
+                <wa-input id="contact-affiliate" label="Affiliate code or link" maxlength="2000"></wa-input>
+                <wa-input id="contact-kit-sent" type="date" label="Kit sent"></wa-input>
+              </div>
+              <wa-textarea id="contact-content-links" label="Content links" rows="2" maxlength="4000"></wa-textarea>
+              <div class="ops-form-pair">
+                <wa-input id="contact-payout-owed" type="number" min="0" step="0.01" label="Payout owed"></wa-input>
+                <wa-input id="contact-payout-paid" type="number" min="0" step="0.01" label="Payout paid"></wa-input>
+              </div>
+            </div>
+          </form>
+          <wa-button slot="footer" appearance="plain" data-dialog="close">Cancel</wa-button>
+          <wa-button slot="footer" id="contact-save" variant="brand" type="submit" form="contact-form">Save</wa-button>
+        </wa-dialog>
+      </main>
+    </wa-page>
+
+    <!-- Toast notification container -->
+    <wa-toast placement="bottom-center" id="toast-container"></wa-toast>
+
+    <script type="module" src="js/ops.js"></script>
+  </body>
+</html>
