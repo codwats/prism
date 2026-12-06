@@ -196,7 +196,9 @@ BEGIN
   INSERT INTO public.ops_comments (item, body) VALUES ('55700000-0000-0000-0002-000000000004', 'On the idea');
   UPDATE public.ops_items SET kind = 'task', owner = '55700000-0000-0000-0000-000000000001', due = '2026-12-12'
     WHERE id = '55700000-0000-0000-0002-000000000004';
-  ASSERT (SELECT kind FROM public.ops_items WHERE id = '55700000-0000-0000-0002-000000000004') = 'task', 'the idea became a task';
+  ASSERT (SELECT (kind, owner, due) = ('task', '55700000-0000-0000-0000-000000000001'::uuid, '2026-12-12'::date)
+          FROM public.ops_items WHERE id = '55700000-0000-0000-0002-000000000004'),
+    'the idea became a task with its owner and due date';
   ASSERT (SELECT count(*) FROM public.ops_comments WHERE item = '55700000-0000-0000-0002-000000000004') = 1,
     'a promoted idea keeps its comments, and setting its first due date writes no event';
 

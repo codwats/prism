@@ -29,12 +29,28 @@ let contactForm = { contact: null };
 let editingComment = null;
 // Bumped per load, so an older load finishing last never overwrites a newer one.
 let loadSeq = 0;
+// Set once the signed-in account changes: nothing renders after that.
+let leaving = false;
 
 initLayout({ activePage: '' });
 boot();
 
+function away() {
+  location.replace('index.html');
+}
+
+// Hides and drops every team row before navigating, and stops any load in
+// flight from painting them again.
+function leave() {
+  leaving = true;
+  loadSeq++;
+  $('ops-app').hidden = true;
+  $('ops-panel').removeAttribute('open');
+  for (const key of Object.keys(data)) data[key] = [];
+  away();
+}
+
 async function boot() {
-  const away = () => location.replace('index.html');
   if (!hasStoredSession()) return away();
   try {
     await ensureAuthReady();
@@ -44,12 +60,13 @@ async function boot() {
   const supabase = getSupabase();
   me = getCurrentUser();
   if (!supabase || !me) return away();
-  const { data: onTeam, error } = await supabase.rpc('is_team');
-  if (error || !onTeam) return away();
-  // Signed out or switched account: leave, so no team data stays on screen.
+  // Signed out or switched account: clear the screen and leave. Registered
+  // before the team check, and rechecked after it, so a change mid-check counts.
   onAuthChange((user) => {
-    if (user?.id !== me.id) away();
+    if (user?.id !== me.id) leave();
   });
+  const { data: onTeam, error } = await supabase.rpc('is_team');
+  if (error || !onTeam || getCurrentUser()?.id !== me.id) return leave();
 
   wire();
   try {
@@ -59,6 +76,7 @@ async function boot() {
     showError('The ops page could not load. Reload to try again.');
     return;
   }
+  if (leaving) return;
   $('ops-loading').hidden = true;
   $('ops-app').hidden = false;
   render();
@@ -79,7 +97,7 @@ async function load() {
   ]);
   const failed = results.find((r) => r.error);
   if (failed) throw failed.error;
-  if (seq !== loadSeq) return;
+  if (seq !== loadSeq || leaving) return;
   [data.team, data.items, data.comments, data.contacts, data.notes] = results.map((r) => r.data);
 }
 
@@ -126,6 +144,7 @@ function waitsOnHtml(item) {
 // ---------- rendering ----------
 
 function render() {
+  if (leaving) return;
   for (const btn of document.querySelectorAll('.ops-nav [data-view]')) {
     const current = (btn.dataset.view === 'overview' && !CONTACT_VIEW) || btn.dataset.view === VIEW;
     if (current) btn.setAttribute('aria-current', 'page');
@@ -253,8 +272,8 @@ function renderPanel() {
     body.innerHTML = contactPanelHtml(contact);
   }
   for (const t of body.querySelectorAll(boxes)) {
-    const draft = drafts.get(t.closest('form').dataset.post || t.closest('form').dataset.editForm);
-    if (draft) t.value = draft;
+    const box = t.closest('form').dataset.post || t.closest('form').dataset.editForm;
+    if (drafts.has(box)) t.value = drafts.get(box);
   }
 }
 
@@ -379,12 +398,14 @@ async function saveCommentEdit(event, formEl) {
   event.preventDefault();
   const body = (formEl.querySelector('wa-textarea').value || '').trim();
   if (!body) return;
-  const { error } = await db().rpc('edit_own_ops_comment', { p_id: formEl.dataset.editForm, p_body: body });
+  const id = formEl.dataset.editForm;
+  const { error } = await db().rpc('edit_own_ops_comment', { p_id: id, p_body: body });
   if (error) {
     console.error('Comment edit failed:', error);
     return showError("That didn't save. Your text is still in the box.");
   }
-  editingComment = null;
+  // Only if it's still the open edit: another one may have started meanwhile.
+  if (editingComment === id) editingComment = null;
   await refresh();
 }
 
