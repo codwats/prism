@@ -97,3 +97,55 @@ export function itemIdFromHash(hash) {
   const m = /^#item-([0-9a-f-]{36})$/i.exec(hash || '');
   return m ? m[1] : null;
 }
+
+export const OPS_URL = 'https://prismmtg.com/ops.html';
+// Text shown literally in Discord markdown: a title can't open a link, bold or a mention.
+const md = (s) => String(s).replace(/[\\[\]*_~`|<>]/g, '\\$&');
+const itemLink = (i) => `[${md(i.title)}](${OPS_URL}#item-${i.id})`;
+
+// The Monday Discord digest (#558), one post in the team channel: each
+// person's past due, due this week and waiting tasks, then the team's ideas
+// and contact notes from the last 7 days. Messages of at most 2000 characters
+// (Discord's limit); [] when there is nothing to say, so nothing is posted.
+export function digestMessages({ members, items, contacts, notes }, now = new Date()) {
+  const { start, end, label } = weekRange(now);
+  const since = new Date(now.getTime() - 7 * 864e5);
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const contactNames = new Map(contacts.map((c) => [c.id, c.name]));
+  const memberNames = new Map(members.map((m) => [m.user_id, m.name]));
+  const dueLine = (i) => `- ${itemLink(i)}, ${formatDay(i.due)}`;
+  const waitLine = (i) => {
+    const b = blockerOf(i, byId);
+    if (b.text) return `- ${itemLink(i)} waits on ${md(b.text)}`;
+    // Name the person holding it up, when it is someone else.
+    const other = b.item.owner !== i.owner && memberNames.get(b.item.owner);
+    return `- ${itemLink(i)} waits on ${itemLink(b.item)}${other ? ` (${md(other)})` : ''}`;
+  };
+  const blocks = (title, parts) => {
+    const lines = parts.flatMap(([sub, list]) => (list.length ? [`**${sub}**`, ...list] : []));
+    return lines.length ? ['', `### ${md(title)}`, ...lines] : [];
+  };
+  const people = members.flatMap((m) => {
+    const mine = items.filter((i) => i.kind === 'task' && isOpen(i) && i.owner === m.user_id).sort(byDue);
+    return blocks(m.name, [
+      ['Past due', mine.filter((i) => i.due && i.due < start).map(dueLine)],
+      ['Due this week', mine.filter((i) => i.due >= start && i.due <= end).map(dueLine)],
+      ['Waiting on', mine.filter((i) => blockerOf(i, byId)).map(waitLine)]
+    ]);
+  });
+  const ideas = items.filter((i) => i.kind === 'idea' && isOpen(i) && new Date(i.created_at) >= since).map((i) => `- ${itemLink(i)}`);
+  const recentNotes = notes.filter((n) => new Date(n.created_at) >= since)
+    .map((n) => `- ${md(contactNames.get(n.contact) ?? 'A contact')}: ${md(n.body.split('\n')[0].slice(0, 100))}`);
+  const team = [['New ideas', ideas], ['New contact notes', recentNotes]]
+    .flatMap(([title, list]) => (list.length ? ['', `### ${title}`, ...list] : []));
+  if (!people.length && !team.length) return [];
+
+  const lines = [`PRISM ops week, ${label}`, ...people, ...team];
+  const messages = [''];
+  for (const line of lines) {
+    const last = messages.length - 1;
+    if (messages[last] && messages[last].length + 1 + line.length > 2000) messages.push(line);
+    else messages[last] = messages[last] ? `${messages[last]}\n${line}` : line;
+  }
+  return messages;
+}

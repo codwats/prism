@@ -46,6 +46,10 @@
   path = "/api/prism-savings"
   function = "prism-savings-edge"
 
+[[edge_functions]]
+  path = "/api/discord-interactions"
+  function = "discord-interactions-edge"
+
 # ============================================================
 # Stop serving repo internals
 # ============================================================
