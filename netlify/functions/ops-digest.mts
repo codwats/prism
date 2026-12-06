@@ -28,7 +28,9 @@ export default async function handler(): Promise<Response> {
 
   const since = new Date(Date.now() - 7 * 864e5).toISOString();
   const [items, contacts, notes, members] = await Promise.all([
-    db('ops_items?select=id,kind,title,owner,due,status,waits_on,waits_on_item,created_at'),
+    // Open items only: all the digest shows (a done task holds nothing up), and done ones
+    // piling up would otherwise push open ones past PostgREST's 1000-row page.
+    db('ops_items?status=eq.open&select=id,kind,title,owner,due,status,waits_on,waits_on_item,created_at'),
     db('contacts?select=id,name'),
     db(`contact_notes?created_at=gte.${encodeURIComponent(since)}&select=contact,body,created_at`),
     db('team_members?select=user_id,name&order=name'),

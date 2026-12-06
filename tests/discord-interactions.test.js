@@ -20,10 +20,10 @@ const env = { SUPABASE_URL: 'https://db.example', SUPABASE_SERVICE_ROLE_KEY: 'te
 const originalDeno = globalThis.Deno;
 
 // A tiny Supabase: Discord links, the team, vendors. Records every write.
-async function send(t, interaction, { sign = true, tamper = false } = {}) {
+async function send(t, interaction, { sign = true, tamper = false, team: roster } = {}) {
   const writes = [];
   const links = { [ME.discord]: ME.user_id, [TEAMMATE.discord]: TEAMMATE.user_id, [OUTSIDER.discord]: OUTSIDER.user_id };
-  const team = [ME, TEAMMATE].map(({ user_id, name }) => ({ user_id, name }));
+  const team = roster ?? [ME, TEAMMATE].map(({ user_id, name }) => ({ user_id, name }));
   t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
     const url = String(input);
     if (url === 'https://db.example/rest/v1/rpc/user_for_discord') {
@@ -129,7 +129,7 @@ endpointTest('/task refuses a due date that is not a real day', async t => {
   }
 });
 
-test('parseDue reads a month and day as the next such day', { skip: !handler && 'Needs Node with native TypeScript support' }, async () => {
+test('parseDue reads a month and day as the next such day, and refuses a year before 2000', { skip: !handler && 'Needs Node with native TypeScript support' }, async () => {
   const { parseDue } = await import('../netlify/edge-functions/discord-interactions-edge.ts');
   const today = new Date('2026-12-05T12:00:00Z');
   assert.equal(parseDue('Dec 9', today), '2026-12-09');
@@ -139,6 +139,10 @@ test('parseDue reads a month and day as the next such day', { skip: !handler && 
   assert.equal(parseDue('2027-02-28', today), '2027-02-28');
   // Evening of Dec 8 in Pacific time is already Dec 9 in UTC: Dec 8 is still this year's.
   assert.equal(parseDue('Dec 8', new Date('2026-12-09T03:00:00Z')), '2026-12-08');
+  // Evening of Dec 31 in Pacific time is already next year in UTC: Dec 31 is still tonight.
+  assert.equal(parseDue('Dec 31', new Date('2027-01-01T03:00:00Z')), '2026-12-31');
+  // A mistyped year is refused, never saved in another century.
+  assert.equal(parseDue('0099-12-09', today), null);
 });
 
 endpointTest('/idea files an idea with its topic', async t => {
@@ -197,6 +201,14 @@ endpointTest('Add to PRISM ops opens a form prefilled with the message', async t
   assert.ok(fields.due);
 });
 
+endpointTest('the form lists at most 25 owners, with the caller first and picked', async t => {
+  const others = Array.from({ length: 30 }, (_, i) => ({ user_id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Aa ${i}` }));
+  const { reply } = await send(t, messageCommand(ME), { team: [...others, { user_id: ME.user_id, name: ME.name }] });
+  const owners = fieldsOf(reply).owner.options;
+  assert.equal(owners.length, 25);
+  assert.deepEqual(owners[0], { label: ME.name, value: ME.user_id, default: true });
+});
+
 endpointTest('Add to PRISM ops shows no form to someone off the team', async t => {
   const { reply } = await send(t, messageCommand(OUTSIDER));
   assert.equal(reply.type, 4);
@@ -249,4 +261,7 @@ endpointTest('a long first line is cut to a 200-character title', async t => {
   const { writes } = await send(t, submit(ME, { kind: 'idea', text: 'x'.repeat(250) }));
   assert.equal(writes[0].row.title, `${'x'.repeat(199)}…`);
   assert.equal(writes[0].row.notes, 'x'.repeat(250));
+  // An emoji at the cut stays whole: half of one is text the database refuses.
+  const emoji = await send(t, submit(ME, { kind: 'idea', text: `${'x'.repeat(198)}😀tail` }));
+  assert.equal(emoji.writes[0].row.title, `${'x'.repeat(198)}😀…`);
 });

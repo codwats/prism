@@ -117,7 +117,8 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 // '2026-12-09', or 'Dec 9' / 'December 9': this year, or next if that day has
 // passed. "Passed" means before yesterday in UTC, so a day typed in the evening
-// in the Americas (already tomorrow in UTC) stays this year. Null when not a real date.
+// in the Americas (already tomorrow in UTC, even next year) stays this year.
+// Null when not a real date, or a year before 2000 (a typo).
 export function parseDue(text: unknown, today = new Date()): string | null {
   const s = String(text ?? '').trim().toLowerCase();
   let y, m, d;
@@ -125,9 +126,11 @@ export function parseDue(text: unknown, today = new Date()): string | null {
   const dayMatch = /^([a-z]{3})[a-z]*\.? (\d{1,2})$/.exec(s);
   if (isoMatch) [y, m, d] = isoMatch.slice(1).map(Number);
   else if (dayMatch && MONTHS.includes(dayMatch[1])) {
-    [y, m, d] = [today.getUTCFullYear(), MONTHS.indexOf(dayMatch[1]) + 1, Number(dayMatch[2])];
-    if (iso(new Date(Date.UTC(y, m - 1, d))) < iso(new Date(today.getTime() - 864e5))) y += 1;
+    const yesterday = new Date(today.getTime() - 864e5);
+    [y, m, d] = [yesterday.getUTCFullYear(), MONTHS.indexOf(dayMatch[1]) + 1, Number(dayMatch[2])];
+    if (iso(new Date(Date.UTC(y, m - 1, d))) < iso(yesterday)) y += 1;
   } else return null;
+  if (y < 2000) return null;
   const date = new Date(Date.UTC(y, m - 1, d));
   return date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? iso(date) : null;
 }
@@ -184,6 +187,8 @@ async function captureForm(db: Db, member: Member, interaction: any) {
   const content = String(message?.content ?? '').slice(0, 4000);
   const place = `${interaction.guild_id ?? '@me'}:${message?.channel_id ?? interaction.channel_id}:${interaction.data.target_id}`;
   // shortcut: a select holds 25 options, so vendors past the 23rd are left off; give the form a vendor field when there are more.
+  // A select holds 25 options too: the caller goes first, so they can always pick themselves.
+  const owners = [member, ...team.filter((m: Member) => m.user_id !== member.user_id)].slice(0, 25);
   const kinds = [{ label: 'Task', value: 'task' }, { label: 'Idea', value: 'idea' },
     ...vendorList.map(v => ({ label: `Note on ${v.name}`.slice(0, 100), value: `vendor:${v.id}` }))].slice(0, 25);
   return Response.json({ type: 9, data: {
@@ -193,7 +198,7 @@ async function captureForm(db: Db, member: Member, interaction: any) {
       { type: 10, content: `Saved with a link to the message: ${messageLink(place)}` },
       label('File as', null, { type: 3, custom_id: 'kind', options: kinds }),
       label('Text', 'The first line is the title', { type: 4, custom_id: 'text', style: 2, max_length: 4000, ...(content && { value: content }) }),
-      label('Owner', 'Tasks only', { type: 3, custom_id: 'owner', options: team.map((m: Member) =>
+      label('Owner', 'Tasks only', { type: 3, custom_id: 'owner', options: owners.map((m: Member) =>
         ({ label: m.name, value: m.user_id, ...(m.user_id === member.user_id && { default: true }) })) }),
       label('Due date', 'Tasks only, like 2026-12-09 or Dec 9', { type: 4, custom_id: 'due', style: 1, max_length: 20, required: false }),
     ],
@@ -203,7 +208,9 @@ async function captureForm(db: Db, member: Member, interaction: any) {
 // The first line, cut to the 200 characters a title holds; the whole text as notes when it says more.
 function titleAndNotes(text: string) {
   const first = text.split('\n').find(line => line.trim())?.trim() ?? '';
-  const title = first.length > 200 ? `${first.slice(0, 199)}…` : first;
+  // Whole characters, as the database counts them: half an emoji is text it refuses.
+  const chars = Array.from(first);
+  const title = chars.length > 200 ? `${chars.slice(0, 199).join('')}…` : first;
   return { title, notes: text === title ? undefined : text };
 }
 

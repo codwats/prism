@@ -11,7 +11,7 @@ const CHANNEL = '200000000000000001';
 const due = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10); // past due whatever the day
 const lateTask = { id: 'aaaaaaaa-0000-4000-8000-000000000001', kind: 'task', title: 'Sample task', owner: ANA.user_id, due, status: 'open' };
 
-async function run(t, { discordStatus = 200 } = {}) {
+async function run(t, { discordStatus = 200, items = [lateTask] } = {}) {
   const env = {
     SUPABASE_URL: 'https://db.example', SUPABASE_SERVICE_ROLE_KEY: 'test-service-key',
     DISCORD_BOT_TOKEN: 'test-bot-token', DISCORD_DIGEST_CHANNEL_ID: CHANNEL
@@ -25,7 +25,11 @@ async function run(t, { discordStatus = 200 } = {}) {
   t.mock.method(console, 'error', () => {});
   t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
     const url = String(input);
-    if (url.startsWith('https://db.example/rest/v1/ops_items?')) return Response.json([lateTask]);
+    if (url.startsWith('https://db.example/rest/v1/ops_items?')) {
+      // Like PostgREST: the status filter asked for, then at most 1000 rows.
+      const openOnly = new URL(url).searchParams.get('status') === 'eq.open';
+      return Response.json(items.filter(i => !openOnly || i.status === 'open').slice(0, 1000));
+    }
     if (url.startsWith('https://db.example/rest/v1/contacts?')) return Response.json([]);
     if (url.startsWith('https://db.example/rest/v1/contact_notes?')) return Response.json([]);
     if (url.startsWith('https://db.example/rest/v1/team_members?')) return Response.json([ANA]);
@@ -53,4 +57,10 @@ digestTest('the Monday digest is one post in the team channel, pinging no one', 
 digestTest('a channel the bot cannot post in is reported as a failed run', async t => {
   const { status } = await run(t, { discordStatus: 403 });
   assert.equal(status, 502);
+});
+
+digestTest('done tasks piling up never crowd an open one out of the digest', async t => {
+  const done = Array.from({ length: 1000 }, (_, i) => ({ ...lateTask, id: `done-${i}`, status: 'done' }));
+  const { posts } = await run(t, { items: [...done, lateTask] });
+  assert.equal(posts.length, 1);
 });
