@@ -8,7 +8,7 @@ Helps MTG players who share cards across decks mark sleeves with colored stripes
 - **Billing, Membership, entitlement** (`billing.js`, `stripe-*-edge.ts`, `founders`/`subscriptions`/`app_config`, `isEntitled()`) → `docs/agents/billing.md`
 - **Deck export / `sourceUrl`** (`deck-export.js`, Copy for Moxfield/Archidekt) → `docs/agents/deck-export.md`
 - **Gallery** (`gallery.html`, `js/gallery.js`, `gallery_*` tables/RPCs, `gallery-artist`/`gallery-notify`/`commission` edge functions) → `docs/agents/gallery.md`
-- **Team ops** (`ops.html`, `js/ops.js`, `team_members`/`is_team()`, `ops_items`/`ops_comments`/`contacts`/`contact_notes`) → `docs/agents/ops.md`
+- **Team ops** (`ops.html`, `js/ops.js`, `team_members`/`is_team()`, `ops_items`/`ops_comments`/`contacts`/`contact_notes`, Discord app `discord-interactions-edge.ts`/`netlify/functions/ops-digest.mts`) → `docs/agents/ops.md`
 - **Token pack** (`tokens.js`, `features/token-pack.js`, `getTokenTypes`/`searchTokens`, `tokenChoices`/`token_choices`) → `docs/agents/token-pack.md`
 - **Domain terms** → `CONTEXT.md`; product policy → `PRODUCT.md`; decisions → `docs/adr/`
 - **Reviewing a diff** → `CODING_STANDARDS.md` (judgement calls; mechanical rules are in lint and `tests/schema-rules.test.js`)
@@ -28,7 +28,7 @@ New domain facts go in the matching `docs/agents/*.md`, not here.
 
 ## Layout notes
 
-`js/core/` shared helpers, `js/features/` build.html modules, `js/modules/` business logic shared across pages, `netlify/edge-functions/` Deno proxies + Stripe/gallery endpoints. Non-obvious pages:
+`js/core/` shared helpers, `js/features/` build.html modules, `js/modules/` business logic shared across pages, `netlify/edge-functions/` Deno proxies + Stripe/gallery/Discord endpoints, `netlify/functions/` scheduled functions (ops digest). Non-obvious pages:
 
 - `mpc-stripes.html`, `swap-planner.html`, `compare-prisms.html` (#446) — paid Extras, Members-only via `initExtraGate()` in membership.js (soft gate, ADR 0003). Swap Planner's `initExtraGate(onTool)` starts Scryfall/tag fetches for Members only.
 - `swap-planner.js`: search → `rankComparables` → rows; "Other swaps" costs fill in after render (`applySwap` per deck); confirm dialog previews and applies through same `applySwap` call, then `savePrism`. `oracle-tags.js` builds 51 pinned Tagger jobs + land families from Oracle Tags bulk file, IndexedDB, daily.

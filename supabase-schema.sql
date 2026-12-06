@@ -2260,3 +2260,27 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) FROM anon;
   GRANT EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) TO authenticated;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Discord ids of the team for the Monday digest (#558)
+-- ============================================
+-- The weekly digest DMs each team member on Discord. Members with no Discord
+-- identity are left out. Service role only, like user_for_discord. Safe to
+-- re-run (CREATE OR REPLACE).
+BEGIN;
+  CREATE OR REPLACE FUNCTION team_discord_ids()
+    RETURNS TABLE (user_id UUID, discord_id TEXT)
+    LANGUAGE sql
+    STABLE
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+    SELECT t.user_id, i.provider_id FROM team_members t
+    JOIN auth.identities i ON i.user_id = t.user_id AND i.provider = 'discord';
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION team_discord_ids() FROM public;
+  REVOKE EXECUTE ON FUNCTION team_discord_ids() FROM anon;
+  REVOKE EXECUTE ON FUNCTION team_discord_ids() FROM authenticated;
+  GRANT EXECUTE ON FUNCTION team_discord_ids() TO service_role;
+COMMIT;
