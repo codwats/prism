@@ -40,6 +40,8 @@ async function send(t, interaction, { sign = true, tamper = false } = {}) {
     }
     throw new Error(`Unexpected request: ${url}`);
   });
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
   globalThis.Deno = { env: { get: key => env[key] } };
   t.after(() => { globalThis.Deno = originalDeno; });
 

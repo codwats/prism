@@ -37,9 +37,12 @@ export default async function handler(request: Request): Promise<Response> {
   }
   const body = await request.text();
   if (!await verified(request, body, Deno.env.get('DISCORD_PUBLIC_KEY') as string)) {
+    // Discord also sends bad signatures on purpose, to check this answer.
+    console.warn(`Discord interactions: signature did not verify (signature header ${request.headers.has('x-signature-ed25519') ? 'present' : 'missing'})`);
     return new Response('invalid request signature', { status: 401 });
   }
   const interaction = JSON.parse(body);
+  console.log(`Discord interaction: type ${interaction.type}${interaction.data?.name ? `, ${interaction.data.name}` : ''}`);
   if (interaction.type === 1) return Response.json({ type: 1 });
 
   const db = supabase(Deno.env.get('SUPABASE_URL') as string, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') as string);
