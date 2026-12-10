@@ -2260,3 +2260,136 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) FROM anon;
   GRANT EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) TO authenticated;
 COMMIT;
+-- ============================================
+-- MIGRATION: Backer claim codes
+-- ============================================
+-- The backer survey never asked for a PRISM email, so the email match above
+-- only works for a backer who signs up with their Kickstarter email. Claim
+-- codes are the other way in, redeemed on any signed-in account (a different
+-- email, or a gift). A backer can hold several codes (seats), one Founder grant
+-- each, for tiers that include more than one lifetime Membership. Seat 1 is the
+-- backer's own and is tied to their allowlist email: the email match and the
+-- seat 1 code consume each other, so it grants once either way. Only the
+-- SHA-256 of a code is stored. Rows are loaded with scripts/backer-codes.mjs
+-- (runbook: enforcement-cutover.md). Safe to re-run.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS backer_codes (
+    code_hash TEXT PRIMARY KEY,
+    backer_number INTEGER NOT NULL,
+    seat INTEGER NOT NULL CHECK (seat >= 1),
+    email TEXT REFERENCES backer_allowlist(email),
+    claimed_at TIMESTAMPTZ,
+    claimed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    UNIQUE (backer_number, seat),
+    CHECK ((seat = 1) = (email IS NOT NULL))
+  );
+  ALTER TABLE backer_codes ENABLE ROW LEVEL SECURITY;
+  -- Zero policies, like backer_allowlist.
+
+  -- Failed redemptions per account, for the rate limit. Zero policies.
+  CREATE TABLE IF NOT EXISTS backer_code_attempts (
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    attempted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS backer_code_attempts_user_time
+    ON backer_code_attempts (user_id, attempted_at);
+  ALTER TABLE backer_code_attempts ENABLE ROW LEVEL SECURITY;
+
+  -- Same as #240, plus: an email claim also uses up that backer's seat 1 code.
+  -- Lock order everywhere is allowlist row, then code row.
+  CREATE OR REPLACE FUNCTION claim_backer_membership()
+    RETURNS BOOLEAN
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    caller_id UUID := auth.uid();
+    claimed_email TEXT;
+  BEGIN
+    UPDATE backer_allowlist
+    SET claimed_at = now(), claimed_by = caller_id
+    WHERE email = (
+      SELECT lower(btrim(u.email)) FROM auth.users u
+      WHERE u.id = caller_id AND u.email_confirmed_at IS NOT NULL
+    ) AND claimed_at IS NULL
+    RETURNING email INTO claimed_email;
+
+    IF NOT FOUND THEN RETURN false; END IF;
+
+    UPDATE backer_codes SET claimed_at = now(), claimed_by = caller_id
+    WHERE email = claimed_email AND claimed_at IS NULL;
+    INSERT INTO founders (user_id) VALUES (caller_id)
+    ON CONFLICT (user_id) DO NOTHING;
+    RETURN true;
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION claim_backer_membership() FROM public;
+  REVOKE EXECUTE ON FUNCTION claim_backer_membership() FROM anon;
+  GRANT EXECUTE ON FUNCTION claim_backer_membership() TO authenticated;
+
+  -- Returns 'claimed', 'already_founder' (code left unused, so it can be gifted),
+  -- 'used', 'invalid' or 'rate_limited'. Must match normalizeClaimCode in
+  -- scripts/backer-codes.mjs: drop separators and the PRISM prefix, read O as 0
+  -- and I or L as 1.
+  CREATE OR REPLACE FUNCTION redeem_backer_code(p_code TEXT)
+    RETURNS TEXT
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    caller_id UUID := auth.uid();
+    body TEXT := regexp_replace(upper(coalesce(p_code, '')), '[^0-9A-Z]', '', 'g');
+    hashed TEXT;
+    seat_email TEXT;
+  BEGIN
+    IF caller_id IS NULL THEN RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501'; END IF;
+    IF body LIKE 'PRISM%' THEN body := substr(body, 6); END IF;
+    body := translate(body, 'OIL', '011');
+
+    -- 10 wrong codes an hour per account. A code is 40 random bits, so this
+    -- only has to stop a script, not a patient guesser.
+    IF (SELECT count(*) FROM backer_code_attempts
+        WHERE user_id = caller_id AND attempted_at > now() - interval '1 hour') >= 10 THEN
+      RETURN 'rate_limited';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN
+      RETURN 'already_founder';
+    END IF;
+
+    hashed := encode(sha256(convert_to(body, 'UTF8')), 'hex');
+    SELECT email INTO seat_email FROM backer_codes WHERE code_hash = hashed;
+    IF NOT FOUND THEN
+      DELETE FROM backer_code_attempts
+      WHERE user_id = caller_id AND attempted_at < now() - interval '1 day';
+      INSERT INTO backer_code_attempts (user_id) VALUES (caller_id);
+      RETURN 'invalid';
+    END IF;
+
+    -- Seat 1: take the allowlist row first (same lock order as the email claim).
+    IF seat_email IS NOT NULL THEN
+      UPDATE backer_allowlist SET claimed_at = now(), claimed_by = caller_id
+      WHERE email = seat_email AND claimed_at IS NULL;
+      IF NOT FOUND THEN RETURN 'used'; END IF;
+    END IF;
+
+    UPDATE backer_codes SET claimed_at = now(), claimed_by = caller_id
+    WHERE code_hash = hashed AND claimed_at IS NULL;
+    IF NOT FOUND THEN
+      -- Only reachable for seats 2+; seat 1 was settled by the allowlist lock.
+      IF seat_email IS NOT NULL THEN RAISE EXCEPTION 'seat 1 code and allowlist disagree'; END IF;
+      RETURN 'used';
+    END IF;
+
+    INSERT INTO founders (user_id) VALUES (caller_id) ON CONFLICT (user_id) DO NOTHING;
+    RETURN 'claimed';
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION redeem_backer_code(TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION redeem_backer_code(TEXT) FROM anon;
+  GRANT EXECUTE ON FUNCTION redeem_backer_code(TEXT) TO authenticated;
+COMMIT;
