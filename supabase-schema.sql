@@ -2260,3 +2260,80 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) FROM anon;
   GRANT EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) TO authenticated;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Backer claim codes
+-- ============================================
+-- The backer survey never asked for a PRISM email, so the email match above
+-- only works for a backer who signs up with their Kickstarter email. A claim
+-- code is the other way in: one per backer, mailed to the Kickstarter email,
+-- redeemed on any signed-in account (a different email, or a gift). The code
+-- consumes the same allowlist row the email match does, so a backer grants
+-- once whichever way they come in. Only the SHA-256 of the code is stored.
+-- Rows are loaded with scripts/backer-codes.mjs (runbook: enforcement-cutover.md).
+-- Safe to re-run.
+BEGIN;
+  ALTER TABLE backer_allowlist ADD COLUMN IF NOT EXISTS backer_number INTEGER UNIQUE;
+  ALTER TABLE backer_allowlist ADD COLUMN IF NOT EXISTS code_hash TEXT UNIQUE;
+
+  -- Failed redemptions per account, for the rate limit. Zero policies.
+  CREATE TABLE IF NOT EXISTS backer_code_attempts (
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    attempted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS backer_code_attempts_user_time
+    ON backer_code_attempts (user_id, attempted_at);
+  ALTER TABLE backer_code_attempts ENABLE ROW LEVEL SECURITY;
+
+  -- Returns 'claimed', 'already_founder' (code left unused, so it can be gifted),
+  -- 'used', 'invalid' or 'rate_limited'. Must match normalizeClaimCode in
+  -- scripts/backer-codes.mjs: drop separators and the PRISM prefix, read O as 0
+  -- and I or L as 1.
+  CREATE OR REPLACE FUNCTION redeem_backer_code(p_code TEXT)
+    RETURNS TEXT
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    caller_id UUID := auth.uid();
+    body TEXT := regexp_replace(upper(coalesce(p_code, '')), '[^0-9A-Z]', '', 'g');
+    hashed TEXT;
+  BEGIN
+    IF caller_id IS NULL THEN RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501'; END IF;
+    IF body LIKE 'PRISM%' THEN body := substr(body, 6); END IF;
+    body := translate(body, 'OIL', '011');
+
+    -- 10 wrong codes an hour per account. A code is 40 random bits, so this
+    -- only has to stop a script, not a patient guesser.
+    IF (SELECT count(*) FROM backer_code_attempts
+        WHERE user_id = caller_id AND attempted_at > now() - interval '1 hour') >= 10 THEN
+      RETURN 'rate_limited';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN
+      RETURN 'already_founder';
+    END IF;
+
+    hashed := encode(sha256(convert_to(body, 'UTF8')), 'hex');
+    -- Same row lock and recheck as claim_backer_membership.
+    UPDATE backer_allowlist SET claimed_at = now(), claimed_by = caller_id
+    WHERE code_hash = hashed AND claimed_at IS NULL;
+    IF FOUND THEN
+      INSERT INTO founders (user_id) VALUES (caller_id) ON CONFLICT (user_id) DO NOTHING;
+      RETURN 'claimed';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM backer_allowlist WHERE code_hash = hashed) THEN RETURN 'used'; END IF;
+
+    DELETE FROM backer_code_attempts
+    WHERE user_id = caller_id AND attempted_at < now() - interval '1 day';
+    INSERT INTO backer_code_attempts (user_id) VALUES (caller_id);
+    RETURN 'invalid';
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION redeem_backer_code(TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION redeem_backer_code(TEXT) FROM anon;
+  GRANT EXECUTE ON FUNCTION redeem_backer_code(TEXT) TO authenticated;
+COMMIT;

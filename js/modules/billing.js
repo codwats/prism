@@ -113,6 +113,18 @@ export function clearEntitlementCache() {
 }
 
 /**
+ * Redeem a Kickstarter backer claim code on the signed-in account. Resolves to
+ * the RPC's status: 'claimed', 'already_founder', 'used', 'invalid' or
+ * 'rate_limited'. Throws when the RPC can't be reached.
+ */
+export async function redeemBackerCode(code) {
+  const { data, error } = await getSupabase().rpc('redeem_backer_code', { p_code: code });
+  if (error) throw error;
+  if (data === 'claimed') clearEntitlementCache();
+  return data;
+}
+
+/**
  * Open Stripe's hosted billing portal (update card, switch period, cancel).
  * Throws with a user-facing message on failure.
  */

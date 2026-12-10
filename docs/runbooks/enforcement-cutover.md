@@ -302,6 +302,64 @@ SELECT has_function_privilege('authenticated', 'public.claim_backer_membership()
        (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'backer_allowlist') AS policies;
 ```
 
+### Backer claim codes
+
+The survey shipped without the PRISM email field, so the email match only
+works for a backer who signs up with their Kickstarter email. Every backer
+also gets a claim code (`PRISM-XXXX-XXXX`), mailed to their Kickstarter email
+and redeemed on profile.html by any signed-in account: a different email, or
+someone the backer gifts it to. Code and email match consume the same
+`backer_allowlist` row, so a backer grants once either way. Apply the
+**Backer claim codes** migration first.
+
+1. Make a secret once with `openssl rand -hex 32` and keep it in the password
+   manager. Codes are derived from it and the backer number, so the same
+   secret always gives the same codes.
+2. Download the backer report CSV from Kickstarter. Run, with an output folder
+   **outside the repo** (both files hold backer emails):
+
+   ```sh
+   BACKER_CODE_SECRET=... node scripts/backer-codes.mjs ~/Downloads/backers.csv ~/prism-codes
+   ```
+
+   It prints the count per reward title. If a tier carries no Membership, run
+   again with one `--tier "Reward title"` per tier that does.
+3. Paste `claim-codes.sql` into the SQL editor and run it. Re-running is safe.
+   Check that `with_code` matches the script's count.
+4. Mail-merge `claim-codes.csv` to the Kickstarter emails. Link each code as
+   `https://prismmtg.com/profile.html#claim=PRISM-XXXX-XXXX`: the page fills
+   the code in, and a hash never reaches a server or analytics.
+
+Redeeming is rate limited to 10 wrong codes an hour per account. A Founder who
+enters a code gets "already a Founder" and the code stays unused, so it can
+still be gifted.
+
+**Email changes** need nothing extra: Membership is the `founders` row, keyed
+by user id. Profile's Change email sends a confirmation link first. Keep
+**Secure email change** on in Supabase Auth settings, so the old address
+confirms too.
+
+**Support: moving a Membership by hand.** For a backer who lost their email,
+or whose code someone else redeemed: verify them with something only the
+backer has (backer number plus pledge amount and date from the Kickstarter
+report), then in the SQL editor:
+
+```sql
+-- Find the row: by backer number, and who holds it.
+SELECT a.email, a.backer_number, a.claimed_at, u.email AS claimed_by_email
+FROM public.backer_allowlist a LEFT JOIN auth.users u ON u.id = a.claimed_by
+WHERE a.backer_number = 0000;
+
+-- Move it to the verified account. Only drop the old founders row when it came
+-- from this backer entry (not an account from before the flip).
+BEGIN;
+  UPDATE public.backer_allowlist SET claimed_by = '<new user id>', claimed_at = now()
+  WHERE backer_number = 0000;
+  INSERT INTO public.founders (user_id) VALUES ('<new user id>') ON CONFLICT DO NOTHING;
+  DELETE FROM public.founders WHERE user_id = '<old user id>';
+COMMIT;
+```
+
 ## Before the flip — any order
 
 1. Create `founders` and `is_entitled()`.

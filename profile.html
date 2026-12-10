@@ -228,6 +228,20 @@
                 </div>
               </div>
             </wa-card>
+            <!-- Backer claim code: hidden for Founders and Patreon members (entitled, no Stripe row) -->
+            <wa-card id="backer-code-card" hidden>
+              <form id="backer-code-form" class="wa-stack wa-gap-s" style="padding-block: var(--wa-space-s);">
+                <div class="wa-stack wa-gap-3xs">
+                  <span style="font-weight: var(--wa-font-weight-semibold);">Kickstarter backer code</span>
+                  <span class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);">Enter the code we sent to your Kickstarter email. It adds your Founder Membership to this account, whatever email you sign in with.</span>
+                </div>
+                <div class="wa-cluster wa-gap-xs wa-align-items-end">
+                  <wa-input id="backer-code" label="Code" placeholder="PRISM-XXXX-XXXX" autocomplete="off" spellcheck="false" required></wa-input>
+                  <wa-button id="btn-redeem-code" type="submit" appearance="outlined">Redeem</wa-button>
+                </div>
+                <div id="backer-code-message" hidden class="wa-caption-m" role="status"></div>
+              </form>
+            </wa-card>
           </section>
 
           <!-- Artist page — only for accounts that own a gallery_artists row (#345) -->
