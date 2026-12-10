@@ -308,9 +308,10 @@ The survey shipped without the PRISM email field, so the email match only
 works for a backer who signs up with their Kickstarter email. Every backer
 also gets a claim code (`PRISM-XXXX-XXXX`), mailed to their Kickstarter email
 and redeemed on profile.html by any signed-in account: a different email, or
-someone the backer gifts it to. Code and email match consume the same
-`backer_allowlist` row, so a backer grants once either way. Apply the
-**Backer claim codes** migration first.
+someone the backer gifts it to. A tier with several lifetime Memberships (a
+playgroup bundle) gets one code per seat. Seat 1 is the backer's own and is
+tied to their email: the email match and the seat 1 code use each other up, so
+it grants once either way. Apply the **Backer claim codes** migration first.
 
 1. Make a secret once with `openssl rand -hex 32` and keep it in the password
    manager. Codes are derived from it and the backer number, so the same
@@ -322,11 +323,16 @@ someone the backer gifts it to. Code and email match consume the same
    BACKER_CODE_SECRET=... node scripts/backer-codes.mjs ~/Downloads/backers.csv ~/prism-codes
    ```
 
-   It prints the count per reward title. If a tier carries no Membership, run
-   again with one `--tier "Reward title"` per tier that does.
-3. Paste `claim-codes.sql` into the SQL editor and run it. Re-running is safe.
-   Check that `with_code` matches the script's count.
-4. Mail-merge `claim-codes.csv` to the Kickstarter emails. Link each code as
+   It prints the backer count per reward title and seat count. If a tier
+   carries no Membership, run again with one `--tier "Reward title"` per tier
+   that does. For a tier with more than one lifetime Membership, add
+   `--seats "Reward title=4"`. For one-off counts, add a `Seats` column to the
+   CSV; it wins over `--seats` for its row.
+3. Paste `claim-codes.sql` into the SQL editor and run it. Re-running is safe,
+   and raising a backer's seats later adds only the new codes (lowering them
+   does not remove any). Check that `codes` matches the script's count.
+4. Mail-merge `claim-codes.csv` to the Kickstarter emails: `own_code` is the
+   backer's, `bundle_codes` (space separated) are for their group. Link each code as
    `https://prismmtg.com/profile.html#claim=PRISM-XXXX-XXXX`: the page fills
    the code in, and a hash never reaches a server or analytics.
 
@@ -345,16 +351,19 @@ backer has (backer number plus pledge amount and date from the Kickstarter
 report), then in the SQL editor:
 
 ```sql
--- Find the row: by backer number, and who holds it.
-SELECT a.email, a.backer_number, a.claimed_at, u.email AS claimed_by_email
-FROM public.backer_allowlist a LEFT JOIN auth.users u ON u.id = a.claimed_by
-WHERE a.backer_number = 0000;
+-- Find the backer's seats, and who holds each.
+SELECT c.seat, c.email, c.claimed_at, u.email AS claimed_by_email, c.claimed_by
+FROM public.backer_codes c LEFT JOIN auth.users u ON u.id = c.claimed_by
+WHERE c.backer_number = 0000 ORDER BY c.seat;
 
--- Move it to the verified account. Only drop the old founders row when it came
--- from this backer entry (not an account from before the flip).
+-- Move one seat to the verified account. For seat 1, move the allowlist row
+-- too. Only drop the old founders row when it came from this seat (not an
+-- account from before the flip, and not another seat it also holds).
 BEGIN;
+  UPDATE public.backer_codes SET claimed_by = '<new user id>', claimed_at = now()
+  WHERE backer_number = 0000 AND seat = 1;
   UPDATE public.backer_allowlist SET claimed_by = '<new user id>', claimed_at = now()
-  WHERE backer_number = 0000;
+  WHERE email = (SELECT email FROM public.backer_codes WHERE backer_number = 0000 AND seat = 1);
   INSERT INTO public.founders (user_id) VALUES ('<new user id>') ON CONFLICT DO NOTHING;
   DELETE FROM public.founders WHERE user_id = '<old user id>';
 COMMIT;

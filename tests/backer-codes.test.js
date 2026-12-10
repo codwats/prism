@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { parseCsv, normalizeClaimCode, claimCode, codeHash, buildBackers, toSql } from '../scripts/backer-codes.mjs';
+import { parseCsv, normalizeClaimCode, claimCode, codeHash, buildBackers, seatCodes, toSql } from '../scripts/backer-codes.mjs';
 
 const SECRET = 'x'.repeat(32);
 
@@ -10,6 +10,7 @@ test('a code is stable per backer, readable, and differs between backers', () =>
   assert.match(code, /^PRISM-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
   assert.equal(claimCode(SECRET, 42), code);
   assert.notEqual(claimCode(SECRET, 43), code);
+  assert.notEqual(claimCode(SECRET, 42, 2), code, 'each seat gets its own code');
   assert.notEqual(claimCode('y'.repeat(32), 42), code);
 });
 
@@ -37,8 +38,19 @@ test('the report parses quoted fields, dedupes emails and filters tiers', () => 
   assert.throws(() => buildBackers([['Name'], ['a']]), /No column named backer number/);
 });
 
-test('the SQL escapes quotes and stores only hashes', () => {
-  const sql = toSql([{ number: 7, email: "o'neil@example.invalid", tier: 'Lifetime' }], SECRET);
-  assert.match(sql, /'o''neil@example\.invalid', 7, '[0-9a-f]{64}'/);
+test('seats come from the Seats column, then the tier, then 1', () => {
+  const rows = parseCsv('Backer Number,Email,Reward Title,Seats\n'
+    + '1,a@example.invalid,Playgroup bundle,\n2,b@example.invalid,Playgroup bundle,6\n3,c@example.invalid,Solo,\n4,d@example.invalid,Solo,0\n');
+  const { backers, skipped } = buildBackers(rows, [], { 'Playgroup bundle': 4 });
+  assert.deepEqual(backers.map(b => b.seats), [4, 6, 1]);
+  assert.equal(skipped.length, 1, 'zero seats is a bad row');
+  assert.equal(new Set(seatCodes(SECRET, backers[0])).size, 4);
+});
+
+test('the SQL escapes quotes, ties only seat 1 to the email, and stores only hashes', () => {
+  const sql = toSql([{ number: 7, email: "o'neil@example.invalid", tier: 'Lifetime', seats: 2 }], SECRET);
+  assert.match(sql, /\('o''neil@example\.invalid'\)/);
+  assert.match(sql, /'[0-9a-f]{64}', 7, 1, 'o''neil@example\.invalid'/);
+  assert.match(sql, /'[0-9a-f]{64}', 7, 2, NULL/);
   assert.ok(!sql.includes(claimCode(SECRET, 7)));
 });
