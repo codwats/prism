@@ -1052,6 +1052,31 @@ wa-page[view='desktop'] [data-toggle-nav] {
   flex-wrap: nowrap;
 }
 
+/* Commander art crop behind the deck row (wa-ambiance). Text keeps theme colors, so contrast holds. */
+.deck-ambiance {
+  display: block;
+  position: relative;
+  overflow: hidden;
+}
+/* Absolute so the art never sets the row's height */
+.deck-art {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: min(45%, 22rem);
+  block-size: 100%;
+  object-fit: cover;
+  mask-image: linear-gradient(to right, transparent, #000 70%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--wa-transition-slow);
+}
+.deck-ambiance:state(loaded) .deck-art { opacity: 0.35; }
+.deck-ambiance:state(loaded) .deck-card-inner {
+  position: relative;
+  background: linear-gradient(to right, color-mix(in oklab, var(--ambiance-accent) 16%, transparent), transparent 70%);
+}
+
 @media (max-width: 640px) {
   #btn-open-add-deck { flex: 1; }
 }

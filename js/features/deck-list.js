@@ -48,7 +48,7 @@ import { trackEvent } from "../modules/supabase-client.js";
 import { openMembershipDrawer } from "../modules/membership.js";
 import { openDeckExportDialog } from "../modules/deck-export-panel.js";
 import { deckSourceSite } from "../modules/deck-source.js";
-import { canonicalizeCards } from "../modules/scryfall.js";
+import { canonicalizeCards, fetchCard } from "../modules/scryfall.js";
 import {
   initColorSwatches,
   resetDeckForm,
@@ -793,7 +793,13 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
   const { count, target, warn } = getDeckCardCount(deck);
   const countTag = `<wa-tag size="s" variant="${warn ? "warning" : "neutral"}">${count}${target ? `/${target}` : ""} cards</wa-tag>`;
 
-  return `
+  // Commander art tints the row via wa-ambiance; src is filled in by applyDeckArt after render
+  const commander = commanderNames(deck)[0];
+  const art = commander ? `<img class="deck-art" crossorigin="anonymous" alt="" data-commander="${escapeHtml(commander)}">` : "";
+  const open = commander ? `<wa-ambiance class="deck-ambiance">${art}` : "";
+  const close = commander ? "</wa-ambiance>" : "";
+
+  return `${open}
     <div class="deck-card-inner ${isInGroup ? "split-child-card" : ""}" data-deck-id="${deck.id}">
       ${deckRowHtml({
         color: deck.color,
@@ -810,8 +816,17 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
           : "",
       })}
       <div class="what-if-container" id="what-if-${deck.id}" style="display: none;"></div>
-    </div>
+    </div>${close}
   `;
+}
+
+// Scryfall's CDN sends CORS headers, so wa-ambiance can read the art crop's pixels
+function applyDeckArt(root) {
+  for (const img of root.querySelectorAll("img.deck-art[data-commander]")) {
+    fetchCard(img.dataset.commander)
+      .then((card) => { if (card?.image_uri) img.src = card.image_uri.replace("/normal/", "/art_crop/"); })
+      .catch(() => {}); // no art: the row keeps its plain look
+  }
 }
 
 export function renderDecksList() {
@@ -898,6 +913,7 @@ export function renderDecksList() {
   });
 
   state.elements.decksList.innerHTML = htmlParts.join("");
+  applyDeckArt(state.elements.decksList);
 
   // Add event listeners
   state.elements.decksList.querySelectorAll(".btn-move-deck").forEach((btn) => {
