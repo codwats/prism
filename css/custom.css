@@ -1072,11 +1072,11 @@ wa-page[view='desktop'] [data-toggle-nav] {
   transition: opacity var(--wa-transition-slow);
 }
 .deck-ambiance:state(loaded) .deck-art { opacity: 0.35; }
-/* Slot, card count and bracket labels take the art's second color */
+/* Slot, card count and bracket labels take the art's accent (its most vivid color) */
 .deck-ambiance:state(loaded) .deck-tag {
-  background-color: var(--ambiance-2);
-  border-color: color-mix(in oklab, var(--ambiance-on-2) 20%, var(--ambiance-2));
-  color: var(--ambiance-on-2);
+  background-color: var(--ambiance-accent);
+  border-color: color-mix(in oklab, var(--ambiance-on-accent) 20%, var(--ambiance-accent));
+  color: var(--ambiance-on-accent);
 }
 .deck-ambiance:state(loaded) :is(.deck-card-inner, .split-group-header) {
   position: relative;
