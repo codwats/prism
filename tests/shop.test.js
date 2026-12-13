@@ -61,3 +61,14 @@ test('no stored id means no cart and no request', async () => {
   assert.equal(await getCart(), null);
   assert.deepEqual(ops, []);
 });
+
+test('a description keeps its formatting tags and loses everything else', async () => {
+  const { safeDescriptionHtml } = await import('../js/modules/shop.js');
+  assert.equal(
+    safeDescriptionHtml('<p>Kit<br>includes:</p><ul><li><strong>1x</strong> Guide</li></ul>'),
+    '<p>Kit<br>includes:</p><ul><li><strong>1x</strong> Guide</li></ul>');
+  assert.equal(safeDescriptionHtml('<script>alert(1)</script>'), '&lt;script&gt;alert(1)&lt;/script&gt;');
+  assert.equal(safeDescriptionHtml('<p onclick="x()">Hi</p>'), '&lt;p onclick=&quot;x()&quot;&gt;Hi</p>');
+  assert.equal(safeDescriptionHtml('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;');
+  assert.equal(safeDescriptionHtml('Tom & Jerry'), 'Tom &amp; Jerry');
+});

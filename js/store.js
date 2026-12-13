@@ -1,7 +1,7 @@
 import { initLayout } from './layout.js';
 import { escapeHtml } from './core/utils.js';
 import {
-  listProducts, getProduct, findVariant, formatPrice,
+  listProducts, getProduct, findVariant, formatPrice, safeDescriptionHtml,
   getCart, addToCart, setLineQuantity, removeLine,
 } from './modules/shop.js';
 
@@ -32,12 +32,9 @@ async function renderList() {
         <a href="?p=${encodeURIComponent(p.handle)}" class="wa-link-plain">
           <wa-card>
             ${p.featuredImage ? `<img slot="media" src="${escapeHtml(p.featuredImage.url)}" alt="${escapeHtml(p.featuredImage.altText || p.title)}" />` : ''}
-            <div class="wa-stack">
-              <div class="wa-flank:end wa-align-items-start wa-heading-l">
-                <span>${escapeHtml(p.title)}</span>
-                <span>${formatPrice(p.priceRange.minVariantPrice)}</span>
-              </div>
-              <p class="wa-caption-s">${escapeHtml(p.description)}</p>
+            <div class="wa-flank:end wa-align-items-start wa-heading-l">
+              <span>${escapeHtml(p.title)}</span>
+              <span>${formatPrice(p.priceRange.minVariantPrice)}</span>
             </div>
           </wa-card>
         </a>`).join('')}
@@ -65,16 +62,14 @@ async function renderProduct(productHandle) {
       <div class="wa-grid wa-gap-xl store-detail">
         ${product.images.nodes.length ? `<div class="wa-stack wa-gap-xs">
           ${product.images.nodes.map((img) => `
-            <div class="wa-frame:square wa-border-radius-m">
-              <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.altText || product.title)}" />
-            </div>`).join('')}
+            <img class="wa-border-radius-m" src="${escapeHtml(img.url)}" alt="${escapeHtml(img.altText || product.title)}" />`).join('')}
         </div>` : ''}
         <div class="wa-stack wa-gap-xl">
           <div class="wa-stack wa-gap-xs">
             <h1 class="wa-heading-xl">${escapeHtml(product.title)}</h1>
             <span class="wa-body-xl" id="store-price"></span>
           </div>
-          <p>${escapeHtml(product.description)}</p>
+          <div class="wa-stack wa-gap-s">${safeDescriptionHtml(product.descriptionHtml)}</div>
           ${options.map((opt) => `
             <wa-radio-group label="${escapeHtml(opt.name)}" name="${escapeHtml(opt.name)}" value="${escapeHtml(chosen[opt.name])}" orientation="horizontal">
               ${opt.optionValues.map((v) => `<wa-radio appearance="button" value="${escapeHtml(v.name)}">${escapeHtml(v.name)}</wa-radio>`).join('')}
@@ -140,8 +135,8 @@ function renderCart(cart) {
     return `
       <div class="wa-flank wa-gap-m wa-align-items-start cart-line" data-line="${escapeHtml(line.id)}">
         ${item.image
-          ? `<div class="wa-frame:square wa-border-radius-s"><img src="${escapeHtml(item.image.url)}" alt="${escapeHtml(item.image.altText || item.product.title)}" /></div>`
-          : '<div class="wa-frame:square wa-border-radius-s cart-thumb-empty"><wa-icon name="box"></wa-icon></div>'}
+          ? `<div class="wa-frame:landscape wa-border-radius-s"><img src="${escapeHtml(item.image.url)}" alt="${escapeHtml(item.image.altText || item.product.title)}" /></div>`
+          : '<div class="wa-frame:landscape wa-border-radius-s cart-thumb-empty"><wa-icon name="box"></wa-icon></div>'}
         <div class="wa-stack wa-gap-xs">
           <div class="wa-flank:end wa-align-items-start">
             <a href="store.html?p=${encodeURIComponent(item.product.handle)}">${escapeHtml(item.product.title)}</a>

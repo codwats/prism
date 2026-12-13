@@ -21,7 +21,7 @@ export async function listProducts() {
   const data = await shopQuery(`query Products {
     products(first: 50) {
       nodes {
-        handle title description
+        handle title
         featuredImage { url altText }
         priceRange { minVariantPrice { amount currencyCode } }
       }
@@ -33,7 +33,7 @@ export async function listProducts() {
 export async function getProduct(handle) {
   const data = await shopQuery(`query Product($handle: String!) {
     product(handle: $handle) {
-      title description
+      title descriptionHtml
       images(first: 10) { nodes { url altText } }
       options { name optionValues { name } }
       variants(first: 100) {
@@ -121,6 +121,16 @@ export async function removeLine(lineId) {
 /** Variant whose options equal `chosen` ({ optionName: value }), or undefined. */
 export function findVariant(variants, chosen) {
   return variants.find((v) => v.selectedOptions.every((o) => chosen[o.name] === o.value));
+}
+
+/**
+ * Product descriptionHtml made safe to render: escape everything, then restore only bare
+ * formatting tags. A tag with any attribute stays escaped, so no script, handler or link survives.
+ */
+export function safeDescriptionHtml(html) {
+  return html
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    .replace(/&lt;(\/?)(p|ul|ol|li|strong|em|b|i|br)&gt;/g, '<$1$2>');
 }
 
 export function formatPrice({ amount, currencyCode }) {
