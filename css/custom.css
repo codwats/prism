@@ -1038,6 +1038,17 @@ wa-page[view='desktop'] [data-toggle-nav] {
   border-radius: var(--wa-border-radius-pill);
 }
 
+/* Variants: faint wash of the variant's color into the art, plus a half-height bar for the exact paint.
+   Two classes so it beats the opaque .split-child-card surface further down, which would hide the art. */
+.deck-card-inner.split-child-card {
+  position: relative;
+  background: linear-gradient(to right, color-mix(in oklab, var(--deck-color) 15%, transparent), transparent 75%);
+}
+.split-child-card .deck-row > .deck-color-indicator {
+  align-self: center;
+  height: 50%;
+}
+
 .deck-row-name {
   margin: 0;
   white-space: nowrap;
@@ -1087,7 +1098,7 @@ wa-page[view='desktop'] [data-toggle-nav] {
   border-color: color-mix(in oklab, var(--ambiance-on-accent) 20%, var(--ambiance-accent));
   color: var(--ambiance-on-accent);
 }
-.deck-ambiance:state(loaded) :is(.deck-card-inner, .split-group-header) {
+.deck-ambiance:state(loaded) :is(.deck-card-inner:not(.split-child-card), .split-group-header) {
   position: relative;
   background: linear-gradient(to right, color-mix(in oklab, var(--ambiance-accent) 16%, transparent), transparent 70%);
 }

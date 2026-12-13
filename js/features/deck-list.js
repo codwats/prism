@@ -800,7 +800,7 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
   const countTag = `<wa-tag size="s" ${warn ? 'variant="warning"' : 'class="deck-tag" variant="neutral"'}>${count}${target ? `/${target}` : ""} cards</wa-tag>`;
 
   return withCommanderArt(commanderNames(deck)[0], `
-    <div class="deck-card-inner ${isInGroup ? "split-child-card" : ""}" data-deck-id="${deck.id}">
+    <div class="deck-card-inner ${isInGroup ? "split-child-card" : ""}" data-deck-id="${deck.id}"${isInGroup ? ` style="--deck-color: ${deck.color};"` : ""}>
       ${deckRowHtml({
         color: deck.color,
         nameTag: isInGroup ? "h4" : "h3",
