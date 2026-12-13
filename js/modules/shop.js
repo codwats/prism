@@ -44,17 +44,78 @@ export async function getProduct(handle) {
   return data.product;
 }
 
-/** Creates a one-line cart and returns Shopify's hosted checkout URL. */
-export async function checkoutUrlFor(variantId, quantity) {
-  const data = await shopQuery(`mutation Buy($lines: [CartLineInput!]!) {
-    cartCreate(input: { lines: $lines }) {
-      cart { checkoutUrl }
-      userErrors { message }
+// The cart lives in Shopify; this device keeps only its id, so it survives reloads.
+const CART_KEY = 'prism_cart_id';
+const CART_FIELDS = `
+  id checkoutUrl totalQuantity
+  cost { subtotalAmount { amount currencyCode } }
+  lines(first: 100) {
+    nodes {
+      id quantity
+      cost { totalAmount { amount currencyCode } }
+      merchandise {
+        ... on ProductVariant {
+          id title
+          image { url altText }
+          product { title handle }
+        }
+      }
     }
-  }`, { lines: [{ merchandiseId: variantId, quantity }] });
-  const { cart, userErrors } = data.cartCreate;
+  }`;
+
+/**
+ * Unwraps a cart mutation payload: throws the first user error, else returns the cart.
+ * Warnings ride along on `cart.warnings`: Shopify trims a line to the stock it has and only warns.
+ */
+function cartFrom({ cart, userErrors, warnings }) {
   if (userErrors.length) throw new Error(userErrors[0].message);
-  return cart.checkoutUrl;
+  return { ...cart, warnings: warnings.map((w) => w.message) };
+}
+
+/** This device's cart, or null. Forgets an id Shopify no longer knows (expired or checked out). */
+export async function getCart() {
+  const id = localStorage.getItem(CART_KEY);
+  if (!id) return null;
+  const data = await shopQuery(`query Cart($id: ID!) { cart(id: $id) { ${CART_FIELDS} } }`, { id });
+  if (!data.cart) localStorage.removeItem(CART_KEY);
+  return data.cart;
+}
+
+export async function addToCart(variantId, quantity) {
+  const lines = [{ merchandiseId: variantId, quantity }];
+  const id = localStorage.getItem(CART_KEY);
+  if (id) {
+    try {
+      const data = await shopQuery(`mutation Add($id: ID!, $lines: [CartLineInput!]!) {
+        cartLinesAdd(cartId: $id, lines: $lines) { cart { ${CART_FIELDS} } userErrors { message } warnings { message } }
+      }`, { id, lines });
+      return cartFrom(data.cartLinesAdd);
+    } catch (err) {
+      // An expired or checked-out cart fails the add: getCart forgets it, then start a new cart.
+      // Any other failure (sold out, too many) is the buyer's to see.
+      if (await getCart()) throw err;
+    }
+  }
+  const data = await shopQuery(`mutation Create($lines: [CartLineInput!]!) {
+    cartCreate(input: { lines: $lines }) { cart { ${CART_FIELDS} } userErrors { message } warnings { message } }
+  }`, { lines });
+  const cart = cartFrom(data.cartCreate);
+  localStorage.setItem(CART_KEY, cart.id);
+  return cart;
+}
+
+export async function setLineQuantity(lineId, quantity) {
+  const data = await shopQuery(`mutation Update($id: ID!, $lines: [CartLineUpdateInput!]!) {
+    cartLinesUpdate(cartId: $id, lines: $lines) { cart { ${CART_FIELDS} } userErrors { message } warnings { message } }
+  }`, { id: localStorage.getItem(CART_KEY), lines: [{ id: lineId, quantity }] });
+  return cartFrom(data.cartLinesUpdate);
+}
+
+export async function removeLine(lineId) {
+  const data = await shopQuery(`mutation Remove($id: ID!, $lineIds: [ID!]!) {
+    cartLinesRemove(cartId: $id, lineIds: $lineIds) { cart { ${CART_FIELDS} } userErrors { message } warnings { message } }
+  }`, { id: localStorage.getItem(CART_KEY), lineIds: [lineId] });
+  return cartFrom(data.cartLinesRemove);
 }
 
 /** Variant whose options equal `chosen` ({ optionName: value }), or undefined. */
