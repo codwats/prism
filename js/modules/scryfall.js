@@ -215,20 +215,24 @@ function extractCardData(data) {
   };
 }
 
+// Lookups already queued, so repeat calls for one name (eight variant rows of
+// one commander, a rerender) share a request instead of each taking a 500ms slot.
+const inFlight = new Map();
+
 // Fetch a single card (with caching and rate limiting)
 export function fetchCard(cardName) {
-  return new Promise((resolve, reject) => {
-    // Check cache first
-    const cached = getCachedCard(cardName);
-    if (cached) {
-      resolve(cached);
-      return;
-    }
+  const cached = getCachedCard(cardName);
+  if (cached) return Promise.resolve(cached);
 
-    // Add to queue
-    requestQueue.push({ cardName, resolve, reject });
-    processQueue();
-  });
+  const key = cardName.toLowerCase().trim();
+  if (!inFlight.has(key)) {
+    const request = new Promise((resolve, reject) => {
+      requestQueue.push({ cardName, resolve, reject });
+      processQueue();
+    }).finally(() => inFlight.delete(key)); // settled either way, so a failure can be retried
+    inFlight.set(key, request);
+  }
+  return inFlight.get(key);
 }
 
 // Prefetch multiple cards (for batch loading)
