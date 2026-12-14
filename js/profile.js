@@ -279,12 +279,16 @@ function setupEventListeners() {
 
   // Backer claim code. The emailed link carries the code in the hash, which
   // never reaches a server or analytics; prefill it and drop it from the URL.
+  // sessionStorage keeps it across a Discord sign-in redirect in this tab.
   if (elements.backerCodeForm) {
     const linked = new URLSearchParams(location.hash.slice(1)).get('claim');
-    if (linked && elements.backerCode) {
-      elements.backerCode.value = linked;
+    if (linked) {
+      try { sessionStorage.setItem(CLAIM_CODE_KEY, linked); } catch { /* prefill still works this load */ }
       history.replaceState(null, '', location.pathname + location.search);
     }
+    let pending = linked;
+    try { pending ??= sessionStorage.getItem(CLAIM_CODE_KEY); } catch { /* no storage, no carry-over */ }
+    if (pending && elements.backerCode) elements.backerCode.value = pending;
     elements.backerCodeForm.addEventListener('submit', handleRedeemCode);
   }
 
@@ -502,9 +506,11 @@ async function renderSubscriptionSection() {
   if (elements.backerCodeCard) elements.backerCodeCard.hidden = active && !subscription;
 }
 
+const CLAIM_CODE_KEY = 'prism_claim_code';
+
 const REDEEM_MESSAGES = {
-  claimed: ['success', 'Your Founder Membership is on this account now.'],
-  already_founder: ['neutral', 'This account is already a Founder, so the code is still unused. You can give it to someone else.'],
+  claimed: ['success', 'Your lifetime Membership is on this account now.'],
+  already_founder: ['neutral', 'This account is already a Founder, so the code was not used. You can give it to someone else.'],
   used: ['danger', 'That code has already been redeemed. If that was not you, email prismmtg@gmail.com with your backer number.'],
   invalid: ['danger', 'That code does not match. Check it against the email and try again.'],
   rate_limited: ['danger', 'Too many tries. Wait an hour, then try again.'],
@@ -512,17 +518,18 @@ const REDEEM_MESSAGES = {
 
 async function handleRedeemCode(e) {
   e.preventDefault();
-  const code = elements.backerCode?.value?.trim();
+  const input = elements.backerCode;
+  const code = (input?.value || input?.shadowRoot?.querySelector('input')?.value || '').trim();
   if (!code) return;
+  try { sessionStorage.removeItem(CLAIM_CODE_KEY); } catch { /* nothing to clear */ }
   const message = elements.backerCodeMessage;
   if (message) message.hidden = true;
   if (elements.btnRedeemCode) elements.btnRedeemCode.loading = true;
   let tone, text;
   try {
-    const hadStripeRow = !!(await getSubscription());
     [tone, text] = REDEEM_MESSAGES[await redeemBackerCode(code)] ?? REDEEM_MESSAGES.invalid;
     if (tone === 'success') {
-      if (hadStripeRow) text += ' Cancel your paid Membership in Manage billing so you are not charged again.';
+      if (await getSubscription()) text += ' Cancel your paid Membership in Manage billing so you are not charged again.';
       if (elements.backerCode) elements.backerCode.value = '';
       await renderSubscriptionSection();
     }

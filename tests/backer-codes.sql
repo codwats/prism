@@ -68,6 +68,7 @@ END $$;
 SELECT set_config('request.jwt.claim.sub', '25000000-0000-0000-0000-000000000003', true);
 DO $$ BEGIN
   ASSERT public.redeem_backer_code('PRISM-WXYZ-6789') = 'already_founder';
+  ASSERT public.redeem_backer_code('PRISM-0000-0000') = 'invalid', 'a Founder''s wrong code is invalid, not already_founder';
   ASSERT NOT public.claim_backer_membership(), 'a Founder signing in must not use up their own seat 1';
 END $$;
 SELECT set_config('request.jwt.claim.sub', '25000000-0000-0000-0000-000000000009', true);

@@ -2362,10 +2362,6 @@ BEGIN;
       RETURN 'rate_limited';
     END IF;
 
-    IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN
-      RETURN 'already_founder';
-    END IF;
-
     hashed := encode(sha256(convert_to(body, 'UTF8')), 'hex');
     SELECT email INTO seat_email FROM backer_codes WHERE code_hash = hashed;
     IF NOT FOUND THEN
@@ -2373,6 +2369,11 @@ BEGIN;
       WHERE user_id = caller_id AND attempted_at < now() - interval '1 day';
       INSERT INTO backer_code_attempts (user_id) VALUES (caller_id);
       RETURN 'invalid';
+    END IF;
+
+    -- After the lookup, so already_founder only ever names a real code.
+    IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN
+      RETURN 'already_founder';
     END IF;
 
     -- Seat 1: take the allowlist row first (same lock order as the email claim).
