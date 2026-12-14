@@ -78,9 +78,12 @@ function saveCache(cache) {
 // whole cache, so the queue saves once when it drains instead of per card (#282).
 let pendingCards = {};
 
+// One key rule for the card cache and the in-flight map, so they never disagree
+const cacheKey = (cardName) => cardName.toLowerCase().trim();
+
 // Get cached card if still fresh
 function getCachedCard(cardName) {
-  const normalizedName = cardName.toLowerCase().trim();
+  const normalizedName = cacheKey(cardName);
   const entry = pendingCards[normalizedName] || loadCache()[normalizedName];
 
   if (entry && Date.now() - entry.cached_at < CACHE_TTL) {
@@ -92,7 +95,7 @@ function getCachedCard(cardName) {
 
 // Cache a card (in memory until flushCards)
 function cacheCard(cardName, data) {
-  pendingCards[cardName.toLowerCase().trim()] = {
+  pendingCards[cacheKey(cardName)] = {
     ...data,
     cached_at: Date.now(),
   };
@@ -180,7 +183,7 @@ async function processQueue() {
         cacheCard(cardName, result);
         // Also cache under Oracle name if different (e.g. front-face lookup → full DFC name).
         // Not a token's: "Treasure" must never answer a card lookup.
-        if (!isTokenImageName(cardName) && result.name && result.name.toLowerCase().trim() !== cardName.toLowerCase().trim()) {
+        if (!isTokenImageName(cardName) && result.name && cacheKey(result.name) !== cacheKey(cardName)) {
           cacheCard(result.name, result);
         }
       }
@@ -215,20 +218,24 @@ function extractCardData(data) {
   };
 }
 
+// Lookups already queued, so repeat calls for one name (eight variant rows of
+// one commander, a rerender) share a request instead of each taking a 500ms slot.
+const inFlightByName = new Map();
+
 // Fetch a single card (with caching and rate limiting)
 export function fetchCard(cardName) {
-  return new Promise((resolve, reject) => {
-    // Check cache first
-    const cached = getCachedCard(cardName);
-    if (cached) {
-      resolve(cached);
-      return;
-    }
+  const cached = getCachedCard(cardName);
+  if (cached) return Promise.resolve(cached);
 
-    // Add to queue
-    requestQueue.push({ cardName, resolve, reject });
-    processQueue();
-  });
+  const key = cacheKey(cardName);
+  if (!inFlightByName.has(key)) {
+    const request = new Promise((resolve, reject) => {
+      requestQueue.push({ cardName, resolve, reject });
+      processQueue();
+    }).finally(() => inFlightByName.delete(key)); // settled either way, so a failure can be retried
+    inFlightByName.set(key, request);
+  }
+  return inFlightByName.get(key);
 }
 
 // Prefetch multiple cards (for batch loading)

@@ -48,7 +48,7 @@ import { trackEvent } from "../modules/supabase-client.js";
 import { openMembershipDrawer } from "../modules/membership.js";
 import { openDeckExportDialog } from "../modules/deck-export-panel.js";
 import { deckSourceSite } from "../modules/deck-source.js";
-import { canonicalizeCards } from "../modules/scryfall.js";
+import { canonicalizeCards, fetchCard } from "../modules/scryfall.js";
 import {
   initColorSwatches,
   resetDeckForm,
@@ -768,7 +768,7 @@ function deckMetaLine(deck, processedCards) {
   return [commanderNames(deck).join(' / '), counts].filter(Boolean).join(' • ');
 }
 
-// One flat list row (#451 follow-up): swatch, name and actions on the first
+// One flat list row (#451 follow-up): color bar, name and actions on the first
 // line at every width; slot and bracket tags and the meta line under the name.
 function deckRowHtml({ color, nameTag, nameClass, name, tags, meta, actions }) {
   return `
@@ -783,25 +783,43 @@ function deckRowHtml({ color, nameTag, nameClass, name, tags, meta, actions }) {
       </div>`;
 }
 
+// Art URL and accent per commander from its last wa-load. renderAll rebuilds the
+// list on every mark or edit; with this a rebuilt row paints at once instead of
+// fading in again with neutral labels.
+const loadedArt = new Map();
+
+// Commander art tints the row via wa-ambiance; src is filled in by applyDeckArt after render
+function withCommanderArt(deck, html) {
+  const commander = deck && commanderNames(deck)[0];
+  if (!commander) return html;
+  const art = loadedArt.get(commander);
+  const host = art
+    ? `class="deck-ambiance art-ready" style="--ambiance-accent: ${art.accent}; --ambiance-on-accent: ${art.onAccent};"`
+    : `class="deck-ambiance"`;
+  const src = art ? ` src="${escapeHtml(art.src)}"` : "";
+  return `<wa-ambiance ${host}><img class="deck-art" crossorigin="anonymous" alt="" data-commander="${escapeHtml(commander)}"${src}>${html}</wa-ambiance>`;
+}
+
 export function renderDeckCard(deck, showActions = true, processedCards = null) {
   const isInGroup = !!deck.splitGroupId;
   const isDot = isDotVariant(deck, state.currentPrism);
   const slotTagHtml = isDot
     ? `<wa-tag size="s" variant="brand">Dot variant</wa-tag>`
-    : `<wa-tag size="s" variant="${isInGroup ? "brand" : "neutral"}">${formatSlotLabel(deck.stripePosition)}</wa-tag>`;
+    : `<wa-tag size="s" class="deck-tag" variant="${isInGroup ? "brand" : "neutral"}">${formatSlotLabel(deck.stripePosition)}</wa-tag>`;
 
   const { count, target, warn } = getDeckCardCount(deck);
-  const countTag = `<wa-tag size="s" variant="${warn ? "warning" : "neutral"}">${count}${target ? `/${target}` : ""} cards</wa-tag>`;
+  // A short deck keeps its warning tag, not the art's accent (so no deck-tag class)
+  const countTag = `<wa-tag size="s" ${warn ? 'variant="warning"' : 'class="deck-tag" variant="neutral"'}>${count}${target ? `/${target}` : ""} cards</wa-tag>`;
 
-  return `
-    <div class="deck-card-inner ${isInGroup ? "split-child-card" : ""}" data-deck-id="${deck.id}">
+  return withCommanderArt(deck, `
+    <div class="deck-card-inner ${isInGroup ? "split-child-card" : ""}" data-deck-id="${deck.id}"${isInGroup ? ` style="--deck-color: ${deck.color};"` : ""}>
       ${deckRowHtml({
         color: deck.color,
         nameTag: isInGroup ? "h4" : "h3",
         nameClass: isInGroup ? "wa-heading-s" : "wa-heading-m",
         name: escapeHtml(deck.name),
         // A Constructed deck (no commander, #29) has no bracket to show
-        tags: `${slotTagHtml}${countTag}${isConstructedDeck(deck) ? "" : `<wa-tag size="s" variant="neutral">Bracket ${deck.bracket}</wa-tag>`}`,
+        tags: `${slotTagHtml}${countTag}${isConstructedDeck(deck) ? "" : `<wa-tag size="s" class="deck-tag" variant="neutral">Bracket ${deck.bracket}</wa-tag>`}`,
         meta: escapeHtml(deckMetaLine(deck, processedCards)),
         actions: showActions
           ? `${iconButton("btn-edit-deck", "data-deck-id", deck.id, "Edit deck", `Edit ${escapeHtml(deck.name)}`, "pen-to-square")}
@@ -811,7 +829,22 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
       })}
       <div class="what-if-container" id="what-if-${deck.id}" style="display: none;"></div>
     </div>
-  `;
+  `);
+}
+
+// Scryfall's CDN sends CORS headers, so wa-ambiance can read the art crop's pixels
+function applyDeckArt(root) {
+  for (const ambiance of root.querySelectorAll("wa-ambiance.deck-ambiance")) {
+    const img = ambiance.querySelector("img.deck-art");
+    const commander = img.dataset.commander;
+    ambiance.addEventListener("wa-load", () => {
+      if (ambiance.accent) loadedArt.set(commander, { src: img.src, accent: ambiance.accent.color, onAccent: ambiance.accent.on });
+    });
+    if (img.getAttribute("src")) continue; // painted from loadedArt
+    fetchCard(commander)
+      .then((card) => { if (card?.image_uri) img.src = card.image_uri.replace("/normal/", "/art_crop/"); })
+      .catch(() => {}); // no art: the row keeps its plain look
+  }
 }
 
 export function renderDecksList() {
@@ -865,13 +898,13 @@ export function renderDecksList() {
 
     return `
       <div class="deck-card split-group-card" data-group-id="${group.id}">
-        <div class="split-group-header">
+        ${withCommanderArt(children.find((c) => commanderNames(c).length), `<div class="split-group-header">
           ${deckRowHtml({
             color: group.sideAColor,
             nameTag: "h3",
             nameClass: "wa-heading-m",
             name: escapeHtml(group.name),
-            tags: `<wa-tag size="s" variant="neutral">${formatSlotLabel(group.sideAPosition, "a")}</wa-tag>
+            tags: `<wa-tag size="s" class="deck-tag" variant="neutral">${formatSlotLabel(group.sideAPosition, "a")}</wa-tag>
                   <wa-tag size="s" variant="brand" appearance="outlined">
                     <wa-icon name="code-branch" style="font-size: 0.8em;"></wa-icon>
                     ${children.length} variants
@@ -889,7 +922,7 @@ export function renderDecksList() {
                 ${kebabItem(group.id, "data-group-id", "btn-unsplit", "code-merge", "Merge back into one deck")}
               </wa-dropdown>`,
           })}
-        </div>
+        </div>`)}
         <div class="split-children">
           ${children.map((child) => renderDeckCard(child, true, processed)).join("")}
         </div>
@@ -898,6 +931,7 @@ export function renderDecksList() {
   });
 
   state.elements.decksList.innerHTML = htmlParts.join("");
+  applyDeckArt(state.elements.decksList);
 
   // Add event listeners
   state.elements.decksList.querySelectorAll(".btn-move-deck").forEach((btn) => {
