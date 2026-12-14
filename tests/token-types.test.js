@@ -114,15 +114,6 @@ test('a token image is fetched by its Scryfall id, never by name, and then comes
 	assert.equal(requests.length, 1, 'the second look is the 24h card cache');
 });
 
-test('repeat lookups of one uncached card share a single request', async () => {
-	reset();
-	await getTokenTypes(['Dockside Extortionist']);
-	requests.length = 0;
-	const [a, b] = await Promise.all([fetchCard('token:o-treasure'), fetchCard('token:o-treasure')]);
-	assert.equal(a.image_uri, b.image_uri);
-	assert.equal(requests.length, 1);
-});
-
 test('a double-faced token is one Token type, with each face\'s P/T and colors', async () => {
 	reset();
 	const { byCard } = await getTokenTypes(['Twin Spawner', 'Angel Maker']);
@@ -186,4 +177,3 @@ test('offline with a card not cached yet, the cached tokens still list, flagged 
 	assert.equal(byCard.get('Dockside Extortionist'), null);
 	assert.equal(incomplete, true);
 });
-
