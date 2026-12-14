@@ -254,8 +254,8 @@ load retries. Deploying the schema first avoids those errors during rollout.
 
 The RPC uses the account's confirmed email from `auth.users`, never an email
 supplied by the browser. An entry grants an ordinary `founders` row once;
-`is_entitled()` is unchanged. Already-stamped Founders can consume their entry
-without changing their Membership. A consumed entry stays consumed even if its
+`is_entitled()` is unchanged. Already-stamped Founders leave their entry (and
+its seat 1 claim code) unused, so the backer can gift that seat. A consumed entry stays consumed even if its
 claimant later deletes their account.
 
 After campaign close, take the PRISM-email column from

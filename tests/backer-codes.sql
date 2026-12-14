@@ -9,17 +9,20 @@ INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
   ('25000000-0000-0000-0000-000000000005', 'ks-email@example.invalid', now()),
   ('25000000-0000-0000-0000-000000000006', 'friend@example.invalid', now()),
   ('25000000-0000-0000-0000-000000000007', 'late@example.invalid', now()),
-  ('25000000-0000-0000-0000-000000000008', 'backer-a@example.invalid', now());
+  ('25000000-0000-0000-0000-000000000008', 'backer-a@example.invalid', now()),
+  ('25000000-0000-0000-0000-000000000009', 'founders-friend@example.invalid', now());
 INSERT INTO public.founders (user_id) VALUES ('25000000-0000-0000-0000-000000000003');
 INSERT INTO public.backer_allowlist (email) VALUES
-  ('backer-a@example.invalid'), ('backer-b@example.invalid'), ('ks-email@example.invalid');
+  ('backer-a@example.invalid'), ('backer-b@example.invalid'), ('ks-email@example.invalid'),
+  ('founder@example.invalid');
 -- Backer 9001 has a playgroup bundle: seat 1 is theirs, seats 2 and 3 are for friends.
 INSERT INTO public.backer_codes (code_hash, backer_number, seat, email) VALUES
   (encode(sha256(convert_to('ABCD2345', 'UTF8')), 'hex'), 9001, 1, 'backer-a@example.invalid'),
   (encode(sha256(convert_to('BUND0002', 'UTF8')), 'hex'), 9001, 2, NULL),
   (encode(sha256(convert_to('BUND0003', 'UTF8')), 'hex'), 9001, 3, NULL),
   (encode(sha256(convert_to('WXYZ6789', 'UTF8')), 'hex'), 9002, 1, 'backer-b@example.invalid'),
-  (encode(sha256(convert_to('MNPQ0123', 'UTF8')), 'hex'), 9003, 1, 'ks-email@example.invalid');
+  (encode(sha256(convert_to('MNPQ0123', 'UTF8')), 'hex'), 9003, 1, 'ks-email@example.invalid'),
+  (encode(sha256(convert_to('FNDR4567', 'UTF8')), 'hex'), 9004, 1, 'founder@example.invalid');
 UPDATE public.app_config SET value = 'true'::jsonb WHERE key = 'payment_enforcement';
 
 DO $$ BEGIN
@@ -65,6 +68,11 @@ END $$;
 SELECT set_config('request.jwt.claim.sub', '25000000-0000-0000-0000-000000000003', true);
 DO $$ BEGIN
   ASSERT public.redeem_backer_code('PRISM-WXYZ-6789') = 'already_founder';
+  ASSERT NOT public.claim_backer_membership(), 'a Founder signing in must not use up their own seat 1';
+END $$;
+SELECT set_config('request.jwt.claim.sub', '25000000-0000-0000-0000-000000000009', true);
+DO $$ BEGIN
+  ASSERT public.redeem_backer_code('PRISM-FNDR-4567') = 'claimed', 'a Founder''s seat 1 code must stay giftable';
 END $$;
 
 -- The email match and the code consume the same row.

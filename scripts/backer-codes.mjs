@@ -1,4 +1,4 @@
-// Backer claim codes: one code per Kickstarter backer, from the backer report CSV.
+// Backer claim codes: one code per lifetime seat, from the Kickstarter backer report CSV.
 //
 //   BACKER_CODE_SECRET=... node scripts/backer-codes.mjs <report.csv> <out-dir>
 //     [--tier "Reward title"]...      only these tiers carry a Membership (default: all)
@@ -11,7 +11,7 @@
 // Writes <out-dir>/claim-codes.csv (for the mail merge to Kickstarter emails) and
 // <out-dir>/claim-codes.sql (paste into the Supabase SQL editor). Both hold backer
 // emails, so <out-dir> must be outside this public repo. A code is
-// HMAC(secret, backer number), so a re-run gives every seat the same code and
+// HMAC(secret, `number:seat`), so a re-run gives every seat the same code and
 // re-importing is safe. Keep the secret in the password manager: anyone with it
 // and a backer number can make that backer's code. Runbook: docs/runbooks/enforcement-cutover.md.
 import { createHmac, createHash } from 'node:crypto';
@@ -124,7 +124,7 @@ function main(argv) {
     } else paths.push(argv[i]);
   }
   const secret = process.env.BACKER_CODE_SECRET ?? '';
-  if (paths.length !== 2) throw new Error('Usage: BACKER_CODE_SECRET=... node scripts/backer-codes.mjs <report.csv> <out-dir> [--tier "Reward title"]...');
+  if (paths.length !== 2) throw new Error('Usage: BACKER_CODE_SECRET=... node scripts/backer-codes.mjs <report.csv> <out-dir> [--tier "Reward title"]... [--seats "Reward title=4"]...');
   if (secret.length < 32) throw new Error('BACKER_CODE_SECRET must be at least 32 characters (openssl rand -hex 32).');
   const outDir = resolve(paths[1]);
   const fromRepo = relative(fileURLToPath(new URL('..', import.meta.url)), outDir);

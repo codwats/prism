@@ -2295,8 +2295,10 @@ BEGIN;
     ON backer_code_attempts (user_id, attempted_at);
   ALTER TABLE backer_code_attempts ENABLE ROW LEVEL SECURITY;
 
-  -- Same as #240, plus: an email claim also uses up that backer's seat 1 code.
-  -- Lock order everywhere is allowlist row, then code row.
+  -- Same as #240, plus: an email claim also uses up that backer's seat 1 code,
+  -- and an existing Founder leaves both unused so the seat can be gifted (as
+  -- redeem_backer_code's already_founder does). Lock order everywhere is
+  -- allowlist row, then code row.
   CREATE OR REPLACE FUNCTION claim_backer_membership()
     RETURNS BOOLEAN
     LANGUAGE plpgsql
@@ -2307,6 +2309,8 @@ BEGIN;
     caller_id UUID := auth.uid();
     claimed_email TEXT;
   BEGIN
+    IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN RETURN false; END IF;
+
     UPDATE backer_allowlist
     SET claimed_at = now(), claimed_by = caller_id
     WHERE email = (
@@ -2350,7 +2354,9 @@ BEGIN;
     body := translate(body, 'OIL', '011');
 
     -- 10 wrong codes an hour per account. A code is 40 random bits, so this
-    -- only has to stop a script, not a patient guesser.
+    -- only has to stop a script, not a patient guesser. The lock stops parallel
+    -- calls from all reading the count before any of them inserts.
+    PERFORM pg_advisory_xact_lock(hashtextextended('backer_code_attempt:' || caller_id::text, 0));
     IF (SELECT count(*) FROM backer_code_attempts
         WHERE user_id = caller_id AND attempted_at > now() - interval '1 hour') >= 10 THEN
       RETURN 'rate_limited';
