@@ -768,7 +768,7 @@ function deckMetaLine(deck, processedCards) {
   return [commanderNames(deck).join(' / '), counts].filter(Boolean).join(' • ');
 }
 
-// One flat list row (#451 follow-up): swatch, name and actions on the first
+// One flat list row (#451 follow-up): color bar, name and actions on the first
 // line at every width; slot and bracket tags and the meta line under the name.
 function deckRowHtml({ color, nameTag, nameClass, name, tags, meta, actions }) {
   return `
@@ -783,10 +783,21 @@ function deckRowHtml({ color, nameTag, nameClass, name, tags, meta, actions }) {
       </div>`;
 }
 
+// Art URL and accent per commander from its last wa-load. renderAll rebuilds the
+// list on every mark or edit; with this a rebuilt row paints at once instead of
+// fading in again with neutral labels.
+const loadedArt = new Map();
+
 // Commander art tints the row via wa-ambiance; src is filled in by applyDeckArt after render
-function withCommanderArt(commander, html) {
+function withCommanderArt(deck, html) {
+  const commander = deck && commanderNames(deck)[0];
   if (!commander) return html;
-  return `<wa-ambiance class="deck-ambiance"><img class="deck-art" crossorigin="anonymous" alt="" data-commander="${escapeHtml(commander)}">${html}</wa-ambiance>`;
+  const art = loadedArt.get(commander);
+  const host = art
+    ? `class="deck-ambiance art-ready" style="--ambiance-accent: ${art.accent}; --ambiance-on-accent: ${art.onAccent};"`
+    : `class="deck-ambiance"`;
+  const src = art ? ` src="${escapeHtml(art.src)}"` : "";
+  return `<wa-ambiance ${host}><img class="deck-art" crossorigin="anonymous" alt="" data-commander="${escapeHtml(commander)}"${src}>${html}</wa-ambiance>`;
 }
 
 export function renderDeckCard(deck, showActions = true, processedCards = null) {
@@ -797,9 +808,10 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
     : `<wa-tag size="s" class="deck-tag" variant="${isInGroup ? "brand" : "neutral"}">${formatSlotLabel(deck.stripePosition)}</wa-tag>`;
 
   const { count, target, warn } = getDeckCardCount(deck);
+  // A short deck keeps its warning tag, not the art's accent (so no deck-tag class)
   const countTag = `<wa-tag size="s" ${warn ? 'variant="warning"' : 'class="deck-tag" variant="neutral"'}>${count}${target ? `/${target}` : ""} cards</wa-tag>`;
 
-  return withCommanderArt(commanderNames(deck)[0], `
+  return withCommanderArt(deck, `
     <div class="deck-card-inner ${isInGroup ? "split-child-card" : ""}" data-deck-id="${deck.id}"${isInGroup ? ` style="--deck-color: ${deck.color};"` : ""}>
       ${deckRowHtml({
         color: deck.color,
@@ -822,8 +834,14 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
 
 // Scryfall's CDN sends CORS headers, so wa-ambiance can read the art crop's pixels
 function applyDeckArt(root) {
-  for (const img of root.querySelectorAll("img.deck-art[data-commander]")) {
-    fetchCard(img.dataset.commander)
+  for (const ambiance of root.querySelectorAll("wa-ambiance.deck-ambiance")) {
+    const img = ambiance.querySelector("img.deck-art");
+    const commander = img.dataset.commander;
+    ambiance.addEventListener("wa-load", () => {
+      if (ambiance.accent) loadedArt.set(commander, { src: img.src, accent: ambiance.accent.color, onAccent: ambiance.accent.on });
+    });
+    if (img.getAttribute("src")) continue; // painted from loadedArt
+    fetchCard(commander)
       .then((card) => { if (card?.image_uri) img.src = card.image_uri.replace("/normal/", "/art_crop/"); })
       .catch(() => {}); // no art: the row keeps its plain look
   }
@@ -880,7 +898,7 @@ export function renderDecksList() {
 
     return `
       <div class="deck-card split-group-card" data-group-id="${group.id}">
-        ${withCommanderArt(children[0] && commanderNames(children[0])[0], `<div class="split-group-header">
+        ${withCommanderArt(children.find((c) => commanderNames(c).length), `<div class="split-group-header">
           ${deckRowHtml({
             color: group.sideAColor,
             nameTag: "h3",

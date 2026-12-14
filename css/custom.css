@@ -1020,7 +1020,7 @@ wa-page[view='desktop'] [data-toggle-nav] {
   border-bottom: 1px solid var(--wa-color-surface-border);
 }
 
-/* Swatch, name and actions on one line at every width; tags and meta under the name. */
+/* Color bar, name and actions on one line at every width; tags and meta under the name. */
 .deck-row {
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr) auto;
@@ -1038,12 +1038,7 @@ wa-page[view='desktop'] [data-toggle-nav] {
   border-radius: var(--wa-border-radius-pill);
 }
 
-/* Variants: faint wash of the variant's color into the art, plus a half-height bar for the exact paint.
-   Two classes so it beats the opaque .split-child-card surface further down, which would hide the art. */
-.deck-card-inner.split-child-card {
-  position: relative;
-  background: linear-gradient(to right, color-mix(in oklab, var(--deck-color) 15%, transparent), transparent 75%);
-}
+/* Variants: half-height bar for the exact paint; the wash of their color is with the art rules below */
 .split-child-card .deck-row > .deck-color-indicator {
   align-self: center;
   height: 50%;
@@ -1089,18 +1084,28 @@ wa-page[view='desktop'] [data-toggle-nav] {
   mask-image: linear-gradient(to right, transparent, #000 70%);
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--wa-transition-slow);
 }
-.deck-ambiance:state(loaded) .deck-art { opacity: 0.35; }
+@media (prefers-reduced-motion: no-preference) {
+  .deck-art { transition: opacity var(--wa-transition-slow); }
+}
+/* :state(loaded) on first paint; .art-ready when renderDeckCard repaints a commander already loaded */
+:is(.deck-ambiance:state(loaded), .deck-ambiance.art-ready) .deck-art { opacity: 0.35; }
 /* Slot, card count and bracket labels take the art's accent (its most vivid color) */
-.deck-ambiance:state(loaded) .deck-tag {
+:is(.deck-ambiance:state(loaded), .deck-ambiance.art-ready) .deck-tag {
   background-color: var(--ambiance-accent);
   border-color: color-mix(in oklab, var(--ambiance-on-accent) 20%, var(--ambiance-accent));
   color: var(--ambiance-on-accent);
 }
-.deck-ambiance:state(loaded) :is(.deck-card-inner:not(.split-child-card), .split-group-header) {
+/* position: relative paints the row above the absolutely positioned art */
+:is(.deck-ambiance:state(loaded), .deck-ambiance.art-ready) :is(.deck-card-inner:not(.split-child-card), .split-group-header) {
   position: relative;
   background: linear-gradient(to right, color-mix(in oklab, var(--ambiance-accent) 16%, transparent), transparent 70%);
+}
+/* Variants: a faint wash of their own color fading into the art. Two classes, so it beats the
+   opaque .split-child-card surface further down; with no art that surface stays. */
+:is(.deck-ambiance:state(loaded), .deck-ambiance.art-ready) .deck-card-inner.split-child-card {
+  position: relative;
+  background: linear-gradient(to right, color-mix(in oklab, var(--deck-color) 15%, transparent), transparent 75%);
 }
 
 @media (max-width: 640px) {
@@ -1479,7 +1484,7 @@ wa-page[view='desktop'] [data-toggle-nav] {
 }
 
 .split-child-card {
-  padding-inline-start: calc(24px + var(--wa-space-s));
+  padding-inline-start: calc(12px + var(--wa-space-s)); /* the 12px color bar column */
   background: var(--wa-color-surface-2);
   border-top: 1px solid var(--wa-color-surface-border);
 }
