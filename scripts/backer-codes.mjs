@@ -15,7 +15,7 @@
 // re-importing is safe. Keep the secret in the password manager: anyone with it
 // and a backer number can make that backer's code. Runbook: docs/runbooks/enforcement-cutover.md.
 import { createHmac, createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, mkdirSync, chmodSync, realpathSync } from 'node:fs';
+import { readFileSync, mkdirSync, realpathSync, openSync, fchmodSync, ftruncateSync, writeSync, closeSync } from 'node:fs';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -151,11 +151,17 @@ FROM public.backer_codes;
 `;
 }
 
-// Owner-only: the files hold live codes and backer emails. chmod covers a file
-// left by an earlier run, which writeFileSync's mode does not change.
+// Owner-only: the files hold live codes and backer emails. A file left by an
+// earlier run keeps its mode on open, so tighten it before truncating and writing.
 function writePrivate(path, text) {
-  writeFileSync(path, text, { mode: 0o600 });
-  chmodSync(path, 0o600);
+  const fd = openSync(path, 'a', 0o600);
+  try {
+    fchmodSync(fd, 0o600);
+    ftruncateSync(fd, 0);
+    writeSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function main(argv) {
