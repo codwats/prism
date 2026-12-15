@@ -2309,6 +2309,9 @@ BEGIN;
     caller_id UUID := auth.uid();
     claimed_email TEXT;
   BEGIN
+    -- Same per-account lock as redeem_backer_code, so the two paths can't each
+    -- pass the Founder check and spend two seats on one account.
+    PERFORM pg_advisory_xact_lock(hashtextextended('backer_claim:' || caller_id::text, 0));
     IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN RETURN false; END IF;
 
     UPDATE backer_allowlist
@@ -2348,22 +2351,24 @@ BEGIN;
     body TEXT := regexp_replace(upper(coalesce(p_code, '')), '[^0-9A-Z]', '', 'g');
     hashed TEXT;
     seat_email TEXT;
+    seat_claimed TIMESTAMPTZ;
   BEGIN
     IF caller_id IS NULL THEN RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501'; END IF;
     IF body LIKE 'PRISM%' THEN body := substr(body, 6); END IF;
     body := translate(body, 'OIL', '011');
 
     -- 10 wrong codes an hour per account. A code is 40 random bits, so this
-    -- only has to stop a script, not a patient guesser. The lock stops parallel
-    -- calls from all reading the count before any of them inserts.
-    PERFORM pg_advisory_xact_lock(hashtextextended('backer_code_attempt:' || caller_id::text, 0));
+    -- only has to stop a script, not a patient guesser. The lock (shared with
+    -- claim_backer_membership) stops parallel calls from all reading the count
+    -- before any of them inserts, and from both paths granting one account.
+    PERFORM pg_advisory_xact_lock(hashtextextended('backer_claim:' || caller_id::text, 0));
     IF (SELECT count(*) FROM backer_code_attempts
         WHERE user_id = caller_id AND attempted_at > now() - interval '1 hour') >= 10 THEN
       RETURN 'rate_limited';
     END IF;
 
     hashed := encode(sha256(convert_to(body, 'UTF8')), 'hex');
-    SELECT email INTO seat_email FROM backer_codes WHERE code_hash = hashed;
+    SELECT email, claimed_at INTO seat_email, seat_claimed FROM backer_codes WHERE code_hash = hashed;
     IF NOT FOUND THEN
       DELETE FROM backer_code_attempts
       WHERE user_id = caller_id AND attempted_at < now() - interval '1 day';
@@ -2371,7 +2376,8 @@ BEGIN;
       RETURN 'invalid';
     END IF;
 
-    -- After the lookup, so already_founder only ever names a real code.
+    -- After the lookup, so already_founder only ever names a real, unused code.
+    IF seat_claimed IS NOT NULL THEN RETURN 'used'; END IF;
     IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN
       RETURN 'already_founder';
     END IF;

@@ -4,7 +4,7 @@
  */
 
 import { startAuth, onAuthChange, getCurrentUser, signOut, updatePassword, updateEmail, updateAuthUI, ensureAuthReady, canPaintAuthState, connectDiscord, getIdentities, disconnectIdentity } from './modules/auth.js';
-import { getAllPrisms, setCurrentPrism, deletePrism, savePrism, getCurrentPrism, getLastCloudSyncDate } from './modules/storage.js';
+import { getAllPrisms, setCurrentPrism, deletePrism, savePrism, getCurrentPrism, getLastCloudSyncDate, syncWithSupabase } from './modules/storage.js';
 import { createPrism, processCards } from './modules/processor.js';
 import { downloadJSON } from './modules/export.js';
 import { buildPrismFromJson } from './modules/prism-import.js';
@@ -531,6 +531,9 @@ async function handleRedeemCode(e) {
     if (tone === 'success') {
       if (await getSubscription()) text += ' Cancel your paid Membership in Manage billing so you are not charged again.';
       if (elements.backerCode) elements.backerCode.value = '';
+      // The storage write gate is read once per load; re-sync so edits paused by
+      // a lapse go up now, not on the next page load.
+      syncWithSupabase().catch(err => console.error('Sync after claim failed:', err));
       await renderSubscriptionSection();
     }
   } catch (err) {

@@ -15,8 +15,8 @@
 // re-importing is safe. Keep the secret in the password manager: anyone with it
 // and a backer number can make that backer's code. Runbook: docs/runbooks/enforcement-cutover.md.
 import { createHmac, createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { resolve, relative, isAbsolute } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, chmodSync, realpathSync } from 'node:fs';
+import { resolve, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford base32: no I, L, O, U
@@ -104,6 +104,11 @@ ON CONFLICT (email) DO NOTHING;
 INSERT INTO public.backer_codes (code_hash, backer_number, seat, email) VALUES
 ${codes.join(',\n')}
 ON CONFLICT (code_hash) DO NOTHING;
+
+-- A backer who claimed by email before this load has used their seat 1 already.
+UPDATE public.backer_codes c SET claimed_at = a.claimed_at, claimed_by = a.claimed_by
+FROM public.backer_allowlist a
+WHERE c.email = a.email AND c.claimed_at IS NULL AND a.claimed_at IS NOT NULL;
 COMMIT;
 
 SELECT count(*) AS codes,
@@ -111,6 +116,13 @@ SELECT count(*) AS codes,
        count(*) FILTER (WHERE claimed_at IS NULL) AS unclaimed
 FROM public.backer_codes;
 `;
+}
+
+// Owner-only: the files hold live codes and backer emails. chmod covers a file
+// left by an earlier run, which writeFileSync's mode does not change.
+function writePrivate(path, text) {
+  writeFileSync(path, text, { mode: 0o600 });
+  chmodSync(path, 0o600);
 }
 
 function main(argv) {
@@ -126,24 +138,28 @@ function main(argv) {
   const secret = process.env.BACKER_CODE_SECRET ?? '';
   if (paths.length !== 2) throw new Error('Usage: BACKER_CODE_SECRET=... node scripts/backer-codes.mjs <report.csv> <out-dir> [--tier "Reward title"]... [--seats "Reward title=4"]...');
   if (secret.length < 32) throw new Error('BACKER_CODE_SECRET must be at least 32 characters (openssl rand -hex 32).');
-  const outDir = resolve(paths[1]);
-  const fromRepo = relative(fileURLToPath(new URL('..', import.meta.url)), outDir);
-  if (!fromRepo.startsWith('..') && !isAbsolute(fromRepo)) throw new Error('Write the output outside the repo: it holds backer emails.');
-
   const { backers, skipped } = buildBackers(parseCsv(readFileSync(paths[0], 'utf8')), tiers, tierSeats);
+  if (!backers.length) throw new Error('No backers selected: check --tier against the Reward title column.');
+
+  // mkdir first so realpath sees through symlinks before the inside-the-repo check.
+  mkdirSync(paths[1], { recursive: true, mode: 0o700 });
+  const outDir = realpathSync(paths[1]);
+  const fromRepo = relative(realpathSync(fileURLToPath(new URL('..', import.meta.url))), outDir);
+  if (fromRepo !== '..' && !fromRepo.startsWith('..' + sep) && !isAbsolute(fromRepo)) {
+    throw new Error('Write the output outside the repo: it holds backer emails.');
+  }
   const counts = {};
   for (const b of backers) {
     const key = `${b.tier}, ${b.seats} seat${b.seats === 1 ? '' : 's'}`;
     counts[key] = (counts[key] ?? 0) + 1;
   }
-  mkdirSync(outDir, { recursive: true });
   // One row per backer for the mail merge: their own code, then any bundle codes.
-  writeFileSync(resolve(outDir, 'claim-codes.csv'), ['backer_number,email,tier,seats,own_code,bundle_codes',
+  writePrivate(resolve(outDir, 'claim-codes.csv'), ['backer_number,email,tier,seats,own_code,bundle_codes',
     ...backers.map(b => {
       const [own, ...rest] = seatCodes(secret, b);
       return [b.number, b.email, b.tier, b.seats, own, rest.join(' ')].map(String).map(csvText).join(',');
     })].join('\n') + '\n');
-  writeFileSync(resolve(outDir, 'claim-codes.sql'), toSql(backers, secret));
+  writePrivate(resolve(outDir, 'claim-codes.sql'), toSql(backers, secret));
   const total = backers.reduce((n, b) => n + b.seats, 0);
   console.log(`${total} codes for ${backers.length} backers written to ${outDir}`);
   for (const [t, n] of Object.entries(counts)) console.log(`  ${n} backers  ${t}`);
