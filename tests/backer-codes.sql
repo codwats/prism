@@ -122,6 +122,18 @@ DO $$ BEGIN
   ASSERT public.redeem_backer_code('PRISM-WXYZ-6789') = 'claimed', 'the limit lifts after an hour';
 END $$;
 
+-- A load that raced an email claim: allowlist spent, seat 1 code row left unmarked.
+RESET ROLE;
+INSERT INTO public.backer_allowlist (email, claimed_at, claimed_by)
+  VALUES ('raced@example.invalid', now(), '25000000-0000-0000-0000-000000000001');
+INSERT INTO public.backer_codes (code_hash, backer_number, seat, email)
+  VALUES (encode(sha256(convert_to('RACE0001', 'UTF8')), 'hex'), 9100, 1, 'raced@example.invalid');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '25000000-0000-0000-0000-000000000003', true);
+DO $$ BEGIN
+  ASSERT public.redeem_backer_code('PRISM-RACE-0001') = 'used', 'a spent allowlist row must not read as giftable to a Founder';
+END $$;
+
 SET LOCAL ROLE anon;
 DO $$ BEGIN
   BEGIN

@@ -2370,8 +2370,12 @@ BEGIN;
     END IF;
 
     hashed := encode(sha256(convert_to(body, 'UTF8')), 'hex');
-    SELECT email, claimed_at, claimed_by INTO seat_email, seat_claimed, seat_holder
-    FROM backer_codes WHERE code_hash = hashed;
+    -- Seat 1 also counts as spent when its allowlist row is, in case a load
+    -- raced an email claim and left the code row unmarked.
+    SELECT c.email, coalesce(c.claimed_at, a.claimed_at), coalesce(c.claimed_by, a.claimed_by)
+      INTO seat_email, seat_claimed, seat_holder
+    FROM backer_codes c LEFT JOIN backer_allowlist a ON a.email = c.email
+    WHERE c.code_hash = hashed;
     IF NOT FOUND THEN
       DELETE FROM backer_code_attempts
       WHERE user_id = caller_id AND attempted_at < now() - interval '1 day';

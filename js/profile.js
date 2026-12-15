@@ -539,7 +539,7 @@ async function handleRedeemCode(e) {
       if (elements.backerCode) elements.backerCode.value = '';
       // The storage write gate is read once per load; re-sync so edits paused by
       // a lapse go up now, not on the next page load.
-      syncWithSupabase().catch(err => console.error('Sync after claim failed:', err));
+      await syncWithSupabase().catch(err => console.error('Sync after claim failed:', err));
       await renderSubscriptionSection();
     }
   } catch (err) {

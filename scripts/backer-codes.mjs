@@ -120,6 +120,8 @@ export function toSql(backers, secret) {
   const codes = backers.flatMap(b => seatCodes(secret, b).map((code, i) =>
     `  (${sqlText(codeHash(code))}, ${b.number}, ${i + 1}, ${i === 0 ? sqlText(b.email) : 'NULL'})`));
   return `BEGIN;
+-- Email claims wait for the load, so seat 1 can't be claimed between the inserts and the update below.
+LOCK TABLE public.backer_allowlist IN SHARE ROW EXCLUSIVE MODE;
 INSERT INTO public.backer_allowlist (email) VALUES
 ${emails.join(',\n')}
 ON CONFLICT (email) DO NOTHING;
