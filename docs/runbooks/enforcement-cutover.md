@@ -327,10 +327,15 @@ it grants once either way. Apply the **Backer claim codes** migration first.
    carries no Membership, run again with one `--tier "Reward title"` per tier
    that does. For a tier with more than one lifetime Membership, add
    `--seats "Reward title=4"`. For one-off counts, add a `Seats` column to the
-   CSV; it wins over `--seats` for its row.
+   CSV; it wins over `--seats` for its row. Rows whose `Pledged Status` is not
+   `collected` (dropped or errored pledges) are skipped and listed.
 3. Paste `claim-codes.sql` into the SQL editor and run it. Re-running is safe,
    and raising a backer's seats later adds only the new codes (lowering them
-   does not remove any). Check that `codes` matches the script's count.
+   does not remove any). If a backer's email changed in the report, an
+   unclaimed seat 1 moves to the new email and the old allowlist entry is
+   deleted, so the seat still grants once. The load also deletes any unclaimed
+   allowlist email that is no one's seat 1. Check that `codes` matches the
+   script's count.
 4. Mail-merge `claim-codes.csv` to the Kickstarter emails: `own_code` is the
    backer's, `bundle_codes` (space separated) are for their group. Link each code as
    `https://prismmtg.com/profile.html#claim=PRISM-XXXX-XXXX`: the page fills

@@ -71,15 +71,20 @@ export function buildBackers(rows, tiers = [], tierSeats = {}) {
   const mail = column(header, 'email', 'backer email');
   const tier = column(header, 'reward title', 'reward', 'reward tier');
   const seatCol = findColumn(header, 'seats', 'lifetime seats');
+  const statusCol = findColumn(header, 'pledged status', 'pledge status');
   const seen = new Set();
   const backers = [], skipped = [];
   for (const r of data) {
-    const backer = { number: Number(r[num]), email: r[mail].trim().toLowerCase(), tier: r[tier].trim() };
+    const backer = { number: Number(r[num]), email: (r[mail] ?? '').trim().toLowerCase(), tier: (r[tier] ?? '').trim() };
     backer.seats = Number(seatCol >= 0 && r[seatCol]?.trim() ? r[seatCol] : tierSeats[backer.tier] ?? 1);
     if (!Number.isInteger(backer.number) || !backer.email.includes('@') || !(Number.isInteger(backer.seats) && backer.seats >= 1)) {
       skipped.push(`bad row: ${r.join(',')}`);
     }
     else if (tiers.length && !tiers.includes(backer.tier)) continue;
+    // Dropped or errored pledges were never paid; only collected ones get seats.
+    else if (statusCol >= 0 && (r[statusCol] ?? '').trim().toLowerCase() !== 'collected') {
+      skipped.push(`pledge not collected (${(r[statusCol] ?? '').trim() || 'blank'}): backer ${backer.number}`);
+    }
     else if (seen.has(backer.email)) skipped.push(`duplicate email, kept the first: backer ${backer.number}`);
     else { seen.add(backer.email); backers.push(backer); }
   }
@@ -101,9 +106,19 @@ INSERT INTO public.backer_allowlist (email) VALUES
 ${emails.join(',\n')}
 ON CONFLICT (email) DO NOTHING;
 
+-- On a re-run, an unclaimed seat 1 follows the backer's current email.
 INSERT INTO public.backer_codes (code_hash, backer_number, seat, email) VALUES
 ${codes.join(',\n')}
-ON CONFLICT (code_hash) DO NOTHING;
+ON CONFLICT (code_hash) DO UPDATE SET email = EXCLUDED.email
+WHERE backer_codes.claimed_at IS NULL AND backer_codes.email IS DISTINCT FROM EXCLUDED.email
+  AND NOT EXISTS (SELECT 1 FROM public.backer_allowlist a
+                  WHERE a.email = backer_codes.email AND a.claimed_at IS NOT NULL);
+
+-- Every allowlist email must be some backer's seat 1, or it is a second grant
+-- for that seat (an old email left behind by the move above).
+DELETE FROM public.backer_allowlist a
+WHERE a.claimed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM public.backer_codes c WHERE c.email = a.email);
 
 -- A backer who claimed by email before this load has used their seat 1 already.
 UPDATE public.backer_codes c SET claimed_at = a.claimed_at, claimed_by = a.claimed_by

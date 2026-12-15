@@ -2336,8 +2336,9 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION claim_backer_membership() FROM anon;
   GRANT EXECUTE ON FUNCTION claim_backer_membership() TO authenticated;
 
-  -- Returns 'claimed', 'already_founder' (code left unused, so it can be gifted),
-  -- 'used', 'invalid' or 'rate_limited'. Must match normalizeClaimCode in
+  -- Returns 'claimed', 'yours' (this account already holds the seat),
+  -- 'already_founder' (code left unused, so it can be gifted), 'used',
+  -- 'invalid' or 'rate_limited'. Must match normalizeClaimCode in
   -- scripts/backer-codes.mjs: drop separators and the PRISM prefix, read O as 0
   -- and I or L as 1.
   CREATE OR REPLACE FUNCTION redeem_backer_code(p_code TEXT)
@@ -2352,6 +2353,7 @@ BEGIN;
     hashed TEXT;
     seat_email TEXT;
     seat_claimed TIMESTAMPTZ;
+    seat_holder UUID;
   BEGIN
     IF caller_id IS NULL THEN RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501'; END IF;
     IF body LIKE 'PRISM%' THEN body := substr(body, 6); END IF;
@@ -2368,7 +2370,8 @@ BEGIN;
     END IF;
 
     hashed := encode(sha256(convert_to(body, 'UTF8')), 'hex');
-    SELECT email, claimed_at INTO seat_email, seat_claimed FROM backer_codes WHERE code_hash = hashed;
+    SELECT email, claimed_at, claimed_by INTO seat_email, seat_claimed, seat_holder
+    FROM backer_codes WHERE code_hash = hashed;
     IF NOT FOUND THEN
       DELETE FROM backer_code_attempts
       WHERE user_id = caller_id AND attempted_at < now() - interval '1 day';
@@ -2377,7 +2380,10 @@ BEGIN;
     END IF;
 
     -- After the lookup, so already_founder only ever names a real, unused code.
-    IF seat_claimed IS NOT NULL THEN RETURN 'used'; END IF;
+    -- 'yours': the email match already put this seat on this account.
+    IF seat_claimed IS NOT NULL THEN
+      RETURN CASE WHEN seat_holder = caller_id THEN 'yours' ELSE 'used' END;
+    END IF;
     IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN
       RETURN 'already_founder';
     END IF;

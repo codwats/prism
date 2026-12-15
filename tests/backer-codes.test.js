@@ -54,3 +54,10 @@ test('the SQL escapes quotes, ties only seat 1 to the email, and stores only has
   assert.match(sql, /'[0-9a-f]{64}', 7, 2, NULL/);
   assert.ok(!sql.includes(claimCode(SECRET, 7)));
 });
+
+test('short rows and uncollected pledges are skipped, not fatal', () => {
+  const rows = parseCsv('Backer Number,Email,Reward Title,Pledged Status\n1,a@x.io,T,collected\n2,b@x.io,T,dropped\n3\n');
+  const { backers, skipped } = buildBackers(rows);
+  assert.deepEqual(backers.map(b => b.number), [1]);
+  assert.equal(skipped.length, 2);
+});

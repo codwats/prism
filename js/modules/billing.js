@@ -114,7 +114,7 @@ export function clearEntitlementCache() {
 
 /**
  * Redeem a Kickstarter backer claim code on the signed-in account. Resolves to
- * the RPC's status: 'claimed', 'already_founder', 'used', 'invalid' or
+ * the RPC's status: 'claimed', 'yours', 'already_founder', 'used', 'invalid' or
  * 'rate_limited'. Throws when the RPC can't be reached.
  */
 export async function redeemBackerCode(code) {

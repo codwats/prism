@@ -81,6 +81,7 @@ END $$;
 SELECT set_config('request.jwt.claim.sub', '25000000-0000-0000-0000-000000000005', true);
 DO $$ BEGIN
   ASSERT public.claim_backer_membership(), 'the Kickstarter email still claims';
+  ASSERT public.redeem_backer_code('PRISM-MNPQ-0123') = 'yours', 'the account the email match granted holds the seat 1 code';
 END $$;
 SELECT set_config('request.jwt.claim.sub', '25000000-0000-0000-0000-000000000007', true);
 DO $$ BEGIN
