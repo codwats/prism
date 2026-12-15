@@ -72,19 +72,37 @@ export function buildBackers(rows, tiers = [], tierSeats = {}) {
   const tier = column(header, 'reward title', 'reward', 'reward tier');
   const seatCol = findColumn(header, 'seats', 'lifetime seats');
   const statusCol = findColumn(header, 'pledged status', 'pledge status');
+  const refundCol = findColumn(header, 'pledge total refunded');
+  const pmOnlyCol = findColumn(header, 'pledge manager backer only');
+  const pmTotalCol = findColumn(header, 'pledge manager total');
+  const pmRefundCol = findColumn(header, 'pledge manager total refunded');
+  const cell = (r, i) => (i >= 0 ? (r[i] ?? '').trim() : '');
+  const money = (r, i) => Number(cell(r, i).replace(/[^0-9.]/g, '')) || 0;
+  // Why a row gets no seats, or '' when it paid. A lifetime grant can't be
+  // taken back, so any refund, even partial, rules the row out.
+  const unpaidReason = r => {
+    if (money(r, refundCol) > 0) return 'pledge refunded';
+    // Pledge Manager-only backers paid there, so their Pledged Status says nothing.
+    if (/^(true|yes|y|1)$/i.test(cell(r, pmOnlyCol))) {
+      return money(r, pmTotalCol) > 0 && money(r, pmRefundCol) === 0 ? '' : 'Pledge Manager order unpaid or refunded';
+    }
+    // Dropped or errored pledges were never paid.
+    if (statusCol >= 0 && cell(r, statusCol).toLowerCase() !== 'collected') {
+      return `pledge not collected (${cell(r, statusCol) || 'blank'})`;
+    }
+    return '';
+  };
   const seen = new Set();
   const backers = [], skipped = [];
   for (const r of data) {
     const backer = { number: Number(r[num]), email: (r[mail] ?? '').trim().toLowerCase(), tier: (r[tier] ?? '').trim() };
     backer.seats = Number(seatCol >= 0 && r[seatCol]?.trim() ? r[seatCol] : tierSeats[backer.tier] ?? 1);
+    if (tiers.length && !tiers.includes(backer.tier)) continue;
+    const reason = unpaidReason(r);
     if (!Number.isInteger(backer.number) || !backer.email.includes('@') || !(Number.isInteger(backer.seats) && backer.seats >= 1)) {
       skipped.push(`bad row: ${r.join(',')}`);
     }
-    else if (tiers.length && !tiers.includes(backer.tier)) continue;
-    // Dropped or errored pledges were never paid; only collected ones get seats.
-    else if (statusCol >= 0 && (r[statusCol] ?? '').trim().toLowerCase() !== 'collected') {
-      skipped.push(`pledge not collected (${(r[statusCol] ?? '').trim() || 'blank'}): backer ${backer.number}`);
-    }
+    else if (reason) skipped.push(`${reason}: backer ${backer.number}`);
     else if (seen.has(backer.email)) skipped.push(`duplicate email, kept the first: backer ${backer.number}`);
     else { seen.add(backer.email); backers.push(backer); }
   }

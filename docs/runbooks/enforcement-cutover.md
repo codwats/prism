@@ -327,8 +327,11 @@ it grants once either way. Apply the **Backer claim codes** migration first.
    carries no Membership, run again with one `--tier "Reward title"` per tier
    that does. For a tier with more than one lifetime Membership, add
    `--seats "Reward title=4"`. For one-off counts, add a `Seats` column to the
-   CSV; it wins over `--seats` for its row. Rows whose `Pledged Status` is not
-   `collected` (dropped or errored pledges) are skipped and listed.
+   CSV; it wins over `--seats` for its row. These rows are skipped and listed:
+   any `Pledge Total Refunded` above 0 (even a partial refund), a `Pledged
+   Status` other than `collected` (dropped or errored), and a `Pledge Manager
+   Backer Only` row unless `Pledge Manager Total` is above 0 and `Pledge
+   Manager Total Refunded` is 0. Read the skipped list before loading.
 3. Paste `claim-codes.sql` into the SQL editor and run it. Re-running is safe,
    and raising a backer's seats later adds only the new codes (lowering them
    does not remove any). If a backer's email changed in the report, an

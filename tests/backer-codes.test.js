@@ -61,3 +61,18 @@ test('short rows and uncollected pledges are skipped, not fatal', () => {
   assert.deepEqual(backers.map(b => b.number), [1]);
   assert.equal(skipped.length, 2);
 });
+
+test('refunds skip a row; Pledge Manager-only backers count when that order is paid', () => {
+  const head = 'Backer Number,Email,Reward Title,Pledged Status,Pledge Total Refunded,Pledge Manager Backer Only,Pledge Manager Total,Pledge Manager Total Refunded';
+  const rows = parseCsv([head,
+    '1,a@x.io,T,collected,$0.00,false,,',
+    '2,b@x.io,T,collected,$5.00,false,,',
+    '3,c@x.io,T,,,true,$45.00,$0.00',
+    '4,d@x.io,T,,,true,$45.00,$45.00',
+    '5,e@x.io,T,,,true,,',
+  ].join('\n'));
+  const { backers, skipped } = buildBackers(rows);
+  assert.deepEqual(backers.map(b => b.number), [1, 3]);
+  assert.deepEqual(skipped, ['pledge refunded: backer 2',
+    'Pledge Manager order unpaid or refunded: backer 4', 'Pledge Manager order unpaid or refunded: backer 5']);
+});
