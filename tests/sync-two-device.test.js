@@ -5,7 +5,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, deleteCloudAccount, account } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -1385,4 +1385,27 @@ test('a proxy count lowered on B below proxy marks A ticked without syncing open
 			assert.deepEqual(rows.map((r) => r.removedAt), [T(7)], `${name}: the row keeps the time A opened it`);
 		});
 	}
+});
+
+test('a deleted account never takes the PRISMs off a device', async () => {
+  reset();
+  await on('A', T(0), async () => {
+    const p = P.createPrism('Keep me');
+    S.savePrism(p);
+    S.setCurrentPrism(p.id);
+    addDeck('D', [card('Sol Ring')]);
+    await sync();
+  });
+  deleteCloudAccount();
+  // Another device still holding the old token: the empty cloud is not a delete.
+  await on('A', T(1), load);
+  await on('A', T(1), async () => assert.equal(Object.keys(S.getAllPrisms()).length, 1));
+  // The deleting device forgets its baselines, so a new account uploads them.
+  await on('A', T(2), async () => {
+    S.forgetSyncHistory();
+    account.deleted = false;
+    await load();
+    assert.equal(Object.keys(S.getAllPrisms()).length, 1);
+    assert.equal(deck(prism(), 'D').cards.length, 1);
+  });
 });

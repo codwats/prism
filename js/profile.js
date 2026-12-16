@@ -3,7 +3,7 @@
  * Handles user profile, PRISM management, and account settings
  */
 
-import { startAuth, onAuthChange, getCurrentUser, signOut, updatePassword, updateEmail, updateAuthUI, ensureAuthReady, canPaintAuthState, connectDiscord, getIdentities, disconnectIdentity } from './modules/auth.js';
+import { startAuth, onAuthChange, getCurrentUser, signOut, updatePassword, updateEmail, updateAuthUI, ensureAuthReady, canPaintAuthState, connectDiscord, getIdentities, disconnectIdentity, deleteAccount } from './modules/auth.js';
 import { getAllPrisms, setCurrentPrism, deletePrism, savePrism, getCurrentPrism, getLastCloudSyncDate, syncWithSupabase } from './modules/storage.js';
 import { createPrism, processCards } from './modules/processor.js';
 import { downloadJSON } from './modules/export.js';
@@ -69,6 +69,8 @@ function getElements() {
     deleteAccountDialog: document.getElementById('delete-account-dialog'),
     btnOpenDeleteAccountDialog: document.getElementById('btn-open-delete-account-dialog'),
     btnConfirmDeleteAccount: document.getElementById('btn-confirm-delete-account'),
+    deleteAccountConfirm: document.getElementById('delete-account-confirm'),
+    deleteAccountError: document.getElementById('delete-account-error'),
 
     // Subscription
     subscriptionSection: document.getElementById('subscription-section'),
@@ -265,17 +267,28 @@ function setupEventListeners() {
   // Delete account
   if (elements.btnOpenDeleteAccountDialog) {
     elements.btnOpenDeleteAccountDialog.addEventListener('click', () => {
+      elements.deleteAccountConfirm.value = '';
+      elements.btnConfirmDeleteAccount.disabled = true;
+      elements.deleteAccountError.hidden = true;
       elements.deleteAccountDialog?.setAttribute('open', '');
     });
   }
-  if (elements.btnConfirmDeleteAccount) {
-    elements.btnConfirmDeleteAccount.addEventListener('click', () => {
-      elements.deleteAccountDialog?.removeAttribute('open');
-      // ponytail: no client-side account deletion API yet — needs a server-side
-      // (service-role) function. Surface the manual path until that exists.
-      showError('Account deletion is not automated yet. Email prismmtg@gmail.com from your account address and we will delete your account and synced data.');
-    });
-  }
+  elements.deleteAccountConfirm?.addEventListener('input', () => {
+    elements.btnConfirmDeleteAccount.disabled = elements.deleteAccountConfirm.value !== 'DELETE';
+  });
+  elements.btnConfirmDeleteAccount?.addEventListener('click', async () => {
+    elements.btnConfirmDeleteAccount.loading = true;
+    elements.deleteAccountError.hidden = true;
+    try {
+      await deleteAccount();
+      window.location.href = 'index.html';
+    } catch (err) {
+      console.error('Account deletion error:', err);
+      elements.deleteAccountError.textContent = err.message;
+      elements.deleteAccountError.hidden = false;
+      elements.btnConfirmDeleteAccount.loading = false;
+    }
+  });
 
   // Backer claim code. The emailed link carries the code in the hash, which
   // never reaches a server or analytics; prefill it and drop it from the URL.

@@ -502,6 +502,14 @@ function recordPrismBaseline(storage, prism) {
   }
 }
 
+// After an account is deleted: with no baselines, the browser's PRISMs count as
+// never synced, so a later sign-in uploads them instead of dropping them.
+export function forgetSyncHistory() {
+  const storage = loadStorage();
+  storage.syncState = getDefaultStorage().syncState;
+  saveStorage(storage);
+}
+
 function pruneSyncState(storage) {
   const syncState = ensureSyncState(storage);
 
@@ -1542,6 +1550,13 @@ export async function syncWithSupabase() {
 
   const cloudPrisms = await loadPrismsFromSupabase();
   if (cloudPrisms === null) return;
+
+  // A deleted account's token outlives it and reads an empty cloud, which the
+  // merge below would take as "every PRISM was deleted elsewhere".
+  if (Object.keys(cloudPrisms).length === 0 && Object.keys(ensureSyncState(loadStorage()).prismBaselines).length > 0) {
+    const { error } = await getSupabase().auth.getUser();
+    if (error) return;
+  }
 
   const storage = loadStorage();
   const syncState = ensureSyncState(storage);
