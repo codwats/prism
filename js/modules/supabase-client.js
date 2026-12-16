@@ -139,14 +139,16 @@ export function isConfigured() {
   return SUPABASE_URL !== 'YOUR_SUPABASE_URL' && SUPABASE_ANON_KEY !== 'YOUR_SUPABASE_ANON_KEY';
 }
 
+// Only these properties leave for analytics: counts and fixed labels, never
+// email, names, card names, URLs or error text (privacy.html promises that).
+const ANALYTICS_KEYS = new Set(['level', 'kind', 'page', 'service', 'format', 'bracket', 'cardCount', 'deckCount', 'splitGroupCount', 'skipped']);
+
 // Fire an analytics (Umami) event if the script loaded. Centralised here so every
 // logToSupabase call doubles as a funnel event — analytics covers anonymous users,
 // who can't write to app_logs (RLS restricts INSERT to authenticated users).
 export function trackEvent(name, params = {}) {
   try {
-    const safe = { ...params };
-    delete safe.email; // never send PII to analytics
-    delete safe.name; // deck and PRISM names are user text
+    const safe = Object.fromEntries(Object.entries(params).filter(([key]) => ANALYTICS_KEYS.has(key)));
     window.umami?.track(name, safe);
   } catch {
     // Analytics must never break the app.

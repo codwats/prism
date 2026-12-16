@@ -12,9 +12,18 @@ test('no page loads a cookie-setting tracker, and the Umami tag excludes URL has
   }
 });
 
-// Fails on purpose until the real values are in: these pages must not ship with placeholders.
+// A template value must never ship on a public page.
 test('no placeholders left to publish', () => {
   for (const page of pages) {
     assert.doesNotMatch(readFileSync(page, 'utf8'), /\[OPERATOR NAME\]|\[MAILING ADDRESS\]|UMAMI_WEBSITE_ID/, page);
   }
+});
+
+test('analytics gets counts and labels, never names, card names, URLs or error text', async () => {
+  const sent = [];
+  globalThis.window = { umami: { track: (event, data) => sent.push(data) } };
+  const { trackEvent } = await import('../js/modules/supabase-client.js');
+  trackEvent('deck_added', { level: 'info', name: 'n', commander: 'c', url: 'u', error: 'e', message: 'm', source: 's', email: 'a', cardCount: 99 });
+  assert.deepEqual(sent, [{ level: 'info', cardCount: 99 }]);
+  delete globalThis.window;
 });
