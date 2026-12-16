@@ -505,9 +505,14 @@ function recordPrismBaseline(storage, prism) {
 // After an account is deleted: with no baselines, the browser's PRISMs count as
 // never synced, so a later sign-in uploads them instead of dropping them.
 // `resetAt` tells a sync still running, in any tab, that its history is void.
+// `keptPrismIds` are the user's own, so an empty one is not taken for a placeholder.
 export function forgetSyncHistory() {
   const storage = loadStorage();
-  storage.syncState = { ...getDefaultStorage().syncState, resetAt: new Date().toISOString() };
+  storage.syncState = {
+    ...getDefaultStorage().syncState,
+    resetAt: new Date().toISOString(),
+    keptPrismIds: Object.keys(storage.prisms)
+  };
   saveStorage(storage);
 }
 
@@ -1601,9 +1606,7 @@ export async function syncWithSupabase() {
                          (localPrism.removedCards?.length > 0) ||
                          (localPrism.plannedSwaps?.length > 0);
       const hasBaseline = !!(baseline?.updatedAt);
-      // Older than a deleted account's reset: the user's own, not a placeholder.
-      const keptAtReset = !!syncState.resetAt && getTimestampMs(localPrism.createdAt) <= getTimestampMs(syncState.resetAt);
-      if (!hasContent && !hasBaseline && !keptAtReset) continue;
+      if (!hasContent && !hasBaseline && !syncState.keptPrismIds?.includes(prismId)) continue;
 
       if (!baseline?.updatedAt || getTimestampMs(localPrism.updatedAt) > getTimestampMs(baseline.updatedAt)) {
         merged[prismId] = localPrism;

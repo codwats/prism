@@ -1457,7 +1457,8 @@ test('a sync still running when the account is deleted does not bring its baseli
 
 test('an empty PRISM survives an account deletion; a later placeholder is still dropped', async () => {
   reset();
-  await on('A', T(0), async () => {
+  // Made while the clock ran fast, so it is dated after the deletion.
+  await on('A', T(9), async () => {
     const p = P.createPrism('Commander night');
     S.savePrism(p);
     S.setCurrentPrism(p.id);
