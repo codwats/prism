@@ -108,7 +108,7 @@ function render(t) {
       <tr><td class="card" style="padding: 32px; background: #ffffff; border: 1px solid ${C.border}; border-radius: 8px;">
         <h1 class="heading" style="margin: 0; font-family: ${SERIF}; font-size: 26px; font-weight: 600; line-height: 1.25; color: ${C.heading};">${t.heading}</h1>
         <p class="text" style="margin: 16px 0 0; font-family: ${SANS}; font-size: 16px; line-height: 1.55; color: ${C.text};">${t.body}</p>
-        ${action}
+        ${action}${t.after ?? ''}
       </td></tr>
       <tr><td class="subtle" style="padding: 20px 8px 0; font-family: ${SANS}; font-size: 12px; line-height: 1.5; color: ${C.subtle};">
         ${t.why}<br><br>PRISM · Sleeve marking for Magic players · <a href="${SITE}" style="color: ${C.subtle};">prismmtg.com</a>
@@ -127,4 +127,4 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`Wrote ${TEMPLATES.length} templates to ${OUT}`);
 }
 
-export { render };
+export { render, C, SANS };

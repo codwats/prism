@@ -339,10 +339,19 @@ it grants once either way. Apply the **Backer claim codes** migration first.
    deleted, so the seat still grants once. The load also deletes any unclaimed
    allowlist email that is no one's seat 1. Check that `codes` matches the
    script's count.
-4. Mail-merge `claim-codes.csv` to the Kickstarter emails: `own_code` is the
-   backer's, `bundle_codes` (space separated) are for their group. Link each code as
-   `https://prismmtg.com/profile.html#claim=PRISM-XXXX-XXXX`: the page fills
-   the code in, and a hash never reaches a server or analytics.
+4. Email the codes with the Resend CLI (`resend login` first):
+
+   ```sh
+   node scripts/send-backer-codes.mjs ~/prism-codes/claim-codes.csv                  # check the CSV, write previews
+   node scripts/send-backer-codes.mjs ~/prism-codes/claim-codes.csv --test you@example.com
+   node scripts/send-backer-codes.mjs ~/prism-codes/claim-codes.csv --send --limit 100
+   ```
+
+   Run `--send` again to carry on. Keep `sent.log` beside the CSV: it lists
+   the backers already emailed, and without it they are emailed again. Check
+   bounces in Resend, and message those backers through Kickstarter. Each code
+   links as `https://prismmtg.com/profile.html#claim=PRISM-XXXX-XXXX`: the page
+   fills the code in, and a hash never reaches a server or analytics.
 
 Redeeming is rate limited to 10 wrong codes an hour per account. A Founder who
 enters a code gets "already a Founder" and the code stays unused, so it can
