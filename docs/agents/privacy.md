@@ -15,7 +15,7 @@ Supabase, Netlify, Stripe, Resend, Umami, Cloudflare Turnstile, Discord, Scryfal
 
 ## Account deletion
 
-Self-serve from profile.html: `deleteAccount` (auth.js) posts to `/api/account-delete` (`account-delete-edge.ts`, tests `tests/account-delete.test.js`). The promises are in `privacy.html`; change both together. Order: Stripe (expire open sessions, cancel, no prorating), gallery, `reviewed_by` to NULL, `app_logs`, auth user, then contact and Stripe again. Every step repeats safely. An artist page stays only if it has approved work. The browser keeps its PRISMs: `forgetSyncHistory` drops the sync baselines, and `syncWithSupabase` checks the user still exists before trusting an empty cloud.
+Self-serve from profile.html: `deleteAccount` (auth.js) posts to `/api/account-delete` (`account-delete-edge.ts`, tests `tests/account-delete.test.js`). The promises are in `privacy.html`; change both together. Order: Stripe (expire open sessions, cancel, no prorating), gallery, `reviewed_by` to NULL, `app_logs`, auth user, then contact and Stripe again. Every step repeats safely. An artist page stays only if it has approved work. The browser keeps its PRISMs: `forgetSyncHistory` drops the sync baselines, and `syncWithSupabase` checks the user still exists before trusting an empty cloud. Not covered: a second device that later signs in to a different new account.
 
 **By hand** (email requests, and team accounts, which the endpoint refuses):
 

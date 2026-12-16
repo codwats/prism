@@ -1409,3 +1409,12 @@ test('a deleted account never takes the PRISMs off a device', async () => {
     assert.equal(deck(prism(), 'D').cards.length, 1);
   });
 });
+
+test('a deletion whose response was lost still counts as deleted', async (t) => {
+  reset();
+  const { deleteAccount } = await import('../js/modules/auth.js');
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('timeout'); });
+  await assert.rejects(on('A', T(0), deleteAccount), /could not be deleted/);
+  deleteCloudAccount();
+  await on('A', T(1), deleteAccount);
+});

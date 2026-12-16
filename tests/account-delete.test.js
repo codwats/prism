@@ -86,6 +86,14 @@ endpointTest('an artist page with no approved work is deleted', async t => {
   assert.ok(at('DELETE https://db.example/rest/v1/gallery_artists?id=eq.a1') > -1);
 });
 
+endpointTest('a first checkout started during cleanup is still ended', async t => {
+  let reads = 0;
+  const data = { ...full, get '/stripe_customers?'() { return reads++ ? [{ stripe_customer_id: 'cus_late' }] : []; } };
+  const { response, at } = await run(t, { data });
+  assert.equal(response.status, 200);
+  assert.ok(at('checkout/sessions?customer=cus_late') > at('/auth/v1/admin/users'));
+});
+
 endpointTest('an account with no Membership or uploads never calls Stripe', async t => {
   const { response, calls } = await run(t);
   assert.equal(response.status, 200);

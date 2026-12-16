@@ -381,7 +381,7 @@ export async function deleteAccount() {
   const supabase = getSupabase();
   const { data: { session } = {} } = await supabase?.auth.getSession() || { data: {} };
   if (!session) throw new Error('Please sign in first.');
-  const failed = 'Your account could not be deleted. Try again, or email prismmtg@gmail.com.';
+  let failure = 'Your account could not be deleted. Try again, or email prismmtg@gmail.com.';
   let response;
   try {
     response = await fetch('/api/account-delete', {
@@ -390,10 +390,13 @@ export async function deleteAccount() {
       body: JSON.stringify({ confirm: 'DELETE' }),
       signal: AbortSignal.timeout(30000)
     });
-  } catch {
-    throw new Error(failed);
+    if (!response.ok) failure = (await response.json().catch(() => ({}))).error || failure;
+  } catch { /* no answer: the check below says whether it finished */ }
+  if (!response?.ok) {
+    // A lost response, or a retry after one: the account may already be gone.
+    const { error } = await supabase.auth.getUser();
+    if (error?.code !== 'user_not_found') throw new Error(failure);
   }
-  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || failed);
   forgetSyncHistory();
   // The account is gone, so only the local session is left to drop.
   await supabase.auth.signOut({ scope: 'local' });

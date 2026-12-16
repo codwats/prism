@@ -1,6 +1,6 @@
 /**
- * Service-role PostgREST calls for the Discord app (#558), shared by the edge
- * function and the scheduled digest. Plain .js beside stripe-helpers.js for the
+ * Service-role PostgREST calls, shared by the Discord app (#558, edge function
+ * and scheduled digest) and account deletion. Plain .js beside stripe-helpers.js for the
  * same reason (see there). Throws on a non-2xx with the status and body, so the
  * caller's catch logs what went wrong.
  */

@@ -135,7 +135,8 @@ const client = {
 	rpc,
 	auth: {
 		getSession: async () => ({ data: { session: { user: { id: 'u1' } } } }),
-		getUser: async () => ({ error: account.deleted ? { message: 'User from sub claim in JWT does not exist' } : null }),
+		signOut: async () => ({ error: null }),
+		getUser: async () => ({ error: account.deleted ? { code: 'user_not_found', message: 'User from sub claim in JWT does not exist' } : null }),
 		onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
 	},
 };

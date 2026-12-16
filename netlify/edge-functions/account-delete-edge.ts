@@ -126,11 +126,13 @@ export default async function handler(request: Request): Promise<Response> {
       return jsonResponse(request, 409, { error: 'Team accounts are deleted by hand. Email prismmtg@gmail.com.' });
     }
 
-    const [billing] = await rest(`stripe_customers?user_id=eq.${userId}&select=stripe_customer_id`);
-    if (billing) {
-      if (!Deno.env.get('STRIPE_SECRET_KEY')) throw new Error('STRIPE_SECRET_KEY is not set');
-      await endBilling(billing.stripe_customer_id);
-    }
+    const findCustomer = async () => {
+      const [row] = await rest(`stripe_customers?user_id=eq.${userId}&select=stripe_customer_id`);
+      if (row && !Deno.env.get('STRIPE_SECRET_KEY')) throw new Error('STRIPE_SECRET_KEY is not set');
+      return row?.stripe_customer_id as string | undefined;
+    };
+    let customer = await findCustomer();
+    if (customer) await endBilling(customer);
 
     const artistId = await clearGallery(rest, url, key, userId);
 
@@ -139,6 +141,9 @@ export default async function handler(request: Request): Promise<Response> {
     await write(rest, 'PATCH', `gallery_artist_claims?reviewed_by=eq.${userId}`, { reviewed_by: null });
     // Some log rows carry the email, so unlinking them is not enough.
     await write(rest, 'DELETE', `app_logs?user_id=eq.${userId}`);
+
+    // Read again: a first checkout in another tab creates the row mid-cleanup, and the delete removes it.
+    customer = await findCustomer();
 
     const deleted = await fetch(`${url}/auth/v1/admin/users/${userId}`, {
       method: 'DELETE', headers: { 'apikey': key, 'Authorization': `Bearer ${key}` },
@@ -149,9 +154,9 @@ export default async function handler(request: Request): Promise<Response> {
     try {
       // A settings save during cleanup recreates the contact; a checkout in another tab starts billing.
       if (artistId) await write(rest, 'DELETE', `gallery_artist_contacts?artist_id=eq.${artistId}`);
-      if (billing) await endBilling(billing.stripe_customer_id);
+      if (customer) await endBilling(customer);
     } catch (error) {
-      console.error(`Account delete: CHECK BY HAND, customer ${billing?.stripe_customer_id} artist ${artistId}:`, error);
+      console.error(`Account delete: CHECK BY HAND, customer ${customer} artist ${artistId}:`, error);
     }
 
     return jsonResponse(request, 200, { deleted: true });
