@@ -1,14 +1,8 @@
 <!DOCTYPE html>
 <html lang="en" class="wa-cloak">
   <head>
-    <!-- Google tag (gtag.js) -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-VHXCWY6VT9"></script>
-    <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-      gtag('config', 'G-VHXCWY6VT9');
-    </script>
+    <!-- Cookieless analytics (docs/adr/0006). data-exclude-hash keeps login tokens and claim codes out. -->
+    <script defer src="https://cloud.umami.is/script.js" data-website-id="04a6739f-fbf6-4601-ab8b-a8e385e2502c" data-exclude-hash="true" data-domains="prismmtg.com,www.prismmtg.com"></script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Terms of Service - PRISM</title>
@@ -72,95 +66,92 @@
       <main class="wa-stack wa-gap-xl" style="max-width: 800px; margin: 0 auto; padding: var(--wa-space-xl);">
         <div class="wa-stack wa-gap-m">
           <h1 class="wa-heading-xl">Terms of Service</h1>
-          <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);">Last updated: March 2026</p>
+          <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);">Last updated: December 16, 2026</p>
         </div>
 
         <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">1. Acceptance of Terms</h2>
-          <p>By accessing or using PRISM ("the Service"), you agree to be bound by these Terms of Service. If you do not agree to these terms, do not use the Service.</p>
+          <h2 class="wa-heading-m">1. Acceptance</h2>
+          <p>PRISM is operated by DefCat Productions, 8611 Concord Mills Blvd #252, Concord, NC 28027, USA. By using PRISM (the "Service"), you agree to these terms and our <a href="privacy.html">Privacy Policy</a>. If you do not agree, do not use the Service.</p>
         </section>
 
         <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">2. Description of Service</h2>
-          <p>PRISM is a free tool that helps Magic: The Gathering players manage shared cards across multiple Commander decks using a sleeve marking system. The Service allows you to:</p>
+          <h2 class="wa-heading-m">2. The Service</h2>
+          <p>PRISM helps Magic: The Gathering players mark sleeves for cards shared between decks. Using it in your browser is free and needs no account. A paid Membership adds cloud sync and extra tools.</p>
+        </section>
+
+        <section class="wa-stack wa-gap-m">
+          <h2 class="wa-heading-m">3. Accounts</h2>
+          <p>Accounts are optional. You must be at least 13, give accurate information, keep your sign-in secure, not share your account, and tell us about any unauthorized access.</p>
+        </section>
+
+        <section class="wa-stack wa-gap-m">
+          <h2 class="wa-heading-m">4. Membership, billing and refunds</h2>
           <ul class="wa-stack wa-gap-xs" style="padding-left: var(--wa-space-l);">
-            <li>Create and manage deck lists</li>
-            <li>Generate sleeve marking guides</li>
-            <li>Export data for personal use</li>
-            <li>Optionally sync data across devices with an account</li>
+            <li>A Membership is billed through Stripe, monthly or yearly, at the price shown when you join. It renews until you cancel.</li>
+            <li>Cancel any time from your Profile page. You keep access until the end of the period you paid for.</li>
+            <li>Ask within 14 days of a charge and we will refund it in full. Otherwise we do not give partial refunds. This does not limit rights the law gives you.</li>
+            <li>If we change the price, we will tell you before your next renewal.</li>
+            <li>A lifetime Membership (Founders, including backers) lasts for as long as the Service and your account exist. Deleting your account ends it; ask us if you want it restored.</li>
           </ul>
         </section>
 
         <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">3. User Accounts</h2>
-          <p>Account creation is optional. If you create an account:</p>
-          <ul class="wa-stack wa-gap-xs" style="padding-left: var(--wa-space-l);">
-            <li>You must provide accurate information</li>
-            <li>You are responsible for maintaining the security of your account</li>
-            <li>You must notify us immediately of any unauthorized access</li>
-            <li>You may not share your account with others</li>
-          </ul>
-        </section>
-
-        <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">4. Acceptable Use</h2>
+          <h2 class="wa-heading-m">5. Acceptable use</h2>
           <p>You agree not to:</p>
           <ul class="wa-stack wa-gap-xs" style="padding-left: var(--wa-space-l);">
-            <li>Use the Service for any unlawful purpose</li>
-            <li>Attempt to gain unauthorized access to the Service or its systems</li>
-            <li>Interfere with or disrupt the Service</li>
-            <li>Upload malicious content or code</li>
-            <li>Use automated systems to access the Service in a manner that exceeds reasonable use</li>
+            <li>Use the Service unlawfully</li>
+            <li>Try to gain unauthorized access, or disrupt the Service</li>
+            <li>Upload malicious code</li>
+            <li>Automate access beyond reasonable use</li>
             <li>Resell or redistribute the Service without permission</li>
           </ul>
         </section>
 
         <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">5. Intellectual Property</h2>
-          <h3 class="wa-heading-s">Our Content</h3>
-          <p>The PRISM application, including its design, code, and documentation, is owned by us and protected by intellectual property laws.</p>
-
-          <h3 class="wa-heading-s">Your Content</h3>
-          <p>You retain ownership of any deck lists or data you create. By using the Service, you grant us a limited license to store and display your content as necessary to provide the Service.</p>
-
-          <h3 class="wa-heading-s">Third-Party Content</h3>
-          <p>Magic: The Gathering card names, images, and related content are property of Wizards of the Coast. Card data and images are provided by Scryfall under their terms of use. PRISM is not affiliated with or endorsed by Wizards of the Coast or Scryfall.</p>
+          <h2 class="wa-heading-m">6. Your content and ours</h2>
+          <p>The PRISM application, its design and code belong to us or our licensors. Your decks and other data belong to you; you let us store and display them as needed to run the Service.</p>
+          <p>Magic: The Gathering card names, images and related content are property of Wizards of the Coast. Card data and images come from Scryfall. PRISM is not affiliated with or endorsed by either.</p>
         </section>
 
         <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">6. Service Availability</h2>
-          <p>We strive to maintain the Service but do not guarantee:</p>
+          <h2 class="wa-heading-m">7. Gallery</h2>
           <ul class="wa-stack wa-gap-xs" style="padding-left: var(--wa-space-l);">
-            <li>Uninterrupted access to the Service</li>
-            <li>That the Service will be error-free</li>
-            <li>That data will never be lost</li>
+            <li>You keep the copyright in what you upload. You give us a non-exclusive, royalty-free licence to host, resize and display it on PRISM.</li>
+            <li>Upload only your own work, or work you have permission to share. Credit other makers, label AI-assisted work and keep it MTG-related and safe for work.</li>
+            <li>Proxies, tokens and showcase pieces may be downloaded for personal, non-commercial use, with credit to the artist.</li>
+            <li>Alters are for display only and not for reproduction, unless the artist allows downloads.</li>
+            <li>We may reject or remove any work. To request a takedown, including for copyright, email <a href="mailto:prismmtg@gmail.com">prismmtg@gmail.com</a> with a link to the work and why you have rights in it.</li>
+            <li>A commission is an agreement between you and the artist. We only pass on the first message.</li>
           </ul>
-          <p>We recommend regularly exporting your data as a backup.</p>
         </section>
 
         <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">7. Disclaimer of Warranties</h2>
-          <p>THE SERVICE IS PROVIDED "AS IS" WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED. WE DISCLAIM ALL WARRANTIES INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.</p>
+          <h2 class="wa-heading-m">8. Availability</h2>
+          <p>We try to keep the Service running but do not promise uninterrupted or error-free access, or that data will never be lost. Keep backups of your PRISMs.</p>
         </section>
 
         <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">8. Limitation of Liability</h2>
-          <p>TO THE MAXIMUM EXTENT PERMITTED BY LAW, WE SHALL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, INCLUDING LOSS OF DATA, ARISING FROM YOUR USE OF THE SERVICE.</p>
+          <h2 class="wa-heading-m">9. Warranties</h2>
+          <p>THE SERVICE IS PROVIDED "AS IS" WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT, TO THE EXTENT THE LAW ALLOWS.</p>
         </section>
 
         <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">9. Termination</h2>
-          <p>We may suspend or terminate your access to the Service at any time for violation of these terms or for any other reason. You may delete your account at any time.</p>
+          <h2 class="wa-heading-m">10. Liability</h2>
+          <p>TO THE MAXIMUM EXTENT PERMITTED BY LAW, WE ARE NOT LIABLE FOR INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL OR PUNITIVE DAMAGES, INCLUDING LOSS OF DATA.</p>
         </section>
 
         <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">10. Changes to Terms</h2>
-          <p>We may modify these terms at any time. Continued use of the Service after changes constitutes acceptance of the new terms. Significant changes will be communicated via the Service.</p>
+          <h2 class="wa-heading-m">11. Ending access</h2>
+          <p>We may suspend or end access for breaking these terms. If we end a paid Membership for any other reason, we refund the unused part. You can ask us to delete your account at any time.</p>
         </section>
 
         <section class="wa-stack wa-gap-m">
-          <h2 class="wa-heading-m">11. Contact</h2>
-          <p>For questions about these Terms, contact us at:</p>
+          <h2 class="wa-heading-m">12. Changes</h2>
+          <p>We may change these terms. We will post the new version here and give notice on the site of significant changes. Continuing to use the Service means you accept them.</p>
+        </section>
+
+        <section class="wa-stack wa-gap-m">
+          <h2 class="wa-heading-m">13. Contact</h2>
           <p><a href="mailto:prismmtg@gmail.com">prismmtg@gmail.com</a></p>
         </section>
       </main>

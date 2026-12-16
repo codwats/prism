@@ -120,12 +120,12 @@ export default async function handler(request: Request): Promise<Response> {
       body.message,
       '',
       ...(artwork ? [`Regarding: ${title}`, `Thumbnail: ${thumb}`, `In the gallery: ${link}`, ''] : []),
-      'Reply to this email to answer them directly. PRISM relays one message and keeps no copy.',
+      'Reply to this email to answer them directly. PRISM passes on one message.',
     ].join('\n');
     const html = `<p>Someone on PRISM would like to commission you, ${escapeHtml(String(artist.name))}.</p>
 <p style="white-space:pre-wrap">${escapeHtml(body.message)}</p>
 ${artwork ? `<p>Regarding: <a href="${escapeHtml(link)}">${escapeHtml(title)}</a><br><img src="${escapeHtml(thumb)}" alt="${escapeHtml(title)}" width="240"></p>` : ''}
-<p>Reply to this email to answer them directly. PRISM relays one message and keeps no copy.</p>`;
+<p>Reply to this email to answer them directly. PRISM passes on one message.</p>`;
 
     // Claim first: the RPC returns the new ledger row's id, or null at a limit.
     const claimRes = await fetch(`${supabaseUrl}/rest/v1/rpc/claim_gallery_commission_send`, {

@@ -139,15 +139,17 @@ export function isConfigured() {
   return SUPABASE_URL !== 'YOUR_SUPABASE_URL' && SUPABASE_ANON_KEY !== 'YOUR_SUPABASE_ANON_KEY';
 }
 
-// Fire a Google Analytics event if gtag is present. Centralised here so every
-// logToSupabase call doubles as a funnel event — GA covers anonymous users,
+// Only these properties leave for analytics: counts and fixed labels, never
+// email, names, card names, URLs or error text (privacy.html promises that).
+const ANALYTICS_KEYS = new Set(['level', 'kind', 'page', 'service', 'format', 'bracket', 'cardCount', 'deckCount', 'splitGroupCount', 'skipped']);
+
+// Fire an analytics (Umami) event if the script loaded. Centralised here so every
+// logToSupabase call doubles as a funnel event — analytics covers anonymous users,
 // who can't write to app_logs (RLS restricts INSERT to authenticated users).
 export function trackEvent(name, params = {}) {
   try {
-    if (typeof window.gtag !== 'function') return;
-    const safe = { ...params };
-    delete safe.email; // never send PII to GA
-    window.gtag('event', name, safe);
+    const safe = Object.fromEntries(Object.entries(params).filter(([key]) => ANALYTICS_KEYS.has(key)));
+    window.umami?.track(name, safe);
   } catch {
     // Analytics must never break the app.
   }
@@ -166,7 +168,7 @@ export async function logToSupabase(level, message, metadata = null) {
     // anyway, so skip them instead of erroring into the console.
     const { data: { session } } = await client.auth.getSession();
     if (!session?.user) return;
-    // Strip email PII before persisting, mirroring trackEvent's GA rule —
+    // Strip email PII before persisting, mirroring trackEvent's rule —
     // app_logs rows already carry user_id, so the email adds nothing.
     let safeMetadata = metadata;
     if (metadata && typeof metadata === 'object' && 'email' in metadata) {

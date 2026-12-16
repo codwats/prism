@@ -10,6 +10,7 @@ Helps MTG players who share cards across decks mark sleeves with colored stripes
 - **Gallery** (`gallery.html`, `js/gallery.js`, `gallery_*` tables/RPCs, `gallery-artist`/`gallery-notify`/`commission` edge functions) → `docs/agents/gallery.md`
 - **Team ops** (`ops.html`, `js/ops.js`, `team_members`/`is_team()`, `ops_items`/`ops_comments`/`contacts`/`contact_notes`, Discord app `discord-interactions-edge.ts`/`netlify/functions/ops-digest.mts`) → `docs/agents/ops.md`
 - **Token pack** (`tokens.js`, `features/token-pack.js`, `getTokenTypes`/`searchTokens`, `tokenChoices`/`token_choices`) → `docs/agents/token-pack.md`
+- **Privacy, legal, analytics, new third-party services** (`privacy.html`, `terms.html`, `trackEvent`) → `docs/agents/privacy.md`
 - **Domain terms** → `CONTEXT.md`; product policy → `PRODUCT.md`; decisions → `docs/adr/`
 - **Reviewing a diff** → `CODING_STANDARDS.md` (judgement calls; mechanical rules are in lint and `tests/schema-rules.test.js`)
 

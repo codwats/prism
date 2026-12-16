@@ -273,7 +273,7 @@ function setupEventListeners() {
       elements.deleteAccountDialog?.removeAttribute('open');
       // ponytail: no client-side account deletion API yet — needs a server-side
       // (service-role) function. Surface the manual path until that exists.
-      showError('Account deletion is not automated yet. Contact us on Discord and we will remove your account and synced data.');
+      showError('Account deletion is not automated yet. Email prismmtg@gmail.com from your account address and we will delete your account and synced data.');
     });
   }
 

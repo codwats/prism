@@ -225,6 +225,14 @@ _In code_: `gallery_artworks.highlighted`, deliberately independent of `store_ur
 A request from a signed-in visitor to an Artist who has commissions open. PRISM relays it once and keeps both addresses private; the conversation continues by reply, away from PRISM.
 _Avoid_: contact request, inquiry, order
 
+**Service email**:
+An email an account needs in order to work, sent because of something its holder or the service did: password reset, backer claim code, Commission relay. It needs no Marketing consent and never promotes anything.
+_Avoid_: notification, system email
+
+**Marketing consent**:
+A person's separate, optional yes to news about PRISM and its store. It is off until they give it, they can withdraw it at any time, and having an account does not imply it.
+_Avoid_: subscription (that is billing), opt-in, newsletter signup
+
 **Premier set**:
 A main Magic expansion, Universes Beyond included, as opposed to Commander products, Masters sets and other supplemental releases. Lorwyn Eclipsed, Reality Fracture and Star Trek are Premier sets.
 _Avoid_: main set, Standard set, expansion
