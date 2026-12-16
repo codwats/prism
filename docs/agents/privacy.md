@@ -15,10 +15,13 @@ Supabase, Netlify, Stripe, Resend, Umami, Cloudflare Turnstile, Discord, Scryfal
 
 ## Account deletion
 
-Self-serve from profile.html: `deleteAccount` (auth.js) posts to `/api/account-delete` (`account-delete-edge.ts`, tests `tests/account-delete.test.js`). The promises are in `privacy.html`; change both together. Order: Stripe (expire open sessions, cancel, no prorating), gallery, `reviewed_by` to NULL, `app_logs`, auth user, then contact and Stripe again. Every step repeats safely. An artist page stays only if it has approved work. The browser keeps its PRISMs: `forgetSyncHistory` drops the sync baselines, and `syncWithSupabase` checks the user still exists before trusting an empty cloud. Not covered: a second device that later signs in to a different new account.
+Self-serve from profile.html: `deleteAccount` (auth.js) posts to `/api/account-delete` (`account-delete-edge.ts`, tests `tests/account-delete.test.js`). The promises are in `privacy.html`; change both together. Order: Stripe (expire open sessions, cancel, no prorating), gallery, `reviewed_by` to NULL, `app_logs`, Stripe again, auth user. Every step repeats safely. Once the user is gone nothing can be retried, so a last sweep of Stripe, commissions and uploads catches what another tab wrote meanwhile and logs `CHECK BY HAND` for what fails. A checkout paid during or after the deletion is cancelled and refunded by the Stripe webhook (`docs/agents/billing.md`). An artist page stays only if it has approved work. The browser keeps its PRISMs: `forgetSyncHistory` drops the sync baselines (and stamps `resetAt`, so a sync still running can't write them back), and `syncWithSupabase` checks the user still exists before trusting an empty cloud. Not covered: a second device that later signs in to a different new account.
 
 **By hand** (email requests, and team accounts, which the endpoint refuses):
 
 1. Confirm the request comes from the account's email address.
 2. Team members: give their Ops tasks to someone else (a task must have an owner) and remove their `team_members` row. Then they can use the button, if they can still sign in.
 3. Otherwise follow the order in `account-delete-edge.ts`.
+4. Check before you confirm to them: the auth user is gone; a kept artist page has commissions closed and no `gallery_artist_contacts` row; Stripe shows no active subscription for the customer (cancel and refund any).
+
+**If the auth delete fails** for someone with approved artwork, Storage may be refusing because they own its files: reassign the owner and retry. Supabase dropped that foreign key upstream, but deleting such a user is not yet tried on the live project. By then billing and uploads are already cleared, and the button fails the same way every time.

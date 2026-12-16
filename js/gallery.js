@@ -1199,6 +1199,13 @@ async function renderEditArtwork(root, id) {
     : artwork.status === 'pending' ? 'gallery.html?view=admin'
     : `gallery.html?art=${encodeURIComponent(artwork.id)}`;
 
+  // Only a pending upload has a Withdraw button; approved work is removed by an admin.
+  const replaceHint = {
+    pending: 'withdraw this upload and submit a new one to replace it.',
+    approved: 'to replace it, email <a href="mailto:prismmtg@gmail.com">prismmtg@gmail.com</a> to have it removed, then submit a new one.',
+    rejected: 'submit a new upload instead.'
+  }[artwork.status];
+
   root.innerHTML = `
     ${breadcrumbHtml([{ label: 'Gallery', href: 'gallery.html' }, { label: 'Edit artwork' }])}
     <h1 class="wa-heading-2xl">Edit artwork</h1>
@@ -1210,7 +1217,7 @@ async function renderEditArtwork(root, id) {
         <div class="gallery-thumb">${artwork.imageUrl ? `<img src="${escapeHtml(artwork.imageUrl)}" alt="" loading="lazy" />` : '<wa-icon name="image"></wa-icon>'}</div>
         <div class="gallery-rowmeta">
           ${STATUS_TAGS[artwork.status] || ''}
-          <span class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">The image can&rsquo;t be changed — withdraw this upload and submit a new one to replace it.</span>
+          <span class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">The image can&rsquo;t be changed — ${replaceHint}</span>
         </div>
       </div>
       ${artworkFieldsHtml(artwork)}

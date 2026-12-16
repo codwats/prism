@@ -75,4 +75,4 @@ The deck-card loop uses **continue-on-error**: a failing RPC for one deck is log
 
 ## Account deletion
 
-A deleted account's token stays valid until it expires and reads an empty cloud. `syncWithSupabase` therefore calls `getUser` before merging an empty cloud over existing baselines, and `deleteAccount` (auth.js) calls `forgetSyncHistory`, so the browser's PRISMs are kept (`docs/agents/privacy.md`).
+A deleted account's token stays valid until it expires and reads an empty cloud. `syncWithSupabase` therefore calls `getUser` before merging an empty cloud over existing baselines, and `deleteAccount` (auth.js) calls `forgetSyncHistory`, so the browser's PRISMs are kept (`docs/agents/privacy.md`). The reset stamps `syncState.resetAt`: `commitPrismBaseline`, the only place a finished sync records its baseline, skips when that changed since the sync started, and an empty PRISM older than it is not dropped as a placeholder.

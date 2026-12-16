@@ -11,6 +11,7 @@ const expected = {
   'commandertemplate-edge': ['Content-Type', 'POST, OPTIONS'],
   'stripe-checkout-edge': [AUTH, 'POST, OPTIONS'],
   'stripe-portal-edge': [AUTH, 'POST, OPTIONS'],
+  'account-delete-edge': [AUTH, 'POST, OPTIONS'],
   'commission-edge': [AUTH, 'POST, OPTIONS'],
   'gallery-artist-edge': [AUTH, 'POST, OPTIONS'],
   'gallery-notify-edge': [AUTH, 'POST, OPTIONS'],

@@ -69,3 +69,53 @@ endpointTest('an unhandled event type writes nothing', async t => {
   const requests = await deliver(t, { type: 'invoice.payment_failed', data: { object: {} } });
   assert.equal(requests.length, 0);
 });
+
+// A checkout paid while or after its account was deleted.
+async function deliverLate(t, { auth = [404, { error_code: 'user_not_found' }], status = 'active', charges } = {}) {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const call = `${options.method || 'GET'} ${url}`;
+    calls.push(options.body && call.includes('/refunds') ? `${call} ${options.body}` : call);
+    if (call.includes('/rest/v1/stripe_customers')) return Response.json({ code: '23503' }, { status: 409 });
+    if (call.includes('/auth/v1/admin/users/')) return Response.json(auth[1], { status: auth[0] });
+    if (call.includes('/v1/subscriptions/')) return Response.json({ ...sub, status });
+    if (call.includes('/v1/charges?')) return Response.json({ data: charges });
+    return Response.json({});
+  });
+  t.mock.method(console, 'error', () => {});
+  const previous = globalThis.Deno;
+  globalThis.Deno = { env: { get: key => env[key] } };
+  t.after(() => { globalThis.Deno = previous; });
+  const event = { id: 'evt_1', created: CREATED, type: 'checkout.session.completed', data: { object: { client_reference_id: 'u1', customer: 'cus_1', subscription: 'sub_1', created: CREATED - 60 } } };
+  const error = await handleEvent(event).then(() => null, e => e);
+  return { calls, error };
+}
+
+endpointTest('a checkout paid for a deleted account is cancelled and refunded', async t => {
+  const { calls, error } = await deliverLate(t, { charges: [{ id: 'ch_1', paid: true, refunded: false }, { id: 'ch_declined', paid: false, refunded: false }] });
+  assert.equal(error, null);
+  assert.deepEqual(calls.slice(2), [
+    'GET https://api.stripe.com/v1/subscriptions/sub_1',
+    'DELETE https://api.stripe.com/v1/subscriptions/sub_1',
+    `GET https://api.stripe.com/v1/charges?customer=cus_1&created[gte]=${CREATED - 60}&limit=100`,
+    'POST https://api.stripe.com/v1/refunds charge=ch_1',
+  ]);
+});
+
+endpointTest('undoing the same checkout twice cancels and refunds nothing more', async t => {
+  const { calls, error } = await deliverLate(t, { status: 'canceled', charges: [{ id: 'ch_1', paid: true, refunded: true }] });
+  assert.equal(error, null);
+  assert.equal(calls.some(c => /^(DELETE|POST) https:\/\/api\.stripe/.test(c)), false);
+});
+
+for (const [name, auth] of [
+  ['the account still exists', [200, { id: 'u1' }]],
+  ['Auth is down', [500, {}]],
+  ['a 404 is not about the user', [404, { message: 'no route' }]],
+]) {
+  endpointTest(`a failed customer write never touches Stripe when ${name}`, async t => {
+    const { calls, error } = await deliverLate(t, { auth });
+    assert.match(error.message, /stripe_customers: 409/);
+    assert.equal(calls.some(c => c.includes('api.stripe.com')), false);
+  });
+}

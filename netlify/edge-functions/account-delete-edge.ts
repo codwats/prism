@@ -7,13 +7,15 @@
  * privacy.html; keep the two in step (docs/agents/privacy.md).
  *
  * Every step is safe to repeat: a failure answers 500 and the user tries again.
- * Stripe goes first, so no account is ever gone while still being billed.
+ * Stripe goes first, so no account is ever gone while still being billed; a
+ * checkout paid meanwhile is undone by the Stripe webhook.
  *
  * Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, STRIPE_SECRET_KEY (only needed
  * for accounts with a Stripe customer).
  */
 
 import { isMissingCustomer, missingEnv } from './lib/stripe-helpers.js';
+import { cancelSubscription, stripeRequest } from './lib/stripe-api.js';
 import { supabaseRest } from './lib/supabase-rest.js';
 import { corsHelpers } from './lib/cors.js';
 
@@ -22,53 +24,46 @@ const { getCorsHeaders, jsonResponse } = corsHelpers({ allowMethods: 'POST, OPTI
 const PAGE = 1000;
 type Rest = ReturnType<typeof supabaseRest>;
 
-async function stripe(method: string, path: string) {
-  const res = await fetch(`https://api.stripe.com/v1/${path}`, {
-    method,
-    headers: { 'Authorization': `Bearer ${Deno.env.get('STRIPE_SECRET_KEY')}` },
-  });
-  const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(`Stripe ${method} ${path} failed: ${res.status}`), { stripeError: data?.error });
-  return data;
-}
-
 /** Expires open Checkout sessions, then cancels every subscription now, unprorated. */
 async function endBilling(customer: string) {
   const id = encodeURIComponent(customer);
   try {
-    const sessions = await stripe('GET', `checkout/sessions?customer=${id}&status=open&limit=100`);
-    for (const s of sessions.data) await stripe('POST', `checkout/sessions/${s.id}/expire`);
-    const subs = await stripe('GET', `subscriptions?customer=${id}&limit=100`);
-    for (const s of subs.data) {
-      if (s.status !== 'canceled' && s.status !== 'incomplete_expired') await stripe('DELETE', `subscriptions/${s.id}`);
-    }
+    const sessions = await stripeRequest('GET', `checkout/sessions?customer=${id}&status=open&limit=100`);
+    for (const s of sessions.data) await stripeRequest('POST', `checkout/sessions/${s.id}/expire`);
+    const subs = await stripeRequest('GET', `subscriptions?customer=${id}&limit=100`);
+    for (const s of subs.data) await cancelSubscription(s);
   } catch (error) {
     // A customer id from another key bills nothing (#258).
     if (!isMissingCustomer((error as { stripeError?: unknown }).stripeError)) throw error;
   }
 }
 
-const write = (rest: Rest, method: string, path: string, body?: unknown) =>
+// rest() parses the answer as JSON, so a change must ask for its rows back.
+const changeRows = (rest: Rest, method: string, path: string, body?: unknown) =>
   rest(path, { method, headers: { 'Prefer': 'return=representation' }, ...(body ? { body: JSON.stringify(body) } : {}) });
 
-/** Removes pending and rejected uploads and closes or removes the artist page. Returns the page id. */
-async function clearGallery(rest: Rest, url: string, key: string, userId: string): Promise<string | undefined> {
-  await write(rest, 'DELETE', `gallery_artworks?uploader_id=eq.${userId}&status=neq.approved`);
+/** Closes commissions and removes the private address behind them. */
+async function closeCommissions(rest: Rest, artistId: string) {
+  await changeRows(rest, 'PATCH', `gallery_artists?id=eq.${artistId}`, { commissions_open: false, commission_note: '' });
+  await changeRows(rest, 'DELETE', `gallery_artist_contacts?artist_id=eq.${artistId}`);
+}
 
+/** Closes the artist page, or deletes it when it shows no approved work. Returns the page if it stays. */
+async function closeArtistPage(rest: Rest, userId: string): Promise<{ id: string; avatar_url: string | null } | undefined> {
   const [artist] = await rest(`gallery_artists?user_id=eq.${userId}&select=id,avatar_url`);
-  let avatar = '';
-  if (artist) {
-    await write(rest, 'DELETE', `gallery_artist_contacts?artist_id=eq.${artist.id}`);
-    const approved = await rest(`gallery_artworks?artist_id=eq.${artist.id}&status=eq.approved&select=id&limit=1`);
-    if (approved.length) {
-      avatar = artist.avatar_url ?? '';
-      await write(rest, 'PATCH', `gallery_artists?id=eq.${artist.id}`, { commissions_open: false, commission_note: '' });
-    } else {
-      await write(rest, 'DELETE', `gallery_artists?id=eq.${artist.id}`);
-    }
-  }
+  if (!artist) return undefined;
+  await closeCommissions(rest, artist.id);
+  const approved = await rest(`gallery_artworks?artist_id=eq.${artist.id}&status=eq.approved&select=id&limit=1`);
+  if (approved.length) return artist;
+  await changeRows(rest, 'DELETE', `gallery_artists?id=eq.${artist.id}`);
+  return undefined;
+}
 
-  // The whole folder, so files that never got a row go too. Approved images and a kept page's avatar stay.
+/** Deletes pending and rejected uploads, and every file in the folder that no approved work or `avatar` uses. */
+async function clearUploads(rest: Rest, url: string, key: string, userId: string, avatar: string) {
+  // By folder too: once the account is gone, uploader_id is NULL.
+  await changeRows(rest, 'DELETE', `gallery_artworks?or=(uploader_id.eq.${userId},image_path.like.${userId}/*)&status=neq.approved`);
+
   const headers = { 'apikey': key, 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' };
   const files: string[] = [];
   for (let offset = 0; ; offset += PAGE) {
@@ -80,16 +75,21 @@ async function clearGallery(rest: Rest, url: string, key: string, userId: string
     files.push(...page.map((f: { name: string }) => `${userId}/${f.name}`));
     if (page.length < PAGE) break;
   }
-  const kept = await rest(`gallery_artworks?status=eq.approved&image_path=like.${userId}/*&select=image_path`);
-  const keep = new Set(kept.map((a: { image_path: string }) => a.image_path));
+  // Paged like the files: a kept image missing from this list would be deleted.
+  const keep = new Set<string>();
+  for (let offset = 0; ; offset += PAGE) {
+    const page = await rest(`gallery_artworks?status=eq.approved&image_path=like.${userId}/*&select=image_path&order=id&limit=${PAGE}&offset=${offset}`);
+    for (const a of page) keep.add(a.image_path);
+    if (page.length < PAGE) break;
+  }
   const doomed = files.filter((path) => !keep.has(path) && !avatar.endsWith(`/gallery-art/${path}`));
-  if (doomed.length) {
+  // Storage takes at most PAGE files per delete.
+  for (let i = 0; i < doomed.length; i += PAGE) {
     const res = await fetch(`${url}/storage/v1/object/gallery-art`, {
-      method: 'DELETE', headers, body: JSON.stringify({ prefixes: doomed }),
+      method: 'DELETE', headers, body: JSON.stringify({ prefixes: doomed.slice(i, i + PAGE) }),
     });
     if (!res.ok) throw new Error(`Storage delete failed: ${res.status}`);
   }
-  return artist?.id;
 }
 
 export default async function handler(request: Request): Promise<Response> {
@@ -126,37 +126,43 @@ export default async function handler(request: Request): Promise<Response> {
       return jsonResponse(request, 409, { error: 'Team accounts are deleted by hand. Email prismmtg@gmail.com.' });
     }
 
-    const findCustomer = async () => {
+    const stopBilling = async () => {
       const [row] = await rest(`stripe_customers?user_id=eq.${userId}&select=stripe_customer_id`);
-      if (row && !Deno.env.get('STRIPE_SECRET_KEY')) throw new Error('STRIPE_SECRET_KEY is not set');
+      if (row) await endBilling(row.stripe_customer_id);
       return row?.stripe_customer_id as string | undefined;
     };
-    let customer = await findCustomer();
-    if (customer) await endBilling(customer);
+    await stopBilling();
 
-    const artistId = await clearGallery(rest, url, key, userId);
+    const page = await closeArtistPage(rest, userId);
+    const clearFiles = () => clearUploads(rest, url, key, userId, page?.avatar_url ?? '');
+    await clearFiles();
 
     // These two keys have no ON DELETE and would block the delete.
-    await write(rest, 'PATCH', `gallery_artworks?reviewed_by=eq.${userId}`, { reviewed_by: null });
-    await write(rest, 'PATCH', `gallery_artist_claims?reviewed_by=eq.${userId}`, { reviewed_by: null });
-    // Some log rows carry the email, so unlinking them is not enough.
-    await write(rest, 'DELETE', `app_logs?user_id=eq.${userId}`);
+    await changeRows(rest, 'PATCH', `gallery_artworks?reviewed_by=eq.${userId}`, { reviewed_by: null });
+    await changeRows(rest, 'PATCH', `gallery_artist_claims?reviewed_by=eq.${userId}`, { reviewed_by: null });
+    // privacy.html promises these go; the foreign key would only unlink them.
+    await changeRows(rest, 'DELETE', `app_logs?user_id=eq.${userId}`);
 
-    // Read again: a first checkout in another tab creates the row mid-cleanup, and the delete removes it.
-    customer = await findCustomer();
+    // Again, while a failure can still be retried: another tab may have checked out meanwhile.
+    const customer = await stopBilling();
 
     const deleted = await fetch(`${url}/auth/v1/admin/users/${userId}`, {
       method: 'DELETE', headers: { 'apikey': key, 'Authorization': `Bearer ${key}` },
     });
     if (!deleted.ok) throw new Error(`Auth delete failed: ${deleted.status} ${await deleted.text()}`);
 
-    // The account is gone, so a retry is impossible: log what a late write left behind.
-    try {
-      // A settings save during cleanup recreates the contact; a checkout in another tab starts billing.
-      if (artistId) await write(rest, 'DELETE', `gallery_artist_contacts?artist_id=eq.${artistId}`);
-      if (customer) await endBilling(customer);
-    } catch (error) {
-      console.error(`Account delete: CHECK BY HAND, customer ${customer} artist ${artistId}:`, error);
+    // The account is gone, so no tab can add rows any more and no retry is possible: sweep
+    // up what one wrote during the cleanup, each on its own, and log what fails. A checkout
+    // that still gets paid is cancelled and refunded by the Stripe webhook.
+    // shortcut: a tab's token can still upload a file with no row until it expires (about an
+    // hour); nothing links to it. Sweep the folder on a schedule if that ever matters.
+    const late = await Promise.allSettled([
+      customer && endBilling(customer),
+      page && closeCommissions(rest, page.id),
+      clearFiles(),
+    ]);
+    for (const result of late) {
+      if (result.status === 'rejected') console.error(`Account delete: CHECK BY HAND, user ${userId} customer ${customer} artist ${page?.id}:`, result.reason);
     }
 
     return jsonResponse(request, 200, { deleted: true });

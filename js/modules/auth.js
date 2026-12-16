@@ -1,5 +1,5 @@
 // Authentication module for Prism
-import { getSupabase, isConfigured, logToSupabase, loadSupabaseSdk, hasStoredSession } from './supabase-client.js';
+import { getSupabase, isConfigured, logToSupabase, loadSupabaseSdk, hasStoredSession, postSignedIn } from './supabase-client.js';
 import { syncWithSupabase, forgetSyncHistory } from './storage.js';
 import { clearEntitlementCache } from './billing.js';
 import { debugLog } from '../core/utils.js';
@@ -378,24 +378,16 @@ export async function signOut() {
 
 // Deletes the signed-in account (/api/account-delete). This browser's PRISMs stay.
 export async function deleteAccount() {
+  const response = await postSignedIn('/api/account-delete', { confirm: 'DELETE' }, 30000);
   const supabase = getSupabase();
-  const { data: { session } = {} } = await supabase?.auth.getSession() || { data: {} };
-  if (!session) throw new Error('Please sign in first.');
-  let failure = 'Your account could not be deleted. Try again, or email prismmtg@gmail.com.';
-  let response;
-  try {
-    response = await fetch('/api/account-delete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session.access_token}` },
-      body: JSON.stringify({ confirm: 'DELETE' }),
-      signal: AbortSignal.timeout(30000)
-    });
-    if (!response.ok) failure = (await response.json().catch(() => ({}))).error || failure;
-  } catch { /* no answer: the check below says whether it finished */ }
   if (!response?.ok) {
     // A lost response, or a retry after one: the account may already be gone.
     const { error } = await supabase.auth.getUser();
-    if (error?.code !== 'user_not_found') throw new Error(failure);
+    if (error?.code !== 'user_not_found') {
+      const answer = await response?.json().catch(() => null);
+      // Without an answer the server may still be deleting, so don't call it a failure.
+      throw new Error(answer?.error || 'We could not confirm the deletion, and it may still be running. Wait a minute, then try again.');
+    }
   }
   forgetSyncHistory();
   // The account is gone, so only the local session is left to drop.
