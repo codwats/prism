@@ -639,6 +639,7 @@ function injectAuthDialog() {
           <wa-icon slot="start" name="discord" family="brands"></wa-icon>
           Log in with Discord
         </wa-button>
+        <p class="wa-caption-xs" style="color: var(--wa-color-neutral-text-subtle);">By continuing, you agree to our <a href="terms.html">Terms of Service</a> and <a href="privacy.html">Privacy Policy</a>.</p>
         <wa-divider></wa-divider>
         <wa-button id="btn-show-signup" type="button" appearance="plain" size="small" style="align-self: center;">
           Don't have an account? Sign up
@@ -661,7 +662,7 @@ function injectAuthDialog() {
           <div id="signup-success" hidden class="wa-caption-m" style="color: var(--wa-color-success-text);"></div>
           <wa-button id="btn-signup-submit" type="submit" variant="brand" style="width: 100%;">Create Account</wa-button>
         </form>
-        <p class="wa-caption-xs" style="color: var(--wa-color-neutral-text-subtle);">By clicking continue, you agree to our <a href="terms.html">Terms of Service</a> and <a href="privacy.html">Privacy Policy</a>.</p>
+        <p class="wa-caption-xs" style="color: var(--wa-color-neutral-text-subtle);">By continuing, you agree to our <a href="terms.html">Terms of Service</a> and <a href="privacy.html">Privacy Policy</a>.</p>
         <wa-divider></wa-divider>
         <wa-button id="btn-show-login" type="button" appearance="plain" size="small" style="align-self: center;">
           Already have an account? Log in
