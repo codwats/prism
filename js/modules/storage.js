@@ -1031,9 +1031,10 @@ async function refreshCloudWritePause() {
 }
 
 /**
- * Whether cloud writes are allowed right now. Every upload, delete and
- * debounced drain gates on this; the pull paths keep using
- * shouldSyncToSupabase() so reads survive a lapse.
+ * Whether cloud writes are allowed right now: not while a lapse pauses them,
+ * nor after a failed cloud load (#563). Every upload, delete and debounced
+ * drain gates on this; the pull paths keep using shouldSyncToSupabase() so
+ * reads survive a lapse.
  */
 function shouldWriteToSupabase() {
   return shouldSyncToSupabase() && !cloudWritesPaused && !cloudLoadFailed;
@@ -1825,6 +1826,7 @@ export function savePrism(prism) {
 
 /**
  * Force an immediate sync of the current PRISM, bypassing the debounce.
+ * Does nothing after a failed cloud load: that is retried by loading again.
  */
 export async function forceSyncCurrentPrism() {
   if (!(await canWriteToSupabase())) return;
