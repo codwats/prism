@@ -140,7 +140,7 @@ export default async function handler(request: Request): Promise<Response> {
     // These two keys have no ON DELETE and would block the delete.
     await changeRows(rest, 'PATCH', `gallery_artworks?reviewed_by=eq.${userId}`, { reviewed_by: null });
     await changeRows(rest, 'PATCH', `gallery_artist_claims?reviewed_by=eq.${userId}`, { reviewed_by: null });
-    // privacy.html promises these go; the foreign key would only unlink them.
+    // privacy.html promises these go. The foreign key cascades too, which catches a log written after this.
     await changeRows(rest, 'DELETE', `app_logs?user_id=eq.${userId}`);
 
     // Again, while a failure can still be retried: another tab may have checked out meanwhile.

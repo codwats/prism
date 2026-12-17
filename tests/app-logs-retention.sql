@@ -67,6 +67,13 @@ BEGIN
   ASSERT (SELECT count(*) FROM public.app_logs) = 1, 'only today''s row may remain';
 END $$;
 
+-- Deleting the account takes its logs with it (privacy.html).
+DO $$
+BEGIN
+  DELETE FROM auth.users WHERE id = '14000000-0000-0000-0000-000000000001';
+  ASSERT (SELECT count(*) FROM public.app_logs) = 0, 'deleting a user must delete their app_logs';
+END $$;
+
 -- The nightly job exists, once, and points at this function.
 DO $$
 BEGIN
