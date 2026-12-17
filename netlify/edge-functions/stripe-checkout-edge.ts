@@ -10,7 +10,7 @@
  * SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
  */
 
-import { isMissingCustomer, missingEnv, safeReturnPath } from './lib/stripe-helpers.js';
+import { isLiveKey, isMissingCustomer, missingEnv, safeReturnPath } from './lib/stripe-helpers.js';
 import { stripeRequest } from './lib/stripe-api.js';
 import { corsHelpers } from './lib/cors.js';
 
@@ -168,9 +168,10 @@ export default async function handler(request: Request): Promise<Response> {
     try {
       session = await startSession(customerId);
     } catch (error) {
-      if (!isMissingCustomer((error as { stripeError?: unknown }).stripeError)) throw error;
-      // The stored id does not exist under this key (#258), so overwriting it
-      // orphans nothing — unlike the lookup failure above. Retry once only.
+      if (!isLiveKey(Deno.env.get('STRIPE_SECRET_KEY')) || !isMissingCustomer((error as { stripeError?: unknown }).stripeError)) throw error;
+      // The stored id does not exist under this live key (#258), so overwriting it
+      // orphans nothing — unlike the lookup failure above. Under a sandbox key it
+      // may be a live customer, so it is kept. Retry once only.
       const staleId = customerId;
       customerId = await createCustomer(supabaseUrl, user, staleId);
       if (!customerId) return jsonResponse(request, 500, { error: 'Failed to start checkout' });
