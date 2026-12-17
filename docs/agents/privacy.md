@@ -13,13 +13,15 @@ Read before touching `privacy.html`, `terms.html`, analytics, account deletion, 
 
 Supabase, Netlify, Stripe, Resend, Umami, Cloudflare Turnstile, Discord, Scryfall, Web Awesome CDN, Adobe Fonts, Bunny Fonts, jsDelivr, YouTube (nocookie). Moxfield, Archidekt, CommanderTemplate and DeckCheck are reached through our proxies and receive only the deck link or id being imported. CubeCobra is called from the browser, so it also receives the IP address and browser details. `privacy.html` lists the ones that receive personal information.
 
-## Deleting an account by hand (until self-serve ships)
+## Account deletion
+
+Self-serve from profile.html: `deleteAccount` (auth.js) posts to `/api/account-delete` (`account-delete-edge.ts`, tests `tests/account-delete.test.js`). The promises are in `privacy.html`; change both together. Order: Stripe (expire open sessions, cancel, no prorating), gallery, `reviewed_by` to NULL, `app_logs` (the foreign key cascades too, so a log written later goes with the user), Stripe again, auth user. Every step repeats safely. Once the user is gone nothing can be retried, so a last sweep of Stripe, commissions and uploads catches what another tab wrote meanwhile and logs `CHECK BY HAND` for what fails. A checkout paid during or after the deletion is cancelled and refunded by the Stripe webhook (`docs/agents/billing.md`). An artist page stays only if it has approved work. The browser keeps its PRISMs: `forgetSyncHistory` drops the sync baselines (and stamps `resetAt`, so a sync still running can't write them back), and `syncWithSupabase` checks the user still exists before trusting an empty cloud. Not covered: a second device that later signs in to a different new account.
+
+**By hand** (email requests, and team accounts, which the endpoint refuses):
 
 1. Confirm the request comes from the account's email address.
-2. Team members: first give their Ops tasks to someone else. A task must have an owner, so the delete fails otherwise.
-3. In Stripe, expire the customer's open Checkout sessions (`stripe checkout sessions list --customer cus_… --status open`, then `expire`), then cancel the subscription immediately (no prorated refund).
-4. Delete the user's pending and rejected gallery uploads, files included. Approved work and its artist page stay unless they ask.
-5. Note their artist page id, delete its `gallery_artist_contacts` row and close commissions.
-6. If they ever reviewed gallery items (admins), set `reviewed_by` to NULL in `gallery_artworks` and `gallery_artist_claims`; those keys have no `ON DELETE` and block the delete.
-7. Delete the auth user. PRISMs, billing rows, likes and Founder status cascade; `backer_allowlist` keeps the email on purpose. If Storage refuses because they own files (approved work), reassign the owner and retry (not yet tried on the live project).
-8. Check before you confirm to them: the auth user is gone; that artist page has no `gallery_artist_contacts` row (a settings save during cleanup recreates it); Stripe shows no new or active subscription for the customer (cancel and refund any).
+2. Team members: give their Ops tasks to someone else (a task must have an owner) and remove their `team_members` row. Then they can use the button, if they can still sign in.
+3. Otherwise follow the order in `account-delete-edge.ts`.
+4. Check before you confirm to them: the auth user is gone; a kept artist page has commissions closed and no `gallery_artist_contacts` row; Stripe shows no active subscription for the customer (cancel and refund any).
+
+**If the auth delete fails** for someone with approved artwork, Storage may be refusing because they own its files: reassign the owner and retry. Supabase dropped that foreign key upstream, but deleting such a user is not yet tried on the live project. By then billing and uploads are already cleared, and the button fails the same way every time.

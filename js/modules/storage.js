@@ -502,6 +502,32 @@ function recordPrismBaseline(storage, prism) {
   }
 }
 
+// After an account is deleted: with no baselines, the browser's PRISMs count as
+// never synced, so a later sign-in uploads them instead of dropping them.
+// `resetAt` tells a sync still running, in any tab, that its history is void.
+// `keptPrismIds` are the user's own, so an empty one is not taken for a placeholder.
+export function forgetSyncHistory() {
+  const storage = loadStorage();
+  storage.syncState = {
+    ...getDefaultStorage().syncState,
+    resetAt: new Date().toISOString(),
+    keptPrismIds: Object.keys(storage.prisms)
+  };
+  saveStorage(storage);
+}
+
+// Records what the cloud now holds, into a FRESH read of storage: a sync awaits
+// the network, and the user may have saved edits meanwhile. recordPrismBaseline
+// only touches syncState, so this write-back cannot clobber their prism data.
+// Skipped when the history was reset since the sync read `resetAt`: a deleted
+// account's baseline would make the next sign-in drop the PRISM.
+function commitPrismBaseline(prism, resetAt) {
+  const storage = loadStorage();
+  if (ensureSyncState(storage).resetAt !== resetAt) return;
+  recordPrismBaseline(storage, prism);
+  saveStorage(storage);
+}
+
 function pruneSyncState(storage) {
   const syncState = ensureSyncState(storage);
 
@@ -1540,8 +1566,16 @@ export async function syncWithSupabase() {
   // lapsed member still gets their cloud copy on a new device.
   await refreshCloudWritePause();
 
+  const { resetAt } = ensureSyncState(loadStorage());
   const cloudPrisms = await loadPrismsFromSupabase();
   if (cloudPrisms === null) return;
+
+  // A deleted account's token outlives it and reads an empty cloud, which the
+  // merge below would take as "every PRISM was deleted elsewhere".
+  if (Object.keys(cloudPrisms).length === 0 && Object.keys(ensureSyncState(loadStorage()).prismBaselines).length > 0) {
+    const { error } = await getSupabase().auth.getUser();
+    if (error) return;
+  }
 
   const storage = loadStorage();
   const syncState = ensureSyncState(storage);
@@ -1572,7 +1606,7 @@ export async function syncWithSupabase() {
                          (localPrism.removedCards?.length > 0) ||
                          (localPrism.plannedSwaps?.length > 0);
       const hasBaseline = !!(baseline?.updatedAt);
-      if (!hasContent && !hasBaseline) continue;
+      if (!hasContent && !hasBaseline && !syncState.keptPrismIds?.includes(prismId)) continue;
 
       if (!baseline?.updatedAt || getTimestampMs(localPrism.updatedAt) > getTimestampMs(baseline.updatedAt)) {
         merged[prismId] = localPrism;
@@ -1620,14 +1654,9 @@ export async function syncWithSupabase() {
       const saved = await savePrismToSupabase(prism);
       if (!saved) continue;
     }
-    // Record the baseline (cloud-only prisms get one too, so future debounced
-    // syncs have correct reference timestamps) into a FRESH read of storage:
-    // savePrismToSupabase awaits the network, and the user may have saved
-    // edits meanwhile. recordPrismBaseline only touches syncState, so this
-    // write-back cannot clobber their prism data.
-    const freshStorage = loadStorage();
-    recordPrismBaseline(freshStorage, prism);
-    saveStorage(freshStorage);
+    // Cloud-only prisms get a baseline too, so future debounced syncs have
+    // correct reference timestamps.
+    commitPrismBaseline(prism, resetAt);
   }
 
   // A local delete never reaches the cloud while paused — the cloud copy is
@@ -1648,17 +1677,19 @@ async function syncPrismToSupabase(prismId) {
 
   emitSyncStatus('syncing');
 
-  if (!loadStorage().prisms[prismId]) {
+  const before = loadStorage();
+  if (!before.prisms[prismId]) {
     emitSyncStatus('failed');
     return;
   }
+  const { resetAt } = ensureSyncState(before);
 
   const cloudPrism = await loadPrismFromSupabase(prismId);
 
   // Re-read storage after the network await: savePrism() writes synchronously,
   // so the user may have saved edits while the fetch was in flight. Writing
   // back a pre-await snapshot would silently erase those edits.
-  let storage = loadStorage();
+  const storage = loadStorage();
   const localPrism = storage.prisms[prismId];
   if (!localPrism) {
     emitSyncStatus('failed');
@@ -1675,12 +1706,8 @@ async function syncPrismToSupabase(prismId) {
 
   const saved = await savePrismToSupabase(mergedPrism);
   if (saved) {
-    // Re-read again for the same reason: only the syncState baseline may be
-    // written here (recordPrismBaseline never touches storage.prisms), so an
-    // edit saved during the upload survives and syncs on the next debounce.
-    storage = loadStorage();
-    recordPrismBaseline(storage, mergedPrism);
-    saveStorage(storage);
+    // An edit saved during the upload survives this and syncs on the next debounce.
+    commitPrismBaseline(mergedPrism, resetAt);
     emitSyncStatus('synced');
   } else {
     emitSyncStatus(localOnlyPrismIds.has(prismId) ? 'local-only' : 'failed');

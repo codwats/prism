@@ -72,3 +72,7 @@ The deck-card loop uses **continue-on-error**: a failing RPC for one deck is log
 
 - `build.html` has a sync status indicator (`#sync-status`) and a Sync Now button (`#btn-sync-now`) near the PRISM name; both are hidden until the user is logged in. `setupSyncStatus()` in `init.js` wires these to `onSyncStatusChange` / `forceSyncCurrentPrism` from `storage.js`. Storage exports: `onSyncStatusChange(cb)` (returns unsubscribe fn), `forceSyncCurrentPrism()`
 - The paused-sync notice (`#sync-paused-notice` on build.html, the profile Subscription caption) is shown only when writes are paused **and** a last-sync date exists — with no cloud copy there is no sync to pause, and the notice would claim one. Its dated sentence has one source, `pausedSyncDetail()` in `core/utils.js`; the wording is fixed by CONTEXT.md (*paused*, never frozen or locked, always dated). `renderAll()` re-renders it because the date is per-PRISM
+
+## Account deletion
+
+A deleted account's token stays valid until it expires and reads an empty cloud. `syncWithSupabase` therefore calls `getUser` before merging an empty cloud over existing baselines, and `deleteAccount` (auth.js) calls `forgetSyncHistory`, so the browser's PRISMs are kept (`docs/agents/privacy.md`). The reset stamps `syncState.resetAt`: `commitPrismBaseline`, the only place a finished sync records its baseline, skips when that changed since the sync started. It also lists `syncState.keptPrismIds`, so an empty PRISM that was there is not dropped as a placeholder.

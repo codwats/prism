@@ -32,6 +32,9 @@ export const beforeDeckUpsert = { fn: null };
 // RPC names the project lacks (schema not run): calls fail as PostgREST does.
 export const missingRpcs = new Set();
 
+// A deleted account: its token still reads (nothing), getUser does not.
+export const account = { deleted: false };
+
 function nest(row) {
 	const decks = [...tables.decks.values()]
 		.filter((d) => d.prism_id === row.id)
@@ -132,6 +135,8 @@ const client = {
 	rpc,
 	auth: {
 		getSession: async () => ({ data: { session: { user: { id: 'u1' } } } }),
+		signOut: async () => ({ error: null }),
+		getUser: async () => ({ error: account.deleted ? { code: 'user_not_found', message: 'User from sub claim in JWT does not exist' } : null }),
 		onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
 	},
 };
@@ -155,11 +160,17 @@ export async function on(name, iso, fn) {
 	return fn();
 }
 
+export function deleteCloudAccount() {
+	account.deleted = true;
+	for (const t of Object.values(tables)) t.clear();
+}
+
 /** Wipe both devices and the cloud. */
 export function reset() {
 	stores.A.clear();
 	stores.B.clear();
 	for (const t of Object.values(tables)) t.clear();
+	account.deleted = false;
 	failCardsOnce.clear();
 	beforeCardWrite.clear();
 	missingRpcs.clear();

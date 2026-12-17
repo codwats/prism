@@ -5,7 +5,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, deleteCloudAccount, account } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -1385,4 +1385,89 @@ test('a proxy count lowered on B below proxy marks A ticked without syncing open
 			assert.deepEqual(rows.map((r) => r.removedAt), [T(7)], `${name}: the row keeps the time A opened it`);
 		});
 	}
+});
+
+test('a deleted account never takes the PRISMs off a device', async () => {
+  reset();
+  await on('A', T(0), async () => {
+    const p = P.createPrism('Keep me');
+    S.savePrism(p);
+    S.setCurrentPrism(p.id);
+    addDeck('D', [card('Sol Ring')]);
+    await sync();
+  });
+  deleteCloudAccount();
+  // Another device still holding the old token: the empty cloud is not a delete.
+  await on('A', T(1), load);
+  await on('A', T(1), async () => assert.equal(Object.keys(S.getAllPrisms()).length, 1));
+  // The deleting device forgets its baselines, so a new account uploads them.
+  await on('A', T(2), async () => {
+    S.forgetSyncHistory();
+    account.deleted = false;
+    await load();
+    assert.equal(Object.keys(S.getAllPrisms()).length, 1);
+    assert.equal(deck(prism(), 'D').cards.length, 1);
+  });
+});
+
+test('a deletion whose response was lost still counts as deleted', async (t) => {
+  reset();
+  const { deleteAccount } = await import('../js/modules/auth.js');
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('timeout'); });
+  await assert.rejects(on('A', T(0), deleteAccount), /may still be running/);
+  deleteCloudAccount();
+  await on('A', T(1), deleteAccount);
+});
+
+test("a refused deletion shows the server's reason and keeps the sync history", async (t) => {
+  reset();
+  const { deleteAccount } = await import('../js/modules/auth.js');
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'Team accounts are deleted by hand.' }, { status: 409 }));
+  await on('A', T(0), async () => {
+    const p = P.createPrism('Synced');
+    S.savePrism(p);
+    S.setCurrentPrism(p.id);
+    addDeck('D', [card('Sol Ring')]);
+    await sync();
+    const baselines = () => Object.keys(JSON.parse(localStorage.getItem('prism_data')).syncState.prismBaselines).length;
+    assert.equal(baselines(), 1);
+    await assert.rejects(deleteAccount(), /Team accounts are deleted by hand/);
+    assert.equal(baselines(), 1);
+  });
+});
+
+test('a sync still running when the account is deleted does not bring its baseline back', async () => {
+  for (const start of [sync, load]) {
+    reset();
+    await on('A', T(0), async () => {
+      const p = P.createPrism('Keep me');
+      S.savePrism(p);
+      S.setCurrentPrism(p.id);
+      addDeck('D', [card('Sol Ring')]);
+      // The deletion lands while this sync waits on its last write.
+      beforeCardWrite.set(deck(prism(), 'D').id, async () => S.forgetSyncHistory());
+      await start();
+    });
+    deleteCloudAccount();
+    account.deleted = false; // signed in to a new account, whose cloud is empty
+    await on('A', T(1), load);
+    await on('A', T(1), async () => assert.equal(Object.keys(S.getAllPrisms()).length, 1));
+  }
+});
+
+test('an empty PRISM survives an account deletion; a later placeholder is still dropped', async () => {
+  reset();
+  // Made while the clock ran fast, so it is dated after the deletion.
+  await on('A', T(9), async () => {
+    const p = P.createPrism('Commander night');
+    S.savePrism(p);
+    S.setCurrentPrism(p.id);
+    await sync();
+  });
+  deleteCloudAccount();
+  await on('A', T(1), async () => S.forgetSyncHistory());
+  account.deleted = false;
+  await on('A', T(2), async () => S.savePrism(P.createPrism('Placeholder')));
+  await on('A', T(3), load);
+  await on('A', T(3), async () => assert.deepEqual(Object.values(S.getAllPrisms()).map(p => p.name), ['Commander night']));
 });

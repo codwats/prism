@@ -302,10 +302,20 @@
 
     <!-- Delete account dialog -->
     <wa-dialog id="delete-account-dialog" label="Delete account">
-      <p>This removes your account and all synced PRISMs. Data saved locally in your browser stays until you clear it. This cannot be undone.</p>
+      <div class="wa-stack wa-gap-s">
+        <p>This deletes your account and synced PRISMs. It cannot be undone.</p>
+        <ul style="margin: 0; padding-left: var(--wa-space-l);">
+          <li>A paid Membership is cancelled now, with no partial refund. Cancel a Patreon pledge on Patreon. Stripe keeps its payment records.</li>
+          <li>A lifetime Membership (Founders, including backers) ends. Email us if you want it restored.</li>
+          <li>Pending and rejected gallery uploads are deleted and commissions close. Approved artwork stays with your credit, and so does the artist page showing it. An artist page with no approved artwork is deleted. <a href="mailto:prismmtg@gmail.com">Email us</a> first if you want approved artwork removed.</li>
+          <li>PRISMs saved in this browser stay.</li>
+        </ul>
+        <wa-input id="delete-account-confirm" label="Type DELETE to confirm" autocomplete="off"></wa-input>
+        <p id="delete-account-error" role="alert" style="margin: 0; color: var(--wa-color-danger-text);" hidden></p>
+      </div>
       <div slot="footer" class="wa-cluster wa-gap-s">
         <wa-button variant="neutral" appearance="outlined" data-dialog-close>Cancel</wa-button>
-        <wa-button id="btn-confirm-delete-account" variant="danger">Delete account</wa-button>
+        <wa-button id="btn-confirm-delete-account" variant="danger" disabled>Delete account</wa-button>
       </div>
     </wa-dialog>
 

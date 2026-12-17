@@ -31,6 +31,10 @@
   function = "stripe-webhook-edge"
 
 [[edge_functions]]
+  path = "/api/account-delete"
+  function = "account-delete-edge"
+
+[[edge_functions]]
   path = "/api/commission"
   function = "commission-edge"
 

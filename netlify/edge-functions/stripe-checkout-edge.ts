@@ -11,6 +11,7 @@
  */
 
 import { isMissingCustomer, missingEnv, safeReturnPath } from './lib/stripe-helpers.js';
+import { stripeRequest } from './lib/stripe-api.js';
 import { corsHelpers } from './lib/cors.js';
 
 const { getCorsHeaders, jsonResponse } = corsHelpers({ allowMethods: 'POST, OPTIONS', allowHeaders: 'Content-Type, Authorization' });
@@ -24,24 +25,6 @@ function serviceHeaders(): Record<string, string> {
   };
 }
 
-async function stripePost(path: string, params: Record<string, string>): Promise<Record<string, unknown>> {
-  const res = await fetch(`https://api.stripe.com/v1/${path}`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${Deno.env.get('STRIPE_SECRET_KEY')}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: new URLSearchParams(params),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    console.error(`Stripe ${path} error:`, res.status, JSON.stringify(data?.error || data));
-    // Keep Stripe's error object so callers can branch on code/param.
-    throw Object.assign(new Error(data?.error?.message || `Stripe API error ${res.status}`), { stripeError: data?.error });
-  }
-  return data;
-}
-
 // Create a Stripe customer for the user and store its id. With staleId, the
 // row is swapped only while it still holds staleId: if a concurrent checkout
 // already replaced it, that winner's id is returned instead, so every
@@ -52,7 +35,7 @@ async function createCustomer(
   user: { id: string; email?: string },
   staleId?: string
 ): Promise<string | null> {
-  const customer = await stripePost('customers', {
+  const customer = await stripeRequest('POST', 'customers', {
     'email': user.email || '',
     'metadata[supabase_user_id]': user.id,
   });
@@ -171,7 +154,7 @@ export default async function handler(request: Request): Promise<Response> {
       if (!customerId) return jsonResponse(request, 500, { error: 'Failed to start checkout' });
     }
 
-    const startSession = (customer: string) => stripePost('checkout/sessions', {
+    const startSession = (customer: string) => stripeRequest('POST', 'checkout/sessions', {
       'mode': 'subscription',
       'customer': customer,
       'client_reference_id': user.id,

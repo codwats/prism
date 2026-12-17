@@ -68,7 +68,7 @@ CREATE INDEX IF NOT EXISTS idx_decks_prism ON decks(prism_id);
 -- ============================================
 CREATE TABLE IF NOT EXISTS app_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
   level TEXT NOT NULL DEFAULT 'info',
   message TEXT NOT NULL,
   metadata JSONB,
@@ -450,7 +450,7 @@ CREATE TABLE IF NOT EXISTS gallery_artists (
   avatar_url TEXT,
   links JSONB DEFAULT '[]'::jsonb,      -- [{label, icon, family?, href}]
   is_partner BOOLEAN NOT NULL DEFAULT false,
-  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
@@ -2415,4 +2415,18 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION redeem_backer_code(TEXT) FROM public;
   REVOKE EXECUTE ON FUNCTION redeem_backer_code(TEXT) FROM anon;
   GRANT EXECUTE ON FUNCTION redeem_backer_code(TEXT) TO authenticated;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Delete a user's app_logs with the account
+-- ============================================
+-- Account deletion promises the logs go (privacy.html), and some carry the
+-- email. The edge function deletes them before the auth user, but a tab still
+-- signed in could write one after that; SET NULL kept it, unlinked. Cascade
+-- takes it with the user. Undo: re-add with ON DELETE SET NULL.
+BEGIN;
+  ALTER TABLE app_logs
+    DROP CONSTRAINT IF EXISTS app_logs_user_id_fkey,
+    ADD CONSTRAINT app_logs_user_id_fkey
+      FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 COMMIT;

@@ -7,7 +7,7 @@
  * isPaymentEnforced() are reads for UI that follows entitlement or the flag.
  */
 
-import { getSupabase, SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-client.js';
+import { getSupabase, postSignedIn, SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-client.js';
 
 let enforcementCache = null;
 let entitlementCache = null;
@@ -143,31 +143,10 @@ export async function startCheckout(period = 'month') {
 // Both Stripe entry points are the same request: POST with the access token,
 // get back a hosted URL, navigate there.
 async function redirectToStripe(endpoint, failureMessage, options = {}) {
-  const client = getSupabase();
-  const { data: { session } = {} } = await client?.auth.getSession() || { data: {} };
-  if (!session) {
-    throw new Error('Please sign in first.');
-  }
-
-  let response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${session.access_token}`
-      },
-      body: JSON.stringify({ returnUrl: '/profile.html', ...options }),
-      // Without this the button can sit in its loading state indefinitely if
-      // the request never settles.
-      signal: AbortSignal.timeout(15000)
-    });
-  } catch {
-    throw new Error(failureMessage);
-  }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.url) {
-    throw new Error(data.error || failureMessage);
+  const response = await postSignedIn(endpoint, { returnUrl: '/profile.html', ...options }, 15000);
+  const data = await response?.json().catch(() => null);
+  if (!response?.ok || !data?.url) {
+    throw new Error(data?.error || failureMessage);
   }
   window.location.href = data.url;
 }

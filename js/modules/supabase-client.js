@@ -155,6 +155,28 @@ export function trackEvent(name, params = {}) {
   }
 }
 
+// POST to one of our own endpoints as the signed-in user. Throws when signed
+// out; returns null when no answer came back (network failure or timeout).
+export async function postSignedIn(endpoint, body, timeoutMs) {
+  const { data: { session } = {} } = await getSupabase()?.auth.getSession() || { data: {} };
+  if (!session) throw new Error('Please sign in first.');
+  try {
+    return await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${session.access_token}`
+      },
+      body: JSON.stringify(body),
+      // Without this a button can sit in its loading state indefinitely if
+      // the request never settles.
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch {
+    return null;
+  }
+}
+
 // Log helper for debugging
 export async function logToSupabase(level, message, metadata = null) {
   trackEvent(message, { level, ...(metadata || {}) });

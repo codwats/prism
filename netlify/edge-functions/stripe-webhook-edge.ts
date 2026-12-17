@@ -12,6 +12,7 @@
  */
 
 import { missingEnv, subscriptionRow } from './lib/stripe-helpers.js';
+import { cancelSubscription, stripeRequest } from './lib/stripe-api.js';
 
 // deno-lint-ignore no-explicit-any
 type StripeObject = Record<string, any>;
@@ -60,6 +61,25 @@ async function findUserByCustomer(customerId: string): Promise<string | null> {
   return rows[0]?.user_id ?? null;
 }
 
+// True only when Auth itself says the account does not exist; any other answer is not proof.
+async function accountIsGone(userId: string): Promise<boolean> {
+  const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/auth/v1/admin/users/${encodeURIComponent(userId)}`, { headers: serviceHeaders() });
+  return res.status === 404 && (await res.json()).error_code === 'user_not_found';
+}
+
+// A Checkout paid while its account was being deleted, or after: nobody can use
+// or cancel that Membership, so end it and return the money. Safe to repeat, so
+// a failure can answer 500 and let Stripe retry.
+async function undoCheckout(session: StripeObject): Promise<void> {
+  if (session.subscription) {
+    await cancelSubscription(await stripeRequest('GET', `subscriptions/${session.subscription}`));
+  }
+  const charges = await stripeRequest('GET', `charges?customer=${encodeURIComponent(session.customer)}&created[gte]=${session.created}&limit=100`);
+  for (const charge of charges.data) {
+    if (charge.paid && !charge.refunded) await stripeRequest('POST', 'refunds', { charge: charge.id });
+  }
+}
+
 export async function handleEvent(event: StripeObject): Promise<void> {
   const obj: StripeObject = event.data.object;
 
@@ -71,21 +91,22 @@ export async function handleEvent(event: StripeObject): Promise<void> {
         console.error('checkout.session.completed missing client_reference_id or customer:', event.id);
         return;
       }
-      await restFetch('stripe_customers', {
-        method: 'POST',
-        headers: { 'Prefer': 'resolution=merge-duplicates' },
-        body: JSON.stringify({ user_id: userId, stripe_customer_id: customerId }),
-      });
+      try {
+        await restFetch('stripe_customers', {
+          method: 'POST',
+          headers: { 'Prefer': 'resolution=merge-duplicates' },
+          body: JSON.stringify({ user_id: userId, stripe_customer_id: customerId }),
+        });
+      } catch (error) {
+        // The foreign key refuses a deleted account.
+        if (!await accountIsGone(userId)) throw error;
+        await undoCheckout(obj);
+        return;
+      }
       if (obj.subscription) {
         // Fetch the live subscription — the session object doesn't carry
         // status/price/period, and this also makes the write order-proof.
-        const subRes = await fetch(`https://api.stripe.com/v1/subscriptions/${obj.subscription}`, {
-          headers: { 'Authorization': `Bearer ${Deno.env.get('STRIPE_SECRET_KEY')}` },
-        });
-        if (!subRes.ok) {
-          throw new Error(`Stripe subscription fetch failed: ${subRes.status}`);
-        }
-        const sub = await subRes.json();
+        const sub = await stripeRequest('GET', `subscriptions/${obj.subscription}`);
         await upsertSubscription(subscriptionRow(sub, userId, event.created));
       }
       return;

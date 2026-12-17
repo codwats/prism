@@ -1,6 +1,6 @@
 // Authentication module for Prism
-import { getSupabase, isConfigured, logToSupabase, loadSupabaseSdk, hasStoredSession } from './supabase-client.js';
-import { syncWithSupabase } from './storage.js';
+import { getSupabase, isConfigured, logToSupabase, loadSupabaseSdk, hasStoredSession, postSignedIn } from './supabase-client.js';
+import { syncWithSupabase, forgetSyncHistory } from './storage.js';
 import { clearEntitlementCache } from './billing.js';
 import { debugLog } from '../core/utils.js';
 import { showError } from '../core/notifications.js';
@@ -374,6 +374,24 @@ export async function signOut() {
 
   const { error } = await supabase.auth.signOut();
   if (error) throw error;
+}
+
+// Deletes the signed-in account (/api/account-delete). This browser's PRISMs stay.
+export async function deleteAccount() {
+  const response = await postSignedIn('/api/account-delete', { confirm: 'DELETE' }, 30000);
+  const supabase = getSupabase();
+  if (!response?.ok) {
+    // A lost response, or a retry after one: the account may already be gone.
+    const { error } = await supabase.auth.getUser();
+    if (error?.code !== 'user_not_found') {
+      const answer = await response?.json().catch(() => null);
+      // Without an answer the server may still be deleting, so don't call it a failure.
+      throw new Error(answer?.error || 'We could not confirm the deletion, and it may still be running. Wait a minute, then try again.');
+    }
+  }
+  forgetSyncHistory();
+  // The account is gone, so only the local session is left to drop.
+  await supabase.auth.signOut({ scope: 'local' });
 }
 
 // Send password reset email
