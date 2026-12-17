@@ -9,18 +9,22 @@ const endpointTest = (name, fn) => test(name, { skip: !handler && 'Needs Node wi
 const env = { SUPABASE_URL: 'https://db.example', SUPABASE_SERVICE_ROLE_KEY: 'svc', STRIPE_SECRET_KEY: 'sk' };
 
 // `data` maps a URL fragment to the JSON it answers; the first match wins.
-async function run(t, { data = {}, body = { confirm: 'DELETE' }, token = 'tok', fail = null } = {}) {
+// `unknownCustomer`: Stripe answers every call as if the customer did not exist under this key.
+async function run(t, { data = {}, body = { confirm: 'DELETE' }, token = 'tok', fail = null, stripeKey = env.STRIPE_SECRET_KEY, unknownCustomer = false } = {}) {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
     const call = `${init.method || 'GET'} ${url}`;
     calls.push(init.body ? `${call} ${init.body}` : call);
     if (fail && call.includes(fail)) return Response.json({ error: {} }, { status: 500 });
+    if (unknownCustomer && call.includes('api.stripe.com')) {
+      return Response.json({ error: { code: 'resource_missing', param: 'customer' } }, { status: 400 });
+    }
     if (call.includes('/auth/v1/user')) return Response.json({ id: 'u1' });
     const hit = Object.keys(data).find(k => call.includes(k));
     return Response.json(hit ? data[hit] : []);
   });
   const previous = globalThis.Deno;
-  globalThis.Deno = { env: { get: key => env[key] } };
+  globalThis.Deno = { env: { get: key => ({ ...env, STRIPE_SECRET_KEY: stripeKey })[key] } };
   t.after(() => { globalThis.Deno = previous; });
   t.mock.method(console, 'error', () => {});
   const response = await handler(new Request('https://prism.example/api/account-delete', {
@@ -60,6 +64,20 @@ endpointTest('a Stripe failure deletes nothing', async t => {
   assert.equal(response.status, 500);
   assert.equal(at('/auth/v1/admin/users'), -1);
   assert.equal(at('object/gallery-art'), -1);
+});
+
+endpointTest('a customer the live key cannot find bills nothing, so the account is deleted', async t => {
+  const { response, at } = await run(t, { data: full, stripeKey: 'sk_live_x', unknownCustomer: true });
+  assert.equal(response.status, 200);
+  assert.ok(at('DELETE https://db.example/auth/v1/admin/users/u1') > -1);
+});
+
+endpointTest('a customer a sandbox key cannot find may be live, so the account is kept', async t => {
+  // A preview: sandbox Stripe, live database.
+  const { response, calls, at } = await run(t, { data: full, stripeKey: 'sk_test_x', unknownCustomer: true });
+  assert.equal(response.status, 500);
+  assert.equal(at('/auth/v1/admin/users'), -1);
+  assert.equal(calls.some(c => /^(PATCH|DELETE) https:\/\/db\.example/.test(c)), false);
 });
 
 endpointTest('deletes in order and keeps approved artwork and its page', async t => {

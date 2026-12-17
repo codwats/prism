@@ -33,8 +33,10 @@ async function endBilling(customer: string) {
     const subs = await stripeRequest('GET', `subscriptions?customer=${id}&limit=100`);
     for (const s of subs.data) await cancelSubscription(s);
   } catch (error) {
-    // A customer id from another key bills nothing (#258).
-    if (!isMissingCustomer((error as { stripeError?: unknown }).stripeError)) throw error;
+    // A customer id from another key bills nothing (#258), but only a live key can say so:
+    // a preview's sandbox key reads the live database, and the live customers it can't see do bill.
+    const live = Deno.env.get('STRIPE_SECRET_KEY')?.includes('_live_');
+    if (!live || !isMissingCustomer((error as { stripeError?: unknown }).stripeError)) throw error;
   }
 }
 
