@@ -5,7 +5,7 @@
 import { state } from '../core/state.js';
 import { getLogicalDeckCount, debugLog, pausedSyncDetail } from '../core/utils.js';
 import { createPrism, getUsedPositions, MAX_STRIPE_SLOTS, applyCommanderFallback } from '../modules/processor.js';
-import { getCurrentPrism, savePrism, setCurrentPrism, getPreferences, onSyncStatusChange, forceSyncCurrentPrism, getAllPrisms, isCloudWritePaused, getLastCloudSyncDate, isPrismLocalOnly } from '../modules/storage.js';
+import { getCurrentPrism, savePrism, setCurrentPrism, getPreferences, onSyncStatusChange, forceSyncCurrentPrism, getAllPrisms, isCloudWritePaused, getLastCloudSyncDate, isPrismLocalOnly, isCloudLoadFailed } from '../modules/storage.js';
 import { startAuth, getCurrentUser, onAuthChange } from '../modules/auth.js';
 import { logToSupabase } from '../modules/supabase-client.js';
 import { initColorSwatches, placeDeckForm } from './deck-form.js';
@@ -460,7 +460,7 @@ function setupSyncStatus() {
     }
   }
 
-  onSyncStatusChange((status) => {
+  function showStatus(status) {
     clearInterval(statusInterval);
     if (status === 'syncing') {
       syncStatus.textContent = 'Syncing…';
@@ -478,18 +478,24 @@ function setupSyncStatus() {
       syncStatus.className = 'sync-status-indicator sync-status-paused';
     }
     renderLocalOnlyNotice();
-  });
+  }
+  onSyncStatusChange(showStatus);
+  // The cloud load ran before this page listened (#563).
+  if (isCloudLoadFailed()) showStatus('failed');
+
+  // A failed load is retried by loading again: a reload runs it and shows what it pulled.
+  const retry = () => (isCloudLoadFailed() ? window.location.reload() : forceSyncCurrentPrism());
 
   syncStatus.addEventListener('click', () => {
     if (syncStatus.classList.contains('sync-status-failed')) {
-      forceSyncCurrentPrism();
+      retry();
     }
   });
 
   btnSyncNow.addEventListener('click', async () => {
     btnSyncNow.loading = true;
     try {
-      await forceSyncCurrentPrism();
+      await retry();
     } finally {
       btnSyncNow.loading = false;
     }
