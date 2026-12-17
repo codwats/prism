@@ -14,7 +14,7 @@
  * for accounts with a Stripe customer).
  */
 
-import { isMissingCustomer, missingEnv } from './lib/stripe-helpers.js';
+import { isLiveKey, isMissingCustomer, missingEnv } from './lib/stripe-helpers.js';
 import { cancelSubscription, stripeRequest } from './lib/stripe-api.js';
 import { supabaseRest } from './lib/supabase-rest.js';
 import { corsHelpers } from './lib/cors.js';
@@ -33,8 +33,8 @@ async function endBilling(customer: string) {
     const subs = await stripeRequest('GET', `subscriptions?customer=${id}&limit=100`);
     for (const s of subs.data) await cancelSubscription(s);
   } catch (error) {
-    // A customer id from another key bills nothing (#258).
-    if (!isMissingCustomer((error as { stripeError?: unknown }).stripeError)) throw error;
+    // A customer id from another key bills nothing (#258). Under a sandbox key it may be live and billing.
+    if (!isLiveKey(Deno.env.get('STRIPE_SECRET_KEY')) || !isMissingCustomer((error as { stripeError?: unknown }).stripeError)) throw error;
   }
 }
 

@@ -46,3 +46,10 @@ export function missingEnv(names, get) {
 export function isMissingCustomer(stripeError) {
   return stripeError?.code === 'resource_missing' && stripeError?.param === 'customer';
 }
+
+// True for a live secret or restricted key. Only a live key may treat a missing
+// customer as another key's leftover (#258): previews hold a sandbox key but
+// read the live database, so there a customer it can't find may be a live one.
+export function isLiveKey(key) {
+  return /^(sk|rk)_live_/.test(key ?? '');
+}

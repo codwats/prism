@@ -205,7 +205,7 @@ netlify_add() {
   fi
   step "Scopes: All scopes. If that's greyed out, Specific scopes → tick Functions and Runtime."
   step "Values: ${BOLD}Different value for each deploy context${RESET} → paste into ${BOLD}Production${RESET} only."
-  note "Leave Deploy Previews / Branch deploys empty: previews must never hold live keys."
+  note "Deploy Previews / Branch deploys: never a live Stripe key (sandbox or none). Price ids and Supabase values may match Production."
   step "Create variable (or Save)."
   pause "Press Enter once ${key} is saved in Netlify."
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isMissingCustomer, missingEnv, safeReturnPath, subscriptionRow } from '../netlify/edge-functions/lib/stripe-helpers.js';
+import { isLiveKey, isMissingCustomer, missingEnv, safeReturnPath, subscriptionRow } from '../netlify/edge-functions/lib/stripe-helpers.js';
 
 test('safeReturnPath allows same-site paths only', () => {
 	assert.equal(safeReturnPath('/profile.html'), '/profile.html');
@@ -71,6 +71,14 @@ test('isMissingCustomer matches only a missing customer (#258)', () => {
 	assert.equal(isMissingCustomer({ code: 'card_declined', param: 'customer' }), false);
 	assert.equal(isMissingCustomer(undefined), false);
 	assert.equal(isMissingCustomer(null), false);
+});
+
+test('isLiveKey accepts live secret and restricted keys only', () => {
+	assert.equal(isLiveKey('sk_live_abc'), true);
+	assert.equal(isLiveKey('rk_live_abc'), true);
+	assert.equal(isLiveKey('sk_test_abc'), false);
+	assert.equal(isLiveKey('rk_test_abc'), false);
+	assert.equal(isLiveKey(undefined), false);
 });
 
 test('subscriptionRow carries paused and resumed statuses through (#203)', () => {

@@ -602,10 +602,14 @@ badge or copy addressed to Founders is addressed to both.
 ## Stripe environment (#253)
 
 Production's Stripe keys are the **business account's live keys**, set in
-Netlify's Production deploy context only. Deploy previews carry none, so a
-preview can never start a live checkout. Run `scripts/setup-stripe-netlify.sh`
-to set or rotate them. It opens each dashboard page, says what to copy, and
-probes the webhook at the end.
+Netlify's Production deploy context. Deploy previews, branch deploys and the
+dev server carry the sandbox's `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`,
+never live ones. The price ids are the live ones in every context, so a preview
+checkout fails at the price and can never charge. Previews share the live
+database, so there checkout and account deletion never treat a customer their
+key can't find as stale. Run `scripts/setup-stripe-netlify.sh` to set or rotate
+them. It opens each dashboard page, says what to copy, and probes the webhook
+at the end.
 
 | Variable | Source | Secret |
 | --- | --- | --- |
