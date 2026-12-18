@@ -2890,6 +2890,8 @@ wa-page[view='desktop'] [data-toggle-nav] {
   background: var(--wa-color-surface-default);
 }
 .ops-tile .wa-caption-m { color: var(--wa-color-text-quiet); }
+.ops-table { inline-size: 100%; max-inline-size: 36rem; }
+.ops-table td { font-variant-numeric: tabular-nums; }
 
 .ops-board { --min-column-size: 14rem; align-items: start; }
 .ops-column {

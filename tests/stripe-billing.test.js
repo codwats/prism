@@ -19,7 +19,7 @@ test('subscriptionRow maps a pre-Basil subscription', () => {
 		status: 'active',
 		cancel_at_period_end: true,
 		current_period_end: 1767225600, // 2026-01-01T00:00:00Z
-		items: { data: [{ price: { id: 'price_abc' } }] }
+		items: { data: [{ price: { id: 'price_abc', recurring: { interval: 'year', interval_count: 1 } } }] }
 	};
 	const row = subscriptionRow(sub, 'user-1', 1751760000); // 2025-07-06
 	assert.deepEqual(row, {
@@ -27,6 +27,7 @@ test('subscriptionRow maps a pre-Basil subscription', () => {
 		stripe_subscription_id: 'sub_123',
 		status: 'active',
 		price_id: 'price_abc',
+		billing_interval: 'year',
 		current_period_end: '2026-01-01T00:00:00.000Z',
 		cancel_at_period_end: true,
 		updated_at: '2025-07-06T00:00:00.000Z'
@@ -47,6 +48,7 @@ test('subscriptionRow reads current_period_end from items on Basil API', () => {
 test('subscriptionRow tolerates missing items and period end', () => {
 	const row = subscriptionRow({ id: 'sub_789', status: 'active' }, 'user-1', 1751760000);
 	assert.equal(row.price_id, null);
+	assert.equal(row.billing_interval, null);
 	assert.equal(row.current_period_end, null);
 	assert.equal(row.cancel_at_period_end, false);
 });

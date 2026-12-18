@@ -19,13 +19,16 @@ export function safeReturnPath(returnUrl) {
 // Flatten a Stripe subscription object into a subscriptions table row.
 // current_period_end lives on the subscription pre-Basil and on the first
 // subscription item from API version 2025-03-31.basil onward — accept both.
+// billing_interval ('month' or 'year') splits the ops Membership panel (#580).
 export function subscriptionRow(sub, userId, eventCreated) {
-  const periodEnd = sub.current_period_end ?? sub.items?.data?.[0]?.current_period_end ?? null;
+  const item = sub.items?.data?.[0];
+  const periodEnd = sub.current_period_end ?? item?.current_period_end ?? null;
   return {
     user_id: userId,
     stripe_subscription_id: sub.id,
     status: sub.status,
-    price_id: sub.items?.data?.[0]?.price?.id ?? null,
+    price_id: item?.price?.id ?? null,
+    billing_interval: item?.price?.recurring?.interval ?? null,
     current_period_end: periodEnd ? new Date(periodEnd * 1000).toISOString() : null,
     cancel_at_period_end: sub.cancel_at_period_end === true,
     updated_at: new Date(eventCreated * 1000).toISOString(),
