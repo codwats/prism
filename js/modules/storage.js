@@ -1031,12 +1031,13 @@ async function refreshCloudWritePause() {
 }
 
 /**
- * Whether cloud writes are allowed right now. Every upload, delete and
- * debounced drain gates on this; the pull paths keep using
- * shouldSyncToSupabase() so reads survive a lapse.
+ * Whether cloud writes are allowed right now: not while a lapse pauses them,
+ * nor after a failed cloud load (#563). Every upload, delete and debounced
+ * drain gates on this; the pull paths keep using shouldSyncToSupabase() so
+ * reads survive a lapse.
  */
 function shouldWriteToSupabase() {
-  return shouldSyncToSupabase() && !cloudWritesPaused;
+  return shouldSyncToSupabase() && !cloudWritesPaused && !cloudLoadFailed;
 }
 
 /**
@@ -1063,6 +1064,17 @@ export function isPrismLocalOnly(prismId) {
 /** Whether cloud writes are paused by a lapse. Drives the paused notice. */
 export function isCloudWritePaused() {
   return cloudWritesPaused;
+}
+
+// The last full load (syncWithSupabase: sign-in, session restore) failed
+// (#563); a failed per-PRISM read in a save does not set it. This device has
+// merged nothing from the cloud, so it writes nothing to it until a load works:
+// the edits stay local, and that load merges and uploads them.
+let cloudLoadFailed = false;
+
+/** Whether the last full cloud load failed. Drives the failed sync state and its retry. */
+export function isCloudLoadFailed() {
+  return cloudLoadFailed;
 }
 
 /**
@@ -1390,34 +1402,28 @@ async function deletePrismFromSupabase(prismId) {
   }
 }
 
+// Throws when the read fails (#563): null means "no cloud copy", and the save
+// uploads over that unmerged.
 async function loadPrismFromSupabase(prismId) {
   const supabase = getSupabase();
   const user = getCurrentUser();
   if (!supabase || !user) return null;
 
-  try {
-    const { data: prism, error } = await supabase
-      .from('prisms')
-      .select(PRISM_SELECT)
-      .eq('id', prismId)
-      .eq('user_id', user.id)
-      .maybeSingle();
+  const { data: prism, error } = await supabase
+    .from('prisms')
+    .select(PRISM_SELECT)
+    .eq('id', prismId)
+    .eq('user_id', user.id)
+    .maybeSingle();
 
-    if (error) {
-      console.error('Error loading prism from Supabase:', error);
-      return null;
-    }
-
-    return prism ? buildPrismFromRow(prism) : null;
-  } catch (err) {
-    console.error('Error loading prism from Supabase:', err);
-    return null;
-  }
+  if (error) throw error;
+  return prism ? buildPrismFromRow(prism) : null;
 }
 
 /**
  * Load all PRISMs from Supabase
- * @returns {Object} Map of prism id -> prism object
+ * @returns {Object|null} Map of prism id -> prism object, or null when the read
+ *   failed (syncWithSupabase reads null as a failed load, #563)
  */
 export async function loadPrismsFromSupabase() {
   const supabase = getSupabase();
@@ -1568,13 +1574,18 @@ export async function syncWithSupabase() {
 
   const { resetAt } = ensureSyncState(loadStorage());
   const cloudPrisms = await loadPrismsFromSupabase();
-  if (cloudPrisms === null) return;
+  cloudLoadFailed = cloudPrisms === null;
 
   // A deleted account's token outlives it and reads an empty cloud, which the
   // merge below would take as "every PRISM was deleted elsewhere".
-  if (Object.keys(cloudPrisms).length === 0 && Object.keys(ensureSyncState(loadStorage()).prismBaselines).length > 0) {
+  if (!cloudLoadFailed && Object.keys(cloudPrisms).length === 0 && Object.keys(ensureSyncState(loadStorage()).prismBaselines).length > 0) {
     const { error } = await getSupabase().auth.getUser();
-    if (error) return;
+    // Unconfirmed, the empty cloud merged nothing: no writes until a load does.
+    cloudLoadFailed = !!error;
+  }
+  if (cloudLoadFailed) {
+    emitSyncStatus('failed');
+    return;
   }
 
   const storage = loadStorage();
@@ -1684,7 +1695,15 @@ async function syncPrismToSupabase(prismId) {
   }
   const { resetAt } = ensureSyncState(before);
 
-  const cloudPrism = await loadPrismFromSupabase(prismId);
+  let cloudPrism;
+  try {
+    cloudPrism = await loadPrismFromSupabase(prismId);
+  } catch (err) {
+    // Nothing goes up: storage keeps the edit and its baseline, so the next sync merges it.
+    console.error('Error loading prism from Supabase:', err);
+    emitSyncStatus('failed');
+    return;
+  }
 
   // Re-read storage after the network await: savePrism() writes synchronously,
   // so the user may have saved edits while the fetch was in flight. Writing
@@ -1810,6 +1829,7 @@ export function savePrism(prism) {
 
 /**
  * Force an immediate sync of the current PRISM, bypassing the debounce.
+ * Does nothing after a failed cloud load: that is retried by loading again.
  */
 export async function forceSyncCurrentPrism() {
   if (!(await canWriteToSupabase())) return;

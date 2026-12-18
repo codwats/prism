@@ -35,6 +35,10 @@ export const missingRpcs = new Set();
 // A deleted account: its token still reads (nothing), getUser does not.
 export const account = { deleted: false };
 
+// While on, every read of `prisms` fails as PostgREST does when PRISM_SELECT
+// names a column the database lacks (#563).
+export const failReads = { on: false };
+
 function nest(row) {
 	const decks = [...tables.decks.values()]
 		.filter((d) => d.prism_id === row.id)
@@ -81,6 +85,7 @@ function from(table) {
 			for (const r of match()) remove(table, keyOf(table, r));
 			return { data: null, error: null };
 		}
+		if (table === 'prisms' && failReads.on) return { data: null, error: { code: '42703', message: 'column prisms.proxy_times does not exist' } };
 		const data = match().map((r) => structuredClone(table === 'prisms' ? nest(r) : r));
 		return { data: one ? (data[0] ?? null) : data, error: null };
 	};
@@ -171,6 +176,7 @@ export function reset() {
 	stores.B.clear();
 	for (const t of Object.values(tables)) t.clear();
 	account.deleted = false;
+	failReads.on = false;
 	failCardsOnce.clear();
 	beforeCardWrite.clear();
 	missingRpcs.clear();
