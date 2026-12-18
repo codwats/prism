@@ -849,7 +849,7 @@ function separateSharedSlots(prism) {
   return next;
 }
 
-const PRISM_SELECT = `
+export const PRISM_SELECT = `
   id,
   name,
   split_groups,

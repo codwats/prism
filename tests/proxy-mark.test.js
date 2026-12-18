@@ -296,3 +296,11 @@ test('two Sleeve swaps name both sleeves the stale proxy marks went to; a later 
 	trackStaleProxyMarks(own);
 	assert.match(text(own), /on 2 sleeves: fewer proxies\. Look on the sleeves now holding Island, and on Forest's own$/);
 });
+
+test('a card with no proxies is never counted for painted proxy marks (#555)', async () => {
+	const { proxyMarksToAdd, proxyMarkKey } = await import('../js/modules/proxy-mark.js');
+	const prism = { useProxies: true, useProxyMarks: true, proxies: { forest: 2 }, markedCards: ['proxy:Forest|1', 'proxy:Island|3'] };
+	assert.equal(proxyMarksToAdd(prism, { normalizedName: 'island', name: 'Island', totalQuantity: 4 }), 0, 'no proxies: never counted');
+	assert.equal(proxyMarksToAdd(prism, { normalizedName: 'forest', name: 'Forest', totalQuantity: 4 }), 1);
+	assert.equal(proxyMarkKey('Forest', 2), 'proxy:Forest|2');
+});
