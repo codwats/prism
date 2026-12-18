@@ -453,14 +453,13 @@ export function renderResults({ preserveRows = false } = {}) {
     // membership only, for the deck filter. A ticked row stays until the next render.
     displayCards = filteredCards.flatMap(card => {
       const toAdd = proxyMarksToAdd(state.currentPrism, card);
-      const copies = proxyCopies(state.currentPrism, card);
       return toAdd > 0 ? [{
         name: card.name,
         isBasicLand: card.isBasicLand,
         totalQuantity: toAdd,
         deckCount: card.deckCount,
         logicalDeckCount: card.logicalDeckCount,
-        doneKey: proxyMarkKey(card.name, copies),
+        doneKey: proxyMarkKey(card.name, proxyCopies(state.currentPrism, card)),
         stripes: [proxyMark(toAdd), ...card.stripes.map(s => ({ ...s, markType: 'membership' }))],
       }] : [];
     });
