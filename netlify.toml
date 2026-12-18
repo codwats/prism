@@ -1,5 +1,6 @@
 [build]
   publish = "."
+  command = "node scripts/check-schema.mjs"
 
 # Edge Functions
 [[edge_functions]]
