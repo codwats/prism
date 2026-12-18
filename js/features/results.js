@@ -14,7 +14,7 @@ import { prefetchCards, getCardAttributes } from '../modules/scryfall.js';
 import { savedCopiesByCard, savedDollars, formatUsd } from '../modules/savings.js';
 import { proxyCopies, setProxyCopies } from '../modules/proxies.js';
 import { POOL_MARK, POOL_MARK_TEXT, poolMarkKey } from '../modules/pool-mark.js';
-import { PROXY_MARK_COLOR, paintsProxyMarks, proxyMark, proxyMarkKey, proxyMarksPainted, marksWithHoles, isHoleMark, holeMarkText } from '../modules/proxy-mark.js';
+import { PROXY_MARK_COLOR, paintsProxyMarks, proxyMark, proxyMarkKey, proxyMarksToAdd, marksWithHoles, isHoleMark, holeMarkText } from '../modules/proxy-mark.js';
 import { scryLegend } from './scry-mode.js';
 import { mainType, compareByMainType, matchesMainTypes } from '../modules/comparables.js';
 import { handleMarkToggle, handleClearRemoved, handleClearAllRemovedClick } from './deck-list.js';
@@ -452,15 +452,14 @@ export function renderResults({ preserveRows = false } = {}) {
     // proxy has one. Nothing says which sleeve, so the card's marks ride as
     // membership only, for the deck filter. A ticked row stays until the next render.
     displayCards = filteredCards.flatMap(card => {
-      const copies = proxyCopies(state.currentPrism, card);
-      const toAdd = copies - proxyMarksPainted(state.currentPrism.markedCards, card.name);
+      const toAdd = proxyMarksToAdd(state.currentPrism, card);
       return toAdd > 0 ? [{
         name: card.name,
         isBasicLand: card.isBasicLand,
         totalQuantity: toAdd,
         deckCount: card.deckCount,
         logicalDeckCount: card.logicalDeckCount,
-        doneKey: proxyMarkKey(card.name, copies),
+        doneKey: proxyMarkKey(card.name, proxyCopies(state.currentPrism, card)),
         stripes: [proxyMark(toAdd), ...card.stripes.map(s => ({ ...s, markType: 'membership' }))],
       }] : [];
     });
