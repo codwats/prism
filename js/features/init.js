@@ -438,7 +438,8 @@ function setupSyncStatus() {
     syncStatus.style.display = user ? '' : 'none';
     // Nothing to sync while writes are paused, so the button would only lie.
     btnSyncNow.style.display = user && !paused ? '' : 'none';
-    if (paused) {
+    // A failed load keeps its label: it is the one that offers the retry (#563).
+    if (paused && !isCloudLoadFailed()) {
       syncStatus.textContent = 'Sync paused';
       syncStatus.className = 'sync-status-indicator sync-status-paused';
     }

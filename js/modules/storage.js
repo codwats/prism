@@ -1066,12 +1066,13 @@ export function isCloudWritePaused() {
   return cloudWritesPaused;
 }
 
-// The last cloud load failed (#563). This device has merged nothing from the
-// cloud, so it writes nothing to it until a load works: the edits stay local,
-// and that load merges and uploads them.
+// The last full load (syncWithSupabase: sign-in, session restore) failed
+// (#563); a failed per-PRISM read in a save does not set it. This device has
+// merged nothing from the cloud, so it writes nothing to it until a load works:
+// the edits stay local, and that load merges and uploads them.
 let cloudLoadFailed = false;
 
-/** Whether the last cloud load failed. Drives the failed sync state and its retry. */
+/** Whether the last full cloud load failed. Drives the failed sync state and its retry. */
 export function isCloudLoadFailed() {
   return cloudLoadFailed;
 }
@@ -1421,7 +1422,8 @@ async function loadPrismFromSupabase(prismId) {
 
 /**
  * Load all PRISMs from Supabase
- * @returns {Object} Map of prism id -> prism object
+ * @returns {Object|null} Map of prism id -> prism object, or null when the read
+ *   failed (syncWithSupabase reads null as a failed load, #563)
  */
 export async function loadPrismsFromSupabase() {
   const supabase = getSupabase();
@@ -1573,16 +1575,17 @@ export async function syncWithSupabase() {
   const { resetAt } = ensureSyncState(loadStorage());
   const cloudPrisms = await loadPrismsFromSupabase();
   cloudLoadFailed = cloudPrisms === null;
-  if (cloudLoadFailed) {
-    emitSyncStatus('failed');
-    return;
-  }
 
   // A deleted account's token outlives it and reads an empty cloud, which the
   // merge below would take as "every PRISM was deleted elsewhere".
-  if (Object.keys(cloudPrisms).length === 0 && Object.keys(ensureSyncState(loadStorage()).prismBaselines).length > 0) {
+  if (!cloudLoadFailed && Object.keys(cloudPrisms).length === 0 && Object.keys(ensureSyncState(loadStorage()).prismBaselines).length > 0) {
     const { error } = await getSupabase().auth.getUser();
-    if (error) return;
+    // Unconfirmed, the empty cloud merged nothing: no writes until a load does.
+    cloudLoadFailed = !!error;
+  }
+  if (cloudLoadFailed) {
+    emitSyncStatus('failed');
+    return;
   }
 
   const storage = loadStorage();

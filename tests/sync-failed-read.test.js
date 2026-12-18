@@ -3,7 +3,7 @@
 // Own file: the failed-load state lives in storage.js, shared by both devices.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failReads } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failReads, deleteCloudAccount, account } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -102,4 +102,20 @@ test('a failed read on load uploads, deletes and records nothing, says so, and s
 	assert.deepEqual(cloudCards(id, 'Beta'), ['Beta A', 'Sol Ring'], 'A\'s Beta edit never reached the cloud');
 	assert.equal(cloudRow(otherId), null, 'A\'s delete never reached the cloud');
 	await on('A', T(9), () => assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Alpha B', 'Sol Ring'], 'A did not take B\'s Alpha'));
+});
+
+test('a load that cannot confirm an empty cloud is a failed load, so nothing goes up', async () => {
+	const id = await seed();
+	deleteCloudAccount(); // the cloud reads empty and getUser fails
+	const statuses = await on('A', T(5), () => statusesOf(load));
+	assert.equal(statuses.at(-1), 'failed', 'A did not say its load failed');
+	await on('A', T(6), async () => {
+		editCards('Beta', [card('Sol Ring'), card('Beta A')]);
+		await sync();
+	});
+	assert.equal(cloudRow(id), null, 'A uploaded after a load that merged nothing');
+
+	account.deleted = false;
+	await on('A', T(8), load);
+	assert.equal(S.isCloudLoadFailed(), false, 'a load that worked still reads as failed');
 });
