@@ -5,6 +5,7 @@
  */
 
 import { createPrism, createDeck, applyCommanderFallback, generateId } from './processor.js';
+import { validHex } from '../core/utils.js';
 import { cardRowKey } from './parser.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 
@@ -34,7 +35,6 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
 
   // Untrusted file: clamp colors to strict hex before they reach
   // style="background-color: ${color}" in render code. Invalid → grey fallback.
-  const validHex = (c) => (/^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888');
   // Untrusted file (#435): ids reach data-* attributes, slots reach markup.
   // Valid ids stay exactly (markedCards batch keys embed deck ids); any other
   // id gets one fresh id per original value, so every reference follows it.

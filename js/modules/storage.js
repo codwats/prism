@@ -10,7 +10,7 @@ import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
 import { isEntitled } from './billing.js';
 import { showToast } from '../core/notifications.js';
-import { debugLog } from '../core/utils.js';
+import { debugLog, validHex } from '../core/utils.js';
 
 const STORAGE_KEY = 'prism_data';
 const CURRENT_VERSION = 2;
@@ -558,7 +558,7 @@ function buildPrismFromRow(prism) {
     proxies: prism.proxies || {},
     proxyTimes: prism.proxy_times || {},
     nameUpdatedAt: prism.name_updated_at || null,
-    removedCards: prism.removed_cards || [],
+    removedCards: (prism.removed_cards || []).map(removed => ({ ...removed, deckColor: validHex(removed.deckColor) })),
     plannedSwaps: (prism.planned_swaps || []).map(swap => ({
       id: swap.id,
       incoming: swap.incoming,
@@ -577,12 +577,13 @@ function buildPrismFromRow(prism) {
     })),
     splitGroups: (prism.split_groups || []).map(group => ({
       ...group,
+      sideAColor: validHex(group.sideAColor),
       updatedAt: group.updatedAt || prism.updated_at
     })),
     decks: (prism.decks || []).map(deck => ({
       id: deck.id,
       name: deck.name,
-      color: deck.color,
+      color: validHex(deck.color),
       bracket: deck.bracket,
       stripePosition: deck.stripe_position,
       splitGroupId: deck.split_group_id || null,
@@ -1976,7 +1977,6 @@ export function importAllData(jsonString) {
     // Untrusted file: colors flow unescaped into style="background: ${color}"
     // in render/export HTML, so clamp them to strict hex (same rule as the
     // deck-import path). Invalid → grey fallback.
-    const validHex = (c) => (/^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888');
     for (const prism of Object.values(merged.prisms || {})) {
       for (const deck of prism?.decks || []) {
         deck.color = validHex(deck.color);
