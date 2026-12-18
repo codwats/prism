@@ -2430,3 +2430,71 @@ BEGIN;
     ADD CONSTRAINT app_logs_user_id_fkey
       FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Membership panel on the ops page (#580)
+-- ============================================
+-- billing_interval ('month' or 'year', Stripe's price.recurring.interval) is
+-- written by the webhook, so the panel can split monthly from yearly: the
+-- price ids live only in Netlify env. Rows written before this column fill in
+-- at their next subscription event, or by hand from the two price ids.
+-- ops_membership_counts() returns counts only, never an email or a per-account
+-- row, and raises unless is_team(). founders, subscriptions and backer_* keep
+-- their RLS as is. Tests: tests/ops.sql. Safe to re-run.
+BEGIN;
+  ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS billing_interval TEXT;
+
+  CREATE OR REPLACE FUNCTION ops_membership_counts()
+  RETURNS JSONB
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    result JSONB;
+  BEGIN
+    IF NOT is_team() THEN
+      RAISE EXCEPTION 'team only' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    -- The entitled statuses are is_entitled()'s list; keep the two in step.
+    WITH entitled AS (
+      SELECT user_id, cancel_at_period_end, current_period_end FROM subscriptions
+      WHERE status IN ('active', 'trialing', 'past_due', 'unpaid')
+    ), members AS (
+      SELECT f.user_id IS NOT NULL AS founder, e.user_id IS NOT NULL AS subscribed
+      FROM founders f FULL JOIN entitled e ON e.user_id = f.user_id
+    ), by_status AS (
+      SELECT status,
+             count(*) FILTER (WHERE billing_interval = 'month') AS monthly,
+             count(*) FILTER (WHERE billing_interval = 'year') AS yearly,
+             count(*) FILTER (WHERE billing_interval IS DISTINCT FROM 'month'
+                                AND billing_interval IS DISTINCT FROM 'year') AS other
+      FROM subscriptions GROUP BY status
+    )
+    SELECT jsonb_build_object(
+      'members', (SELECT jsonb_build_object(
+          'founders_only', count(*) FILTER (WHERE founder AND NOT subscribed),
+          'subscription_only', count(*) FILTER (WHERE subscribed AND NOT founder),
+          'both', count(*) FILTER (WHERE founder AND subscribed),
+          'total', count(*)) FROM members),
+      'subscriptions', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+          'status', status, 'monthly', monthly, 'yearly', yearly, 'other', other) ORDER BY status)
+        FROM by_status), '[]'::jsonb),
+      'backer_seats', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_codes),
+      'backer_emails', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_allowlist),
+      'attention', jsonb_build_object(
+        -- A Founder already has Membership for life, so a renewing subscription charges them for nothing.
+        'founders_renewing', (SELECT count(*) FROM entitled e JOIN founders f USING (user_id)
+                              WHERE NOT e.cancel_at_period_end),
+        -- Past its period end yet still entitled: the webhook may have missed an event.
+        'stale_periods', (SELECT count(*) FROM entitled WHERE current_period_end < now()))
+    ) INTO result;
+    RETURN result;
+  END;
+  $$;
+  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM public;
+  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM anon;
+  GRANT EXECUTE ON FUNCTION ops_membership_counts() TO authenticated;
+COMMIT;

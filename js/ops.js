@@ -17,8 +17,9 @@ const TOPICS = { merch: 'Merch', cons: 'Cons', other: 'Other' };
 const STATUS = { open: 'Open', done: 'Done', dropped: 'Dropped' };
 const VIEW = new URLSearchParams(location.search).get('view');
 const CONTACT_VIEW = VIEW === 'vendors' ? 'vendor' : VIEW === 'creators' ? 'creator' : null;
+const MEMBERSHIP_VIEW = VIEW === 'membership';
 
-const data = { team: [], items: [], comments: [], contacts: [], notes: [] };
+const data = { team: [], items: [], comments: [], contacts: [], notes: [], membership: null };
 let me = null;
 // What the panel shows: { type: 'item' | 'contact', id }.
 let panel = null;
@@ -46,7 +47,7 @@ function leave() {
   loadSeq++;
   $('ops-app').hidden = true;
   $('ops-panel').removeAttribute('open');
-  for (const key of Object.keys(data)) data[key] = [];
+  for (const key of Object.keys(data)) data[key] = key === 'membership' ? null : [];
   away();
 }
 
@@ -93,12 +94,13 @@ async function load() {
     client.from('ops_items').select('*'),
     client.from('ops_comments').select('*').order('created_at'),
     client.from('contacts').select('*').order('name'),
-    client.from('contact_notes').select('*').order('created_at')
+    client.from('contact_notes').select('*').order('created_at'),
+    MEMBERSHIP_VIEW ? client.rpc('ops_membership_counts') : { data: null }
   ]);
   const failed = results.find((r) => r.error);
   if (failed) throw failed.error;
   if (seq !== loadSeq || leaving) return;
-  [data.team, data.items, data.comments, data.contacts, data.notes] = results.map((r) => r.data);
+  [data.team, data.items, data.comments, data.contacts, data.notes, data.membership] = results.map((r) => r.data);
 }
 
 async function refresh() {
@@ -150,11 +152,35 @@ function render() {
     if (current) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
   }
-  $('view-overview').hidden = !!CONTACT_VIEW;
+  $('view-overview').hidden = !!CONTACT_VIEW || MEMBERSHIP_VIEW;
   $('view-contacts').hidden = !CONTACT_VIEW;
+  $('view-membership').hidden = !MEMBERSHIP_VIEW;
   if (CONTACT_VIEW) renderContacts();
+  else if (MEMBERSHIP_VIEW) renderMembership();
   else renderOverview();
 }
+
+function renderMembership() {
+  const m = data.membership;
+  if (!m) return;
+  $('m-founders-only').textContent = m.members.founders_only;
+  $('m-subscription-only').textContent = m.members.subscription_only;
+  $('m-both').textContent = m.members.both;
+  $('m-total').textContent = m.members.total;
+  $('m-founders-renewing').textContent = m.attention.founders_renewing;
+  $('m-stale').textContent = m.attention.stale_periods;
+  $('m-seats').textContent = `${m.backer_seats.claimed} of ${m.backer_seats.total}`;
+  $('m-emails').textContent = `${m.backer_emails.claimed} of ${m.backer_emails.total}`;
+  $('m-subscriptions').innerHTML = m.subscriptions.length
+    ? m.subscriptions.map((s) => `<tr><th scope="row">${escapeHtml(statusLabel(s.status))}</th><td>${s.monthly}</td><td>${s.yearly}</td><td>${s.other}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="ops-empty">No subscriptions yet.</td></tr>';
+}
+
+// Stripe's status, e.g. past_due, as "Past due".
+const statusLabel = (status) => {
+  const words = String(status ?? 'unknown').replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 function renderOverview() {
   const now = new Date();

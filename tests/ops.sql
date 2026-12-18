@@ -216,4 +216,75 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- ---- Membership panel (#580): aggregates only, team only ----
+INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+  ('55700000-0000-0000-0000-000000000004', 'founder-only@example.invalid', now()),
+  ('55700000-0000-0000-0000-000000000005', 'founder-renewing@example.invalid', now()),
+  ('55700000-0000-0000-0000-000000000006', 'stale-yearly@example.invalid', now()),
+  ('55700000-0000-0000-0000-000000000007', 'canceled@example.invalid', now()),
+  ('55700000-0000-0000-0000-000000000008', 'past-due@example.invalid', now()),
+  ('55700000-0000-0000-0000-000000000009', 'founder-ending@example.invalid', now()),
+  ('55700000-0000-0000-0000-000000000010', 'trialing@example.invalid', now());
+INSERT INTO public.founders (user_id) VALUES
+  ('55700000-0000-0000-0000-000000000004'),
+  ('55700000-0000-0000-0000-000000000005'),
+  ('55700000-0000-0000-0000-000000000009');
+INSERT INTO public.subscriptions (user_id, status, billing_interval, current_period_end, cancel_at_period_end) VALUES
+  ('55700000-0000-0000-0000-000000000005', 'active',   'month', now() + interval '20 days', false),
+  ('55700000-0000-0000-0000-000000000006', 'active',   'year',  now() - interval '2 days',  false),
+  ('55700000-0000-0000-0000-000000000007', 'canceled', 'month', now() - interval '40 days', false),
+  ('55700000-0000-0000-0000-000000000008', 'past_due', 'month', now() + interval '5 days',  true),
+  ('55700000-0000-0000-0000-000000000009', 'active',   'year',  now() + interval '200 days', true),
+  ('55700000-0000-0000-0000-000000000010', 'trialing', NULL,    now() + interval '7 days',  false);
+INSERT INTO public.backer_allowlist (email, claimed_at) VALUES
+  ('backer-a@example.invalid', now()), ('backer-b@example.invalid', NULL), ('backer-c@example.invalid', NULL);
+INSERT INTO public.backer_codes (code_hash, backer_number, seat, email, claimed_at) VALUES
+  ('sample-hash-1', 9001, 1, 'backer-a@example.invalid', now()),
+  ('sample-hash-2', 9001, 2, NULL, now()),
+  ('sample-hash-3', 9002, 1, 'backer-b@example.invalid', NULL),
+  ('sample-hash-4', 9003, 1, 'backer-c@example.invalid', NULL);
+
+DO $$
+BEGIN
+  ASSERT NOT has_function_privilege('anon', 'public.ops_membership_counts()', 'EXECUTE'), 'anon must not call ops_membership_counts';
+  ASSERT has_function_privilege('authenticated', 'public.ops_membership_counts()', 'EXECUTE'), 'authenticated must call ops_membership_counts';
+END $$;
+
+SET LOCAL ROLE anon;
+DO $$
+BEGIN
+  PERFORM public.ops_membership_counts();
+  RAISE EXCEPTION 'anon read the Membership counts';
+EXCEPTION WHEN insufficient_privilege THEN NULL;
+END $$;
+RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '55700000-0000-0000-0000-000000000003', true);
+DO $$
+BEGIN
+  PERFORM public.ops_membership_counts();
+  RAISE EXCEPTION 'an outsider read the Membership counts';
+EXCEPTION WHEN insufficient_privilege THEN NULL;
+END $$;
+
+SELECT set_config('request.jwt.claim.sub', '55700000-0000-0000-0000-000000000001', true);
+DO $$
+DECLARE got JSONB := public.ops_membership_counts();
+BEGIN
+  ASSERT got = '{
+    "members": {"founders_only": 1, "subscription_only": 3, "both": 2, "total": 6},
+    "subscriptions": [
+      {"status": "active",   "monthly": 1, "yearly": 2, "other": 0},
+      {"status": "canceled", "monthly": 1, "yearly": 0, "other": 0},
+      {"status": "past_due", "monthly": 1, "yearly": 0, "other": 0},
+      {"status": "trialing", "monthly": 0, "yearly": 0, "other": 1}
+    ],
+    "backer_seats": {"claimed": 2, "total": 4},
+    "backer_emails": {"claimed": 1, "total": 3},
+    "attention": {"founders_renewing": 1, "stale_periods": 1}
+  }'::jsonb, 'the team reads the Membership counts, got ' || got;
+END $$;
+RESET ROLE;
+
 ROLLBACK;
