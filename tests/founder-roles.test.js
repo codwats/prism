@@ -26,6 +26,8 @@ async function run(t, { env = ENV, founders = [], members = {}, grant = () => ne
   const puts = [];
   const attempts = {};
   const errors = [];
+  const logs = [];
+  t.mock.method(console, 'log', (...a) => logs.push(a.join(' ')));
   t.mock.method(console, 'error', (...a) => errors.push(a.join(' ')));
   t.mock.method(console, 'warn', (...a) => errors.push(a.join(' ')));
   t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
@@ -60,7 +62,7 @@ async function run(t, { env = ENV, founders = [], members = {}, grant = () => ne
     }
     throw new Error(`Unexpected request: ${options.method ?? 'GET'} ${url.href}`);
   });
-  return { status: (await handler()).status, puts, attempts, errors };
+  return { status: (await handler()).status, puts, attempts, errors, logs };
 }
 
 const rolesTest = (name, fn) => test(name, { skip: !handler && 'Needs Node with native TypeScript support' }, fn);
@@ -69,6 +71,19 @@ rolesTest('a Founder in the server without the role gets it', async t => {
   const { status, puts } = await run(t, { founders: ['1001'], members: { 1001: [] } });
   assert.equal(status, 204);
   assert.deepEqual(puts, ['1001']);
+});
+
+rolesTest('every run logs how many Founders it found, how many are in the server, and what it granted', async t => {
+  const { logs } = await run(t, { founders: ['1001', '1002', '1003'], members: { 1001: [], 1002: [ROLE], 9999: [] } });
+  assert.deepEqual(logs, ['Founder roles: 3 Founders with Discord linked, 2 in the server, 1 already had the role, 1 granted']);
+});
+
+rolesTest('an empty member list is an error, not a server with no Founders in it', async t => {
+  // The bot is always a member, so an empty list means Discord withheld it (Server Members Intent off).
+  const { status, puts, errors } = await run(t, { founders: ['1001'], members: {} });
+  assert.equal(status, 502);
+  assert.deepEqual(puts, []);
+  assert.match(errors.join('\n'), /Server Members Intent/);
 });
 
 rolesTest('only Founders the database lists get the role, never other members', async t => {

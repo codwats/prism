@@ -56,7 +56,10 @@ export default async function handler(): Promise<Response> {
     ids.push(...rows.map(r => r.discord_id));
     if (rows.length < PAGE) break;
   }
-  if (ids.length === 0) return new Response(null, { status: 204 });
+  if (ids.length === 0) {
+    console.log('Founder roles: 0 Founders with Discord linked');
+    return new Response(null, { status: 204 });
+  }
 
   const memberRoles = new Map<string, string[]>();
   for (let after = '0'; ;) {
@@ -70,26 +73,35 @@ export default async function handler(): Promise<Response> {
     if (page.length < PAGE) break;
     after = page[page.length - 1].user.id;
   }
+  if (memberRoles.size === 0) {
+    // The bot itself is a member, so an empty list means Discord withheld it.
+    console.error('Founder roles: the server member list came back empty: turn on the Server Members Intent (Developer Portal, Bot)');
+    return new Response(null, { status: 502 });
+  }
 
-  let failed = false;
+  let failed = false, inServer = 0, held = 0, granted = 0;
   for (const id of ids) {
     if (Date.now() > deadline) {
       console.warn('Founder roles: out of time, the next run grants the rest');
       break;
     }
-    const held = memberRoles.get(id);
-    if (!held || held.includes(role)) continue; // not in the server, or already a Founder there
+    const roles = memberRoles.get(id);
+    if (!roles) continue; // not in the server
+    inServer++;
+    if (roles.includes(role)) { held++; continue; }
     const res = await discordFetch(`/guilds/${guild}/members/${id}/roles/${role}`, 'PUT').catch((e: Error) => e);
     if (res instanceof Error) {
       failed = true;
       console.error(`Founder roles: grant to ${id} failed: ${res.message}`);
       continue;
     }
-    if (res.ok || res.status === 404) continue; // 404: left the server since the list
+    if (res.ok) { granted++; continue; }
+    if (res.status === 404) continue; // left the server since the list
     failed = true;
     console.error(`Founder roles: grant to ${id} failed: ${res.status} ${await res.text()}`);
     if (res.status === 429) break; // out of time: the next run picks the rest up
   }
+  console.log(`Founder roles: ${ids.length} Founders with Discord linked, ${inServer} in the server, ${held} already had the role, ${granted} granted`);
   return new Response(null, { status: failed ? 502 : 204 });
 }
 
