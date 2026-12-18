@@ -47,7 +47,8 @@ function leave() {
   loadSeq++;
   $('ops-app').hidden = true;
   $('ops-panel').removeAttribute('open');
-  for (const key of Object.keys(data)) data[key] = key === 'membership' ? null : [];
+  for (const key of Object.keys(data)) data[key] = [];
+  data.membership = null;
   away();
 }
 
@@ -161,26 +162,29 @@ function render() {
 }
 
 function renderMembership() {
-  const m = data.membership;
-  if (!m) return;
-  $('m-founders-only').textContent = m.members.founders_only;
-  $('m-subscription-only').textContent = m.members.subscription_only;
-  $('m-both').textContent = m.members.both;
-  $('m-total').textContent = m.members.total;
-  $('m-founders-renewing').textContent = m.attention.founders_renewing;
-  $('m-stale').textContent = m.attention.stale_periods;
-  $('m-seats').textContent = `${m.backer_seats.claimed} of ${m.backer_seats.total}`;
-  $('m-emails').textContent = `${m.backer_emails.claimed} of ${m.backer_emails.total}`;
-  $('m-subscriptions').innerHTML = m.subscriptions.length
-    ? m.subscriptions.map((s) => `<tr><th scope="row">${escapeHtml(statusLabel(s.status))}</th><td>${s.monthly}</td><td>${s.yearly}</td><td>${s.other}</td></tr>`).join('')
+  const counts = data.membership;
+  if (!counts) return;
+  const { members, attention, backer_seats: seats, backer_emails: emails } = counts;
+  for (const [id, value] of [
+    ['m-founders-only', members.founders_only],
+    ['m-subscription-only', members.subscription_only],
+    ['m-both', members.both],
+    ['m-total', members.total],
+    ['m-founders-renewing', attention.founders_renewing],
+    ['m-stale', attention.stale_periods],
+    ['m-seats', `${seats.claimed} of ${seats.total}`],
+    ['m-emails', `${emails.claimed} of ${emails.total}`],
+  ]) $(id).textContent = value;
+  $('m-subscriptions').innerHTML = counts.subscriptions.length
+    ? counts.subscriptions.map((s) => `<tr><th scope="row">${escapeHtml(statusLabel(s.status))}</th><td>${s.monthly}</td><td>${s.yearly}</td><td>${s.other}</td></tr>`).join('')
     : '<tr><td colspan="4" class="ops-empty">No subscriptions yet.</td></tr>';
 }
 
 // Stripe's status, e.g. past_due, as "Past due".
-const statusLabel = (status) => {
+function statusLabel(status) {
   const words = String(status ?? 'unknown').replace(/_/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
-};
+}
 
 function renderOverview() {
   const now = new Date();

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkSchema } from '../scripts/check-schema.mjs';
-import { PRISM_SELECT } from '../js/modules/storage.js';
+import { PRISM_SELECT } from '../js/modules/prism-select.js';
 
 const reply = (status, body) => async () => ({ ok: status < 300, status, json: async () => body });
 

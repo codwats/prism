@@ -11,10 +11,10 @@
  * columns exist. Not covered: functions, triggers, policies.
  */
 import { pathToFileURL } from 'node:url';
-import { PRISM_SELECT } from '../js/modules/storage.js';
+import { PRISM_SELECT } from '../js/modules/prism-select.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../js/modules/supabase-client.js';
 
-const FIX = 'Apply the missing migration from supabase/ to the live database, then redeploy.';
+const FIX = 'Apply the missing migration from supabase-schema.sql to the live database, then redeploy.';
 
 /** @returns {Promise<{status:'pass'|'fail'|'unchecked', message?:string}>} */
 export async function checkSchema({ fetchFn = fetch, url = SUPABASE_URL, key = SUPABASE_ANON_KEY, select = PRISM_SELECT } = {}) {

@@ -260,6 +260,6 @@ export function pausedSyncDetail(isoDate) {
  * Clamp an untrusted color to strict #RRGGBB: colors reach inline style
  * strings. Anything else becomes grey (#572).
  */
-export function validHex(c) {
+export function clampHex(c) {
   return /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888';
 }
