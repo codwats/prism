@@ -22,7 +22,7 @@ import { supabaseRest } from '../edge-functions/lib/supabase-rest.js';
 const API = 'https://discord.com/api/v10';
 // Scheduled functions stop at 30 s; grants left over go to the next run.
 const BUDGET_MS = 20_000;
-const PAGE = 1000; // Discord's most members per list request
+const PAGE = 1000; // Discord's most members per list request, and PostgREST's most rows
 
 export default async function handler(): Promise<Response> {
   const missing = missingEnv(['DISCORD_BOT_TOKEN', 'DISCORD_GUILD_ID', 'DISCORD_FOUNDER_ROLE_ID', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
@@ -47,9 +47,15 @@ export default async function handler(): Promise<Response> {
     }
   }
 
-  // shortcut: PostgREST returns at most 1000 rows, so past 1000 linked Founders the rest wait; page it then.
-  const ids = (await supabaseRest(url, key)('rpc/founder_discord_ids', { method: 'POST', body: '{}' }))
-    .map((r: { discord_id: string }) => r.discord_id);
+  // PostgREST returns at most 1000 rows a request, so page in a stable order.
+  const db = supabaseRest(url, key);
+  const ids: string[] = [];
+  for (;;) {
+    const rows: { discord_id: string }[] = await db(`rpc/founder_discord_ids?order=discord_id&limit=${PAGE}&offset=${ids.length}`,
+      { method: 'POST', body: '{}' });
+    ids.push(...rows.map(r => r.discord_id));
+    if (rows.length < PAGE) break;
+  }
   if (ids.length === 0) return new Response(null, { status: 204 });
 
   const memberRoles = new Map<string, string[]>();
@@ -73,7 +79,12 @@ export default async function handler(): Promise<Response> {
     }
     const held = memberRoles.get(id);
     if (!held || held.includes(role)) continue; // not in the server, or already a Founder there
-    const res = await discordFetch(`/guilds/${guild}/members/${id}/roles/${role}`, 'PUT');
+    const res = await discordFetch(`/guilds/${guild}/members/${id}/roles/${role}`, 'PUT').catch((e: Error) => e);
+    if (res instanceof Error) {
+      failed = true;
+      console.error(`Founder roles: grant to ${id} failed: ${res.message}`);
+      continue;
+    }
     if (res.ok || res.status === 404) continue; // 404: left the server since the list
     failed = true;
     console.error(`Founder roles: grant to ${id} failed: ${res.status} ${await res.text()}`);

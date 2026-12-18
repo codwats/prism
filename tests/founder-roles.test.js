@@ -30,9 +30,13 @@ async function run(t, { env = ENV, founders = [], members = {}, grant = () => ne
   t.mock.method(console, 'warn', (...a) => errors.push(a.join(' ')));
   t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
     const url = new URL(String(input));
-    if (url.href === 'https://db.example/rest/v1/rpc/founder_discord_ids') {
+    if (url.origin + url.pathname === 'https://db.example/rest/v1/rpc/founder_discord_ids') {
       assert.equal(options.method, 'POST');
-      return Response.json(founders.map(discord_id => ({ discord_id })));
+      // Like PostgREST: the order and range asked for, then at most 1000 rows.
+      assert.equal(url.searchParams.get('order'), 'discord_id');
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const limit = Math.min(Number(url.searchParams.get('limit') ?? 1000), 1000);
+      return Response.json([...founders].sort().slice(offset, offset + limit).map(discord_id => ({ discord_id })));
     }
     assert.equal(options.headers.Authorization, 'Bot test-bot-token');
     if (url.pathname === `/api/v10/guilds/${GUILD}/members` && (options.method ?? 'GET') === 'GET') {
@@ -50,7 +54,7 @@ async function run(t, { env = ENV, founders = [], members = {}, grant = () => ne
     if (put && options.method === 'PUT') {
       const id = put[1];
       attempts[id] = (attempts[id] ?? 0) + 1;
-      const res = await grant(id, attempts[id]);
+      const res = await grant(id, attempts[id]); // a throw is a connection failure
       if (res.ok) puts.push(id);
       return res;
     }
@@ -94,6 +98,22 @@ rolesTest('a Discord error for one Founder does not stop the others', async t =>
   assert.deepEqual(puts, ['1002']);
   assert.equal(status, 502);
   assert.match(errors.join('\n'), /1001.*403/);
+});
+
+rolesTest('a Founder past the first 1000 the database returns is still granted', async t => {
+  const founders = Array.from({ length: 1001 }, (_, i) => String(10000 + i));
+  const { puts } = await run(t, { founders, members: { 11000: [] } });
+  assert.deepEqual(puts, ['11000']);
+});
+
+rolesTest('a connection failure for one Founder does not stop the others', async t => {
+  const { status, puts, errors } = await run(t, {
+    founders: ['1001', '1002'], members: { 1001: [], 1002: [] },
+    grant: id => { if (id === '1001') throw new TypeError('fetch failed'); return new Response(null, { status: 204 }); }
+  });
+  assert.deepEqual(puts, ['1002']);
+  assert.equal(status, 502);
+  assert.match(errors.join('\n'), /1001.*fetch failed/);
 });
 
 rolesTest('a rate limited grant waits the reported delay and tries again', async t => {
