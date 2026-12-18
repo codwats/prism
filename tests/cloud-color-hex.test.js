@@ -11,7 +11,7 @@ const T = '2026-10-01T00:00:00.000Z';
 const cloudRow = {
 	id: 'p1', name: 'P', created_at: T, updated_at: T, marked_cards: [], planned_swaps: [],
 	split_groups: [{ id: 'g1', name: 'G', sideAPosition: 1, sideAColor: 'red;x:y', childDeckIds: ['d2', 'd4'], splitStyle: 'stripes' }],
-	removed_cards: [{ cardName: 'Duress', deckId: 'd2', deckName: 'B', deckColor: 'url(javascript:1)', previousQuantity: 1, newQuantity: 0 }],
+	removed_cards: [{ cardName: 'Duress', deckId: 'd2', deckName: 'B', deckColor: 'url(javascript:1)', previousQuantity: 1, newQuantity: 0 }, null, 7],
 	decks: [
 		{ id: 'd2', name: 'B', color: '"><img src=x>', bracket: 3, stripe_position: 26, split_group_id: 'g1', created_at: T, updated_at: T, deck_cards: [] },
 		{ id: 'd4', name: 'D', color: '#0000ff', bracket: 3, stripe_position: 25, split_group_id: 'g1', created_at: T, updated_at: T, deck_cards: [] },
@@ -79,6 +79,7 @@ store.set('prism_data', JSON.stringify({
 }));
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
+const { clampHex } = await import('../js/core/utils.js');
 
 test('a non-hex color in a cloud row becomes grey, valid colors stay', async () => {
 	await ensureAuthReady();
@@ -87,4 +88,10 @@ test('a non-hex color in a cloud row becomes grey, valid colors stay', async () 
 	assert.equal(p.decks.find((d) => d.id === 'd3').color, '#00ff00');
 	assert.equal(p.splitGroups[0].sideAColor, '#888888');
 	assert.equal(p.removedCards[0].deckColor, '#888888');
+});
+
+test('a non-string color becomes grey instead of passing or throwing', () => {
+	assert.equal(clampHex(['#112233']), '#888888');
+	assert.equal(clampHex({ toString: null }), '#888888');
+	assert.equal(clampHex(undefined), '#888888');
 });

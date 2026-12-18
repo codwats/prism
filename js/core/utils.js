@@ -261,5 +261,5 @@ export function pausedSyncDetail(isoDate) {
  * strings. Anything else becomes grey (#572).
  */
 export function clampHex(c) {
-  return /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888';
+  return typeof c === 'string' && /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888';
 }

@@ -559,7 +559,7 @@ function buildPrismFromRow(prism) {
     proxies: prism.proxies || {},
     proxyTimes: prism.proxy_times || {},
     nameUpdatedAt: prism.name_updated_at || null,
-    removedCards: (prism.removed_cards || []).map(removed => ('deckColor' in removed ? { ...removed, deckColor: clampHex(removed.deckColor) } : removed)),
+    removedCards: (prism.removed_cards || []).map(removed => (removed && typeof removed === 'object' && 'deckColor' in removed ? { ...removed, deckColor: clampHex(removed.deckColor) } : removed)),
     plannedSwaps: (prism.planned_swaps || []).map(swap => ({
       id: swap.id,
       incoming: swap.incoming,

@@ -149,7 +149,7 @@ function waitsOnHtml(item) {
 function render() {
   if (leaving) return;
   for (const btn of document.querySelectorAll('.ops-nav [data-view]')) {
-    const current = (btn.dataset.view === 'overview' && !CONTACT_VIEW) || btn.dataset.view === VIEW;
+    const current = (btn.dataset.view === 'overview' && !CONTACT_VIEW && !MEMBERSHIP_VIEW) || btn.dataset.view === VIEW;
     if (current) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
   }
