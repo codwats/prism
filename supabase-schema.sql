@@ -2498,3 +2498,29 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM anon;
   GRANT EXECUTE ON FUNCTION ops_membership_counts() TO authenticated;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Discord Founder role (#207)
+-- ============================================
+-- The Discord ids of Founders who linked Discord, for the scheduled
+-- founder-roles function (netlify/functions/founder-roles.mts), which gives
+-- each the Founder role on the server. Ids only, no emails. Service role only:
+-- a client could list who is a Founder. Test: tests/founder-discord.sql.
+-- Safe to re-run (CREATE OR REPLACE).
+BEGIN;
+  CREATE OR REPLACE FUNCTION founder_discord_ids()
+    RETURNS TABLE (discord_id TEXT)
+    LANGUAGE sql
+    STABLE
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+    SELECT i.provider_id FROM founders f
+    JOIN auth.identities i ON i.user_id = f.user_id AND i.provider = 'discord';
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION founder_discord_ids() FROM public;
+  REVOKE EXECUTE ON FUNCTION founder_discord_ids() FROM anon;
+  REVOKE EXECUTE ON FUNCTION founder_discord_ids() FROM authenticated;
+  GRANT EXECUTE ON FUNCTION founder_discord_ids() TO service_role;
+COMMIT;
