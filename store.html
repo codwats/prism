@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en" class="wa-cloak">
+  <head>
+    <!-- Google tag (gtag.js) -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-VHXCWY6VT9"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+      gtag('config', 'G-VHXCWY6VT9');
+    </script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Store - PRISM</title>
+    <meta name="robots" content="noindex,nofollow" />
+    <style>.wa-cloak { visibility: hidden; }</style>
+    <style>wa-page:not(:defined) { visibility: hidden; }</style>
+    <!-- CDN resilience. Both rules above hide the page until Web Awesome loads, and
+         nothing removes them if it never does, so a blocked or stalled kit leaves a
+         blank white document. Reveal at 5s regardless: unstyled but readable beats
+         invisible. WA removes the class itself on a normal load, well before this. -->
+    <style>
+      @keyframes prism-uncloak { to { visibility: visible; } }
+      .wa-cloak,
+      wa-page:not(:defined) { animation: prism-uncloak 0s linear 5s forwards; }
+    </style>
+    <!-- iOS Home Screen icon (layout.js injects these as a fallback) -->
+    <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+    <link rel="manifest" href="./assets/site.webmanifest" />
+    <meta name="theme-color" content="#281645" />
+    <meta name="apple-mobile-web-app-title" content="PRISM" />
+    <!-- Preconnect to CDNs (Supabase SDK on cdn.jsdelivr.net is lazy-loaded for logged-in users) -->
+    <link rel="preconnect" href="https://ka-p.webawesome.com" />
+    <link rel="preconnect" href="https://ka-p.webawesome.com" crossorigin />
+    <link rel="preconnect" href="https://fonts.bunny.net" />
+    <link rel="preconnect" href="https://fonts.bunny.net" crossorigin />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+    <link rel="preconnect" href="https://use.typekit.net" />
+    <link rel="preconnect" href="https://use.typekit.net" crossorigin />
+    <!-- Web Awesome, fonts, and app CSS as static tags so the browser preload scanner
+         starts them immediately; layout.js injectHeadResources skips tags already present -->
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.15.0/styles/themes/default.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.15.0/styles/native.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.15.0/styles/utilities.css" />
+    <script type="module" src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.15.0/webawesome.loader.js"></script>
+    <link rel="stylesheet" href="https://fonts.bunny.net/css2?family=Geist+Mono:wght@100..900&display=swap" />
+    <link rel="stylesheet" href="https://use.typekit.net/gbw6ibc.css" />
+    <link rel="stylesheet" href="css/custom.css" />
+  </head>
+    <style>
+      .store-grid { --min-column-size: 30ch; }
+      .store-detail { --min-column-size: 30ch; }
+      .cart-line { --flank-size: var(--wa-space-4xl); }
+      .cart-thumb-empty { background: var(--wa-color-surface-lowered); color: var(--wa-color-text-quiet); }
+    </style>
+  </head>
+  <body>
+    <wa-page mobile-breakpoint="768">
+      <main class="wa-stack wa-gap-xl">
+        <div class="wa-cluster wa-justify-content-end">
+          <wa-button appearance="outlined" id="cart-open">
+            <wa-icon slot="start" name="cart-shopping"></wa-icon>
+            Cart
+            <span id="cart-count"></span>
+          </wa-button>
+        </div>
+        <div id="store-main" class="wa-stack wa-gap-xl">
+          <wa-skeleton effect="pulse"></wa-skeleton>
+        </div>
+        <wa-drawer label="Cart" id="cart-drawer">
+          <div id="cart-lines" class="wa-stack wa-gap-l"></div>
+          <div slot="footer" id="cart-footer" class="wa-stack wa-gap-s"></div>
+        </wa-drawer>
+      </main>
+    </wa-page>
+    <script type="module" src="js/store.js"></script>
+  </body>
+</html>
