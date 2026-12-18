@@ -255,3 +255,11 @@ function formatSyncDate(isoDate) {
 export function pausedSyncDetail(isoDate) {
   return `Your collection is safe; the last synced copy is from ${formatSyncDate(isoDate)}.`;
 }
+
+/**
+ * Clamp an untrusted color to strict #RRGGBB: colors reach inline style
+ * strings. Anything else becomes grey (#572).
+ */
+export function clampHex(c) {
+  return typeof c === 'string' && /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888';
+}

@@ -317,6 +317,10 @@ function setupEventListeners() {
         elements.btnManageBilling.loading = false;
       }
     });
+    // Back from the Stripe portal can restore this page from the back/forward cache, still spinning.
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) elements.btnManageBilling.loading = false;
+    });
   }
 
   // Delete PRISM dialog

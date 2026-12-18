@@ -10,7 +10,8 @@ import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
 import { isEntitled } from './billing.js';
 import { showToast } from '../core/notifications.js';
-import { debugLog } from '../core/utils.js';
+import { debugLog, clampHex } from '../core/utils.js';
+import { PRISM_SELECT } from './prism-select.js';
 
 const STORAGE_KEY = 'prism_data';
 const CURRENT_VERSION = 2;
@@ -558,7 +559,7 @@ function buildPrismFromRow(prism) {
     proxies: prism.proxies || {},
     proxyTimes: prism.proxy_times || {},
     nameUpdatedAt: prism.name_updated_at || null,
-    removedCards: prism.removed_cards || [],
+    removedCards: (prism.removed_cards || []).map(removed => (removed && typeof removed === 'object' && 'deckColor' in removed ? { ...removed, deckColor: clampHex(removed.deckColor) } : removed)),
     plannedSwaps: (prism.planned_swaps || []).map(swap => ({
       id: swap.id,
       incoming: swap.incoming,
@@ -577,12 +578,13 @@ function buildPrismFromRow(prism) {
     })),
     splitGroups: (prism.split_groups || []).map(group => ({
       ...group,
+      sideAColor: clampHex(group.sideAColor),
       updatedAt: group.updatedAt || prism.updated_at
     })),
     decks: (prism.decks || []).map(deck => ({
       id: deck.id,
       name: deck.name,
-      color: deck.color,
+      color: clampHex(deck.color),
       bracket: deck.bracket,
       stripePosition: deck.stripe_position,
       splitGroupId: deck.split_group_id || null,
@@ -847,71 +849,6 @@ function separateSharedSlots(prism) {
   }
   return next;
 }
-
-const PRISM_SELECT = `
-  id,
-  name,
-  split_groups,
-  marked_cards,
-  marked_cards_updated_at,
-  mark_times,
-  use_dedicated_commander_copies,
-  use_dedicated_commander_copies_updated_at,
-  use_proxies,
-  use_proxies_updated_at,
-  use_pool_marks,
-  use_pool_marks_updated_at,
-  use_proxy_marks,
-  use_proxy_marks_updated_at,
-  proxies,
-  proxy_times,
-  name_updated_at,
-  removed_cards,
-  created_at,
-  updated_at,
-  planned_swaps (
-    id,
-    deck_id,
-    incoming,
-    outgoing,
-    copies,
-    note,
-    created_at,
-    updated_at
-  ),
-  token_choices (
-    kind,
-    oracle_id,
-    deck_id,
-    name,
-    included,
-    paired_with,
-    hidden,
-    updated_at
-  ),
-  decks (
-    id,
-    name,
-    color,
-    bracket,
-    stripe_position,
-    sort_order,
-    split_group_id,
-    created_at,
-    updated_at,
-    cards_updated_at,
-    source_url,
-    deck_cards (
-      id,
-      card_name,
-      quantity,
-      is_commander,
-      is_basic_land,
-      sleeve,
-      is_sideboard
-    )
-  )
-`;
 
 // ============================================
 // RPC MIGRATION FALLBACK
@@ -1976,16 +1913,15 @@ export function importAllData(jsonString) {
     // Untrusted file: colors flow unescaped into style="background: ${color}"
     // in render/export HTML, so clamp them to strict hex (same rule as the
     // deck-import path). Invalid → grey fallback.
-    const validHex = (c) => (/^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888');
     for (const prism of Object.values(merged.prisms || {})) {
       for (const deck of prism?.decks || []) {
-        deck.color = validHex(deck.color);
+        deck.color = clampHex(deck.color);
       }
       for (const group of prism?.splitGroups || []) {
-        group.sideAColor = validHex(group.sideAColor);
+        group.sideAColor = clampHex(group.sideAColor);
       }
       for (const removed of prism?.removedCards || []) {
-        removed.deckColor = validHex(removed.deckColor);
+        removed.deckColor = clampHex(removed.deckColor);
       }
     }
 

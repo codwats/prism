@@ -65,3 +65,12 @@ export function marksWithHoles(prism, card, row = card) {
   const copies = paintsProxyMarks(prism) && card?.normalizedName && !card.isToken ? proxyCopies(prism, card) : 0;
   return copies ? [proxyMark(copies), ...stripes] : stripes;
 }
+
+/**
+ * Proxy marks a card still needs (the Proxy marks to add view, #549). A card
+ * with no proxies is never counted: it can never need a mark, so its ticks are skipped.
+ */
+export function proxyMarksToAdd(prism, card) {
+  const copies = proxyCopies(prism, card);
+  return copies ? Math.max(0, copies - proxyMarksPainted(prism.markedCards, card.name)) : 0;
+}

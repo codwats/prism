@@ -54,6 +54,10 @@
               <wa-icon slot="start" name="calendar-week"></wa-icon>
               This week
             </wa-button>
+            <wa-button appearance="plain" href="ops.html?view=membership" data-view="membership">
+              <wa-icon slot="start" name="id-card"></wa-icon>
+              Membership
+            </wa-button>
             <span class="ops-nav-group wa-caption-s">Contacts</span>
             <wa-button appearance="plain" href="ops.html?view=vendors" data-view="vendors">
               <wa-icon slot="start" name="truck"></wa-icon>
@@ -130,6 +134,45 @@
                   <wa-button id="btn-add-idea" appearance="outlined" size="s"><wa-icon slot="start" name="lightbulb"></wa-icon>Add idea</wa-button>
                 </div>
                 <div id="ideas-grid" class="ops-ideas wa-grid wa-gap-s"></div>
+              </section>
+            </div>
+
+            <!-- Membership (#580): counts only, from ops_membership_counts() -->
+            <div id="view-membership" class="wa-stack wa-gap-2xl" hidden>
+              <section class="wa-stack">
+                <h1>Membership</h1>
+                <wa-divider></wa-divider>
+                <h2 class="wa-heading-m">Current Members</h2>
+                <div class="ops-tiles wa-grid wa-gap-s">
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Founders only</span><span id="m-founders-only" class="wa-heading-xl">0</span></div>
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Subscription only</span><span id="m-subscription-only" class="wa-heading-xl">0</span></div>
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Both</span><span id="m-both" class="wa-heading-xl">0</span></div>
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Total</span><span id="m-total" class="wa-heading-xl">0</span></div>
+                </div>
+              </section>
+
+              <section class="wa-stack" aria-labelledby="attention-heading">
+                <h2 id="attention-heading" class="wa-heading-m">Needs attention</h2>
+                <div class="ops-tiles wa-grid wa-gap-s">
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Founders with a subscription set to renew</span><span id="m-founders-renewing" class="wa-heading-xl">0</span></div>
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Entitled subscriptions past their period end</span><span id="m-stale" class="wa-heading-xl">0</span></div>
+                </div>
+              </section>
+
+              <section class="wa-stack" aria-labelledby="subs-heading">
+                <h2 id="subs-heading" class="wa-heading-m">Subscriptions by status</h2>
+                <table class="ops-table">
+                  <thead><tr><th scope="col">Status</th><th scope="col">Monthly</th><th scope="col">Yearly</th><th scope="col">Not known yet</th></tr></thead>
+                  <tbody id="m-subscriptions"></tbody>
+                </table>
+              </section>
+
+              <section class="wa-stack" aria-labelledby="backers-heading">
+                <h2 id="backers-heading" class="wa-heading-m">Backer claims</h2>
+                <div class="ops-tiles wa-grid wa-gap-s">
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Seats claimed</span><span id="m-seats" class="wa-heading-xl">0</span></div>
+                  <div class="ops-tile wa-stack wa-gap-2xs"><span class="wa-caption-m">Backer emails claimed</span><span id="m-emails" class="wa-heading-xl">0</span></div>
+                </div>
               </section>
             </div>
 

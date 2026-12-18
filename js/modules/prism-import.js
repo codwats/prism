@@ -5,6 +5,7 @@
  */
 
 import { createPrism, createDeck, applyCommanderFallback, generateId } from './processor.js';
+import { clampHex } from '../core/utils.js';
 import { cardRowKey } from './parser.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 
@@ -34,7 +35,6 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
 
   // Untrusted file: clamp colors to strict hex before they reach
   // style="background-color: ${color}" in render code. Invalid → grey fallback.
-  const validHex = (c) => (/^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888');
   // Untrusted file (#435): ids reach data-* attributes, slots reach markup.
   // Valid ids stay exactly (markedCards batch keys embed deck ids); any other
   // id gets one fresh id per original value, so every reference follows it.
@@ -64,7 +64,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
   newPrism.removedCards = (prismData.removedCards || []).map(removed => ({
     ...removed,
     deckId: safeId(removed.deckId),
-    deckColor: validHex(removed.deckColor),
+    deckColor: clampHex(removed.deckColor),
     ...(removed.splitGroup ? { splitGroup: {
       ...removed.splitGroup,
       id: safeId(removed.splitGroup.id),
@@ -103,7 +103,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
       id: safeId(deck.id),
       name: deck.name,
       bracket: deck.bracket,
-      color: validHex(deck.color),
+      color: clampHex(deck.color),
       stripePosition: validSlot(deck.stripePosition),
       splitGroupId: safeId(deck.splitGroupId) || null,
       cards: deckCards,
@@ -143,7 +143,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
         id: groupId,
         name: group.name,
         sideAPosition: validSlot(group.sideAPosition),
-        sideAColor: validHex(group.sideAColor),
+        sideAColor: clampHex(group.sideAColor),
         splitStyle: group.splitStyle || 'stripes',
         childDeckIds,
         createdAt: group.createdAt,

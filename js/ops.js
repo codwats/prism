@@ -17,8 +17,9 @@ const TOPICS = { merch: 'Merch', cons: 'Cons', other: 'Other' };
 const STATUS = { open: 'Open', done: 'Done', dropped: 'Dropped' };
 const VIEW = new URLSearchParams(location.search).get('view');
 const CONTACT_VIEW = VIEW === 'vendors' ? 'vendor' : VIEW === 'creators' ? 'creator' : null;
+const MEMBERSHIP_VIEW = VIEW === 'membership';
 
-const data = { team: [], items: [], comments: [], contacts: [], notes: [] };
+const data = { team: [], items: [], comments: [], contacts: [], notes: [], membership: null };
 let me = null;
 // What the panel shows: { type: 'item' | 'contact', id }.
 let panel = null;
@@ -47,6 +48,7 @@ function leave() {
   $('ops-app').hidden = true;
   $('ops-panel').removeAttribute('open');
   for (const key of Object.keys(data)) data[key] = [];
+  data.membership = null;
   away();
 }
 
@@ -93,12 +95,13 @@ async function load() {
     client.from('ops_items').select('*'),
     client.from('ops_comments').select('*').order('created_at'),
     client.from('contacts').select('*').order('name'),
-    client.from('contact_notes').select('*').order('created_at')
+    client.from('contact_notes').select('*').order('created_at'),
+    MEMBERSHIP_VIEW ? client.rpc('ops_membership_counts') : { data: null }
   ]);
   const failed = results.find((r) => r.error);
   if (failed) throw failed.error;
   if (seq !== loadSeq || leaving) return;
-  [data.team, data.items, data.comments, data.contacts, data.notes] = results.map((r) => r.data);
+  [data.team, data.items, data.comments, data.contacts, data.notes, data.membership] = results.map((r) => r.data);
 }
 
 async function refresh() {
@@ -146,14 +149,41 @@ function waitsOnHtml(item) {
 function render() {
   if (leaving) return;
   for (const btn of document.querySelectorAll('.ops-nav [data-view]')) {
-    const current = (btn.dataset.view === 'overview' && !CONTACT_VIEW) || btn.dataset.view === VIEW;
+    const current = (btn.dataset.view === 'overview' && !CONTACT_VIEW && !MEMBERSHIP_VIEW) || btn.dataset.view === VIEW;
     if (current) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
   }
-  $('view-overview').hidden = !!CONTACT_VIEW;
+  $('view-overview').hidden = !!CONTACT_VIEW || MEMBERSHIP_VIEW;
   $('view-contacts').hidden = !CONTACT_VIEW;
+  $('view-membership').hidden = !MEMBERSHIP_VIEW;
   if (CONTACT_VIEW) renderContacts();
+  else if (MEMBERSHIP_VIEW) renderMembership();
   else renderOverview();
+}
+
+function renderMembership() {
+  const counts = data.membership;
+  if (!counts) return;
+  const { members, attention, backer_seats: seats, backer_emails: emails } = counts;
+  for (const [id, value] of [
+    ['m-founders-only', members.founders_only],
+    ['m-subscription-only', members.subscription_only],
+    ['m-both', members.both],
+    ['m-total', members.total],
+    ['m-founders-renewing', attention.founders_renewing],
+    ['m-stale', attention.stale_periods],
+    ['m-seats', `${seats.claimed} of ${seats.total}`],
+    ['m-emails', `${emails.claimed} of ${emails.total}`],
+  ]) $(id).textContent = value;
+  $('m-subscriptions').innerHTML = counts.subscriptions.length
+    ? counts.subscriptions.map((s) => `<tr><th scope="row">${escapeHtml(statusLabel(s.status))}</th><td>${s.monthly}</td><td>${s.yearly}</td><td>${s.other}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="ops-empty">No subscriptions yet.</td></tr>';
+}
+
+// Stripe's status, e.g. past_due, as "Past due".
+function statusLabel(status) {
+  const words = String(status ?? 'unknown').replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function renderOverview() {
