@@ -1,0 +1,79 @@
+/**
+ * Netlify scheduled Function: the Discord Founder role (#207).
+ *
+ * Each run gives the Founder role (DISCORD_FOUNDER_ROLE_ID) on the server
+ * (DISCORD_GUILD_ID) to every Founder with Discord linked who is in the server
+ * and lacks it. founder_discord_ids() lists them; one page of the server's
+ * member list says who is there and holds what, so a run with nothing to do
+ * makes no grant. A Founder who links Discord or joins later is picked up by a
+ * later run. Nothing is ever removed.
+ *
+ * The bot needs Manage Roles, a top role above the Founder role, and the
+ * Server Members Intent (Developer Portal, Bot) to list members. A failed
+ * grant is logged and the others go on; the run then answers 502.
+ *
+ * Env: DISCORD_BOT_TOKEN, DISCORD_GUILD_ID, DISCORD_FOUNDER_ROLE_ID,
+ * SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY. Any unset: log once, do nothing.
+ */
+
+import { missingEnv } from '../edge-functions/lib/stripe-helpers.js';
+import { supabaseRest } from '../edge-functions/lib/supabase-rest.js';
+
+const API = 'https://discord.com/api/v10';
+// Scheduled functions stop at 30 s; grants left over go to the next run.
+const BUDGET_MS = 20_000;
+
+export default async function handler(): Promise<Response> {
+  const missing = missingEnv(['DISCORD_BOT_TOKEN', 'DISCORD_GUILD_ID', 'DISCORD_FOUNDER_ROLE_ID', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
+    (name: string) => process.env[name]);
+  if (missing.length > 0) {
+    console.warn(`Founder roles: missing env vars, nothing done: ${missing.join(', ')}`);
+    return new Response(null, { status: 204 });
+  }
+  const { SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: key, DISCORD_BOT_TOKEN: bot,
+    DISCORD_GUILD_ID: guild, DISCORD_FOUNDER_ROLE_ID: role } = process.env;
+  const deadline = Date.now() + BUDGET_MS;
+
+  // Retries a 429 after the delay Discord reports; a delay past the deadline returns the 429.
+  async function discord(path: string, method = 'GET'): Promise<Response> {
+    for (;;) {
+      const res = await fetch(`${API}${path}`, { method, headers: { 'Authorization': `Bot ${bot}` } });
+      if (res.status !== 429) return res;
+      const wait = Number((await res.clone().json().catch(() => ({}))).retry_after ?? res.headers.get('Retry-After') ?? 1) * 1000;
+      if (Date.now() + wait > deadline) return res;
+      await new Promise(resolve => setTimeout(resolve, wait));
+    }
+  }
+
+  // shortcut: PostgREST returns at most 1000 rows, so past 1000 linked Founders the rest wait; page it then.
+  const ids = (await supabaseRest(url, key)('rpc/founder_discord_ids', { method: 'POST', body: '{}' }))
+    .map((r: { discord_id: string }) => r.discord_id);
+  if (ids.length === 0) return new Response(null, { status: 204 });
+
+  const roles = new Map<string, string[]>();
+  for (let after = '0'; ;) {
+    const res = await discord(`/guilds/${guild}/members?limit=1000&after=${after}`);
+    if (!res.ok) {
+      console.error(`Founder roles: listing server members failed: ${res.status} ${await res.text()}`);
+      return new Response(null, { status: 502 });
+    }
+    const page: { user: { id: string }, roles: string[] }[] = await res.json();
+    for (const m of page) roles.set(m.user.id, m.roles);
+    if (page.length < 1000) break;
+    after = page[page.length - 1].user.id;
+  }
+
+  let failed = false;
+  for (const id of ids) {
+    const held = roles.get(id);
+    if (!held || held.includes(role)) continue; // not in the server, or already a Founder there
+    const res = await discord(`/guilds/${guild}/members/${id}/roles/${role}`, 'PUT');
+    if (res.ok) continue;
+    failed = true;
+    console.error(`Founder roles: grant to ${id} failed: ${res.status} ${await res.text()}`);
+    if (res.status === 429) break; // out of time: the next run picks the rest up
+  }
+  return new Response(null, { status: failed ? 502 : 204 });
+}
+
+export const config = { schedule: '@hourly' };
