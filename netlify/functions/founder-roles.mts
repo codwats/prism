@@ -3,8 +3,8 @@
  *
  * Each run gives the Founder role (DISCORD_FOUNDER_ROLE_ID) on the server
  * (DISCORD_GUILD_ID) to every Founder with Discord linked who is in the server
- * and lacks it. founder_discord_ids() lists them; one page of the server's
- * member list says who is there and holds what, so a run with nothing to do
+ * and lacks it. founder_discord_ids() lists them; the server's member list
+ * (1000 a page) says who is there and holds what, so a run with nothing to do
  * makes no grant. A Founder who links Discord or joins later is picked up by a
  * later run. Nothing is ever removed.
  *
@@ -22,6 +22,7 @@ import { supabaseRest } from '../edge-functions/lib/supabase-rest.js';
 const API = 'https://discord.com/api/v10';
 // Scheduled functions stop at 30 s; grants left over go to the next run.
 const BUDGET_MS = 20_000;
+const PAGE = 1000; // Discord's most members per list request
 
 export default async function handler(): Promise<Response> {
   const missing = missingEnv(['DISCORD_BOT_TOKEN', 'DISCORD_GUILD_ID', 'DISCORD_FOUNDER_ROLE_ID', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
@@ -35,11 +36,12 @@ export default async function handler(): Promise<Response> {
   const deadline = Date.now() + BUDGET_MS;
 
   // Retries a 429 after the delay Discord reports; a delay past the deadline returns the 429.
-  async function discord(path: string, method = 'GET'): Promise<Response> {
+  async function discordFetch(path: string, method = 'GET'): Promise<Response> {
     for (;;) {
       const res = await fetch(`${API}${path}`, { method, headers: { 'Authorization': `Bot ${bot}` } });
       if (res.status !== 429) return res;
-      const wait = Number((await res.clone().json().catch(() => ({}))).retry_after ?? res.headers.get('Retry-After') ?? 1) * 1000;
+      const body = await res.clone().json().catch(() => ({}));
+      const wait = Number(body.retry_after ?? res.headers.get('Retry-After') ?? 1) * 1000;
       if (Date.now() + wait > deadline) return res;
       await new Promise(resolve => setTimeout(resolve, wait));
     }
@@ -50,25 +52,29 @@ export default async function handler(): Promise<Response> {
     .map((r: { discord_id: string }) => r.discord_id);
   if (ids.length === 0) return new Response(null, { status: 204 });
 
-  const roles = new Map<string, string[]>();
+  const memberRoles = new Map<string, string[]>();
   for (let after = '0'; ;) {
-    const res = await discord(`/guilds/${guild}/members?limit=1000&after=${after}`);
+    const res = await discordFetch(`/guilds/${guild}/members?limit=${PAGE}&after=${after}`);
     if (!res.ok) {
       console.error(`Founder roles: listing server members failed: ${res.status} ${await res.text()}`);
       return new Response(null, { status: 502 });
     }
     const page: { user: { id: string }, roles: string[] }[] = await res.json();
-    for (const m of page) roles.set(m.user.id, m.roles);
-    if (page.length < 1000) break;
+    for (const m of page) memberRoles.set(m.user.id, m.roles);
+    if (page.length < PAGE) break;
     after = page[page.length - 1].user.id;
   }
 
   let failed = false;
   for (const id of ids) {
-    const held = roles.get(id);
+    if (Date.now() > deadline) {
+      console.warn('Founder roles: out of time, the next run grants the rest');
+      break;
+    }
+    const held = memberRoles.get(id);
     if (!held || held.includes(role)) continue; // not in the server, or already a Founder there
-    const res = await discord(`/guilds/${guild}/members/${id}/roles/${role}`, 'PUT');
-    if (res.ok) continue;
+    const res = await discordFetch(`/guilds/${guild}/members/${id}/roles/${role}`, 'PUT');
+    if (res.ok || res.status === 404) continue; // 404: left the server since the list
     failed = true;
     console.error(`Founder roles: grant to ${id} failed: ${res.status} ${await res.text()}`);
     if (res.status === 429) break; // out of time: the next run picks the rest up
