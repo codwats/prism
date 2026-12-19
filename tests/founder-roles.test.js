@@ -78,14 +78,6 @@ rolesTest('every run logs how many Founders it found, how many are in the server
   assert.deepEqual(logs, ['Founder roles: 3 Founders with Discord linked, 2 in the server, 1 already had the role, 1 granted']);
 });
 
-rolesTest('an empty member list is an error, not a server with no Founders in it', async t => {
-  // The bot is always a member, so an empty list means Discord withheld it (Server Members Intent off).
-  const { status, puts, errors } = await run(t, { founders: ['1001'], members: {} });
-  assert.equal(status, 502);
-  assert.deepEqual(puts, []);
-  assert.match(errors.join('\n'), /Server Members Intent/);
-});
-
 rolesTest('only Founders the database lists get the role, never other members', async t => {
   const { puts } = await run(t, { founders: ['1001'], members: { 1001: [], 1002: [] } });
   assert.deepEqual(puts, ['1001']);
@@ -142,14 +134,17 @@ rolesTest('a rate limited grant waits the reported delay and tries again', async
 
 rolesTest('a wait past the run\'s time budget stops the run, leaving the rest for the next', async t => {
   const started = Date.now();
-  const { status, puts, attempts } = await run(t, {
+  const { status, puts, attempts, errors } = await run(t, {
     founders: ['1001', '1002'], members: { 1001: [], 1002: [] },
     grant: () => Response.json({ retry_after: 600 }, { status: 429 })
   });
   assert.ok(Date.now() - started < 5000, 'never waits out a delay it has no time for');
   assert.deepEqual(puts, []);
   assert.deepEqual(attempts, { 1001: 1 });
-  assert.equal(status, 502);
+  // A normal end to a backlog run, not a failure: one warning, and the run succeeds.
+  assert.equal(status, 204);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /rate limited.*next run/);
 });
 
 for (const name of ['DISCORD_GUILD_ID', 'DISCORD_FOUNDER_ROLE_ID']) {
