@@ -26,6 +26,8 @@ async function run(t, { env = ENV, founders = [], members = {}, grant = () => ne
   const puts = [];
   const attempts = {};
   const errors = [];
+  const logs = [];
+  t.mock.method(console, 'log', (...a) => logs.push(a.join(' ')));
   t.mock.method(console, 'error', (...a) => errors.push(a.join(' ')));
   t.mock.method(console, 'warn', (...a) => errors.push(a.join(' ')));
   t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
@@ -60,7 +62,7 @@ async function run(t, { env = ENV, founders = [], members = {}, grant = () => ne
     }
     throw new Error(`Unexpected request: ${options.method ?? 'GET'} ${url.href}`);
   });
-  return { status: (await handler()).status, puts, attempts, errors };
+  return { status: (await handler()).status, puts, attempts, errors, logs };
 }
 
 const rolesTest = (name, fn) => test(name, { skip: !handler && 'Needs Node with native TypeScript support' }, fn);
@@ -69,6 +71,11 @@ rolesTest('a Founder in the server without the role gets it', async t => {
   const { status, puts } = await run(t, { founders: ['1001'], members: { 1001: [] } });
   assert.equal(status, 204);
   assert.deepEqual(puts, ['1001']);
+});
+
+rolesTest('every run logs how many Founders it found, how many are in the server, and what it granted', async t => {
+  const { logs } = await run(t, { founders: ['1001', '1002', '1003'], members: { 1001: [], 1002: [ROLE], 9999: [] } });
+  assert.deepEqual(logs, ['Founder roles: 3 Founders with Discord linked, 2 in the server, 1 already had the role, 1 granted']);
 });
 
 rolesTest('only Founders the database lists get the role, never other members', async t => {
@@ -127,14 +134,17 @@ rolesTest('a rate limited grant waits the reported delay and tries again', async
 
 rolesTest('a wait past the run\'s time budget stops the run, leaving the rest for the next', async t => {
   const started = Date.now();
-  const { status, puts, attempts } = await run(t, {
+  const { status, puts, attempts, errors } = await run(t, {
     founders: ['1001', '1002'], members: { 1001: [], 1002: [] },
     grant: () => Response.json({ retry_after: 600 }, { status: 429 })
   });
   assert.ok(Date.now() - started < 5000, 'never waits out a delay it has no time for');
   assert.deepEqual(puts, []);
   assert.deepEqual(attempts, { 1001: 1 });
-  assert.equal(status, 502);
+  // A normal end to a backlog run, not a failure: one warning, and the run succeeds.
+  assert.equal(status, 204);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /rate limited.*next run/);
 });
 
 for (const name of ['DISCORD_GUILD_ID', 'DISCORD_FOUNDER_ROLE_ID']) {
