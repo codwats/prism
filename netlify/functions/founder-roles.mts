@@ -10,7 +10,8 @@
  *
  * The bot needs Manage Roles, a top role above the Founder role, and the
  * Server Members Intent (Developer Portal, Bot) to list members. A failed
- * grant is logged and the others go on; the run then answers 502.
+ * grant is logged and the others go on; the run then answers 502. Running
+ * out of time, or rate limited past it, is a warning: the next run goes on.
  *
  * Env: DISCORD_BOT_TOKEN, DISCORD_GUILD_ID, DISCORD_FOUNDER_ROLE_ID,
  * SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY. Any unset: log once, do nothing.
@@ -56,7 +57,10 @@ export default async function handler(): Promise<Response> {
     ids.push(...rows.map(r => r.discord_id));
     if (rows.length < PAGE) break;
   }
-  if (ids.length === 0) return new Response(null, { status: 204 });
+  if (ids.length === 0) {
+    console.log('Founder roles: 0 Founders with Discord linked');
+    return new Response(null, { status: 204 });
+  }
 
   const memberRoles = new Map<string, string[]>();
   for (let after = '0'; ;) {
@@ -71,25 +75,32 @@ export default async function handler(): Promise<Response> {
     after = page[page.length - 1].user.id;
   }
 
-  let failed = false;
+  let failed = false, inServer = 0, held = 0, granted = 0;
   for (const id of ids) {
     if (Date.now() > deadline) {
       console.warn('Founder roles: out of time, the next run grants the rest');
       break;
     }
-    const held = memberRoles.get(id);
-    if (!held || held.includes(role)) continue; // not in the server, or already a Founder there
+    const roles = memberRoles.get(id);
+    if (!roles) continue; // not in the server
+    inServer++;
+    if (roles.includes(role)) { held++; continue; }
     const res = await discordFetch(`/guilds/${guild}/members/${id}/roles/${role}`, 'PUT').catch((e: Error) => e);
     if (res instanceof Error) {
       failed = true;
       console.error(`Founder roles: grant to ${id} failed: ${res.message}`);
       continue;
     }
-    if (res.ok || res.status === 404) continue; // 404: left the server since the list
+    if (res.ok) { granted++; continue; }
+    if (res.status === 404) continue; // left the server since the list
+    if (res.status === 429) { // a wait past the deadline: a normal end to a backlog run
+      console.warn('Founder roles: rate limited past the time budget, the next run grants the rest');
+      break;
+    }
     failed = true;
     console.error(`Founder roles: grant to ${id} failed: ${res.status} ${await res.text()}`);
-    if (res.status === 429) break; // out of time: the next run picks the rest up
   }
+  console.log(`Founder roles: ${ids.length} Founders with Discord linked, ${inServer} in the server, ${held} already had the role, ${granted} granted`);
   return new Response(null, { status: failed ? 502 : 204 });
 }
 
