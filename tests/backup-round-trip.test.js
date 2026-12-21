@@ -60,9 +60,109 @@ for (const preserveId of [true, false]) {
 		assert.equal(linked.cardsUpdatedAt, '2026-03-01T00:00:00Z');
 		assert.equal(pasted.sourceUrl ?? null, null);
 		assert.equal(pasted.cardsUpdatedAt, '2026-03-05T00:00:00Z');
-		assert.deepEqual(restored.plannedSwaps, [swap]);
+		// Restored as new, the swap and its deck have new ids (#595).
+		const ids = preserveId ? {} : { id: restored.plannedSwaps[0].id, deckId: linked.id };
+		assert.deepEqual(restored.plannedSwaps, [{ ...swap, ...ids }]);
 	});
 }
+
+// A PRISM with an id everywhere a file can hold one (#595): standalone deck a,
+// split group g with variants b and c, and deck x, deleted while painted.
+function everyReference() {
+	const card = (name, quantity) => ({ name, quantity, isCommander: false, isBasicLand: false });
+	const deck = (id, stripePosition, cards, splitGroupId = null) => ({
+		id, name: `Deck ${id}`, bracket: 3, color: '#FF0000', stripePosition, splitGroupId, cards,
+		createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', cardsUpdatedAt: '2026-01-01T00:00:00Z',
+	});
+	const row = (cardName, deckId, extra) => ({ cardName, deckId, deckName: deckId, deckColor: '#FF0000', stripePosition: 9,
+		removedAt: '2026-02-01T00:00:00Z', previousQuantity: 1, newQuantity: 0, isCommander: false, ...extra });
+	const variant = (id, stripePosition) => ({ id, name: `Deck ${id}`, color: '#FF0000', stripePosition });
+	return {
+		...prism(),
+		usePoolMarks: true,
+		decks: [
+			deck('a', 1, [card('Mind Stone', 1), card('Opt', 1)]),
+			deck('b', 25, [card('Mind Stone', 2), card('Shock', 1)], 'g'),
+			deck('c', 26, [card('Mind Stone', 2), card('Shock', 2)], 'g'),
+		],
+		splitGroups: [{ id: 'g', name: 'G', sideAPosition: 2, sideAColor: '#0000FF', splitStyle: 'stripes', childDeckIds: ['c', 'b'] }],
+		markedCards: [
+			'Mind Stone|#b|a,b,c|1', 'Mind Stone|#b|b,c|1', // every batch: Done
+			'Shock|#b|c|1', // one batch of two
+			'Opt', 'Opt|#b|a|1',
+			'pool:Mind Stone|#b|a,b,c|1', 'proxy:opt|1', 'token:o-clue|#b|a,c|1',
+			'Ponder|#b|a,x|1', // dead key: x is gone
+		],
+		removedCards: [
+			row('Ponder', 'a'),
+			row('Brainstorm', 'x', { splitGroup: { id: 'g', name: 'G', sideAPosition: 2, sideAColor: '#0000FF', splitStyle: 'stripes',
+				variants: [variant('b', 25), variant('x', 27)] } }),
+			row('Duress', 'g', { parentStripe: true }),
+			row('Farseek', 'pool', { poolMark: true, stripePosition: null }),
+			row('Cultivate', 'proxy', { proxyMark: true, stripePosition: null }),
+		],
+		plannedSwaps: [{ ...swap, deckId: 'c' }],
+		tokenChoices: [{ kind: 'added', oracleId: 'o-copy', deckId: 'b', name: 'Copy', included: true, updatedAt: '2026-10-03T00:00:00Z' }],
+	};
+}
+
+test('a PRISM restored as new has new ids, and every reference follows (#595)', async () => {
+	const { processCards } = await import('../js/modules/processor.js');
+	const { isCardDone } = await import('../js/core/utils.js');
+	const { listedRemovals } = await import('../js/modules/swap.js');
+	const { HISTORY } = await import('../js/modules/deck-history.js');
+	const p = everyReference();
+	const file = JSON.parse(exportToJSON(p));
+	const entry = { id: '49500000-0000-4000-8000-000000000001', at: '2026-02-01T00:00:00.000Z', kind: 'edit', changes: ['+1 Opt'] };
+	file.prism.decks[0].history = [entry];
+	const copy = buildPrismFromJson(file, { preserveId: false });
+
+	const [a, b, c] = copy.decks.map((d) => d.id);
+	const g = copy.splitGroups[0].id;
+	const x = copy.removedCards[1].deckId;
+	const fresh = [copy.id, a, b, c, g, x, copy.plannedSwaps[0].id];
+	for (const id of fresh) assert.match(id, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+	assert.equal(new Set(fresh).size, fresh.length);
+
+	assert.deepEqual(copy.decks.map((d) => d.splitGroupId), [null, g, g]);
+	assert.deepEqual(copy.splitGroups[0].childDeckIds, [c, b], 'variants in their order');
+	assert.deepEqual(copy.removedCards.map((r) => r.deckId), [a, x, g, 'pool', 'proxy']);
+	assert.equal(copy.removedCards[1].splitGroup.id, g);
+	assert.deepEqual(copy.removedCards[1].splitGroup.variants.map((v) => v.id), [b, x]);
+	assert.equal(copy.plannedSwaps[0].deckId, c);
+	assert.equal(copy.tokenChoices[0].deckId, b);
+	assert.deepEqual(copy[HISTORY], { [a]: [entry] });
+
+	const key = (name, ids) => `${name}|#b|${ids.sort().join(',')}|1`;
+	assert.deepEqual(copy.markedCards, [
+		key('Mind Stone', [a, b, c]), key('Mind Stone', [b, c]), key('Shock', [c]), 'Opt', key('Opt', [a]),
+		key('pool:Mind Stone', [a, b, c]), 'proxy:opt|1', key('token:o-clue', [a, c]), key('Ponder', [a, x]),
+	]);
+
+	// What Mark sleeves and Marks to Clear show.
+	const ticks = (of) => processCards(of).map((row) => [row.name, isCardDone(row, new Set(of.markedCards)),
+		row.batches.map((batch) => of.markedCards.includes(batch.key))]);
+	assert.deepEqual(ticks(copy), ticks(p));
+	assert.deepEqual(ticks(copy).find(([name]) => name === 'Mind Stone'), ['Mind Stone', true, [true, true]]);
+	const toClear = (of) => [...listedRemovals(of)].map(([row, copies]) => [row.cardName, copies]);
+	assert.deepEqual(toClear(copy), toClear(p));
+	assert.equal(toClear(copy).length, 5);
+});
+
+test('a PRISM restored over itself keeps every id (#595)', () => {
+	const p = everyReference();
+	const { decks, splitGroups, markedCards, removedCards, plannedSwaps, tokenChoices, id } = buildPrismFromJson(JSON.parse(exportToJSON(p)));
+	assert.deepEqual({ id, decks: decks.map((d) => [d.id, d.splitGroupId]), groups: splitGroups.map((g) => [g.id, g.childDeckIds]),
+		markedCards, removedCards, plannedSwaps, tokenChoices },
+	{ id: 'p1', decks: [['a', null], ['b', 'g'], ['c', 'g']], groups: [['g', ['c', 'b']]],
+		markedCards: p.markedCards, removedCards: p.removedCards, plannedSwaps: p.plannedSwaps, tokenChoices: p.tokenChoices });
+});
+
+test('a damaged file whose Done ticks are not a list still restores (#595)', () => {
+	const file = JSON.parse(exportToJSON(prism()));
+	file.prism.markedCards = { 'Mind Stone': true };
+	assert.deepEqual(buildPrismFromJson(file, { preserveId: false }).markedCards, []);
+});
 
 test('a backup keeps a card\'s main and Sideboard rows apart (#29)', () => {
 	const p = prism();
