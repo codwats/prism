@@ -263,10 +263,12 @@ export async function on(name, iso, fn) {
 	return result;
 }
 
+export const signOut = () => authChanged('SIGNED_OUT', null);
+
 /** Sign out, then in to an account, through auth.js: resolves once its sync is done and the page would reload. */
 export async function signInAs(userId) {
 	account.deleted = false;
-	authChanged('SIGNED_OUT', null);
+	signOut();
 	useToken(userId);
 	const reload = new Promise((resolve) => { window.location.reload = resolve; });
 	authChanged('SIGNED_IN', session);
