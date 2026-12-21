@@ -6,7 +6,6 @@ import { state } from '../core/state.js';
 import { getLogicalDeckCount, debugLog, pausedSyncDetail } from '../core/utils.js';
 import { createPrism, getUsedPositions, MAX_STRIPE_SLOTS, applyCommanderFallback } from '../modules/processor.js';
 import { getCurrentPrism, savePrism, setCurrentPrism, getPreferences, onSyncStatusChange, forceSyncCurrentPrism, getAllPrisms, isCloudWritePaused, getLastCloudSyncDate, isPrismLocalOnly, isOtherAccountPrism, isCloudLoadFailed, syncWithSupabase } from '../modules/storage.js';
-import { closeNeededRemovals } from '../modules/swap.js';
 import { startAuth, getCurrentUser, onAuthChange } from '../modules/auth.js';
 import { logToSupabase } from '../modules/supabase-client.js';
 import { initColorSwatches, placeDeckForm } from './deck-form.js';
@@ -255,7 +254,6 @@ export async function init() {
     for (const deck of state.currentPrism.decks || []) {
       if (applyCommanderFallback(deck, deck.commander)) normalized = true;
     }
-    if (closeNeededRemovals(state.currentPrism).length) normalized = true; // stuck entries (#566)
     if (normalized) savePrism(state.currentPrism);
   }
 

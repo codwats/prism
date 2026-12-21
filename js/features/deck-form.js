@@ -27,7 +27,7 @@ import {
 } from "../modules/processor.js";
 import { savePrism } from "../modules/storage.js";
 import { canonicalizeCards } from "../modules/scryfall.js";
-import { closeNeededRemovals, removalOpenCopies, trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
+import { listedRemovals, trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
 import {
   getMarkTallies,
   unmarkCardsWithNewStripes,
@@ -510,6 +510,7 @@ export async function handleDeckSubmit(e) {
     // retires that mark's stale Done keys, even on a card that left the PRISM (#421)
     const beforeTallies = getMarkTallies();
     const beforeCards = processCards(state.currentPrism); // for the Pool mark ticks (#548)
+    const listedBefore = listedRemovals(state.currentPrism).size;
 
     // Create deck
     const deck = createDeck({
@@ -527,11 +528,11 @@ export async function handleDeckSubmit(e) {
     const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies);
     const unmarkedCount = unmarkedKeys.length;
 
-    // Auto-clear any removed cards that are now back
-    const autoClearedCount = closeNeededRemovals(state.currentPrism).filter((r) => removalOpenCopies(r) === 0).length;
     // A deck only adds copies: a stale Pool mark may be needed again, a ticked one on more copies (#548)
     trackStalePoolMarks(state.currentPrism, beforeCards);
     trackStaleProxyMarks(state.currentPrism); // copies back may close a proxy mark row (#549)
+    // Marks to Clear entries the new deck needs the mark of (#566)
+    const autoClearedCount = listedBefore - listedRemovals(state.currentPrism).size;
 
     savePrism(state.currentPrism);
 

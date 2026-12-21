@@ -32,9 +32,12 @@ export const removalKey = (row) =>
 // merge instead of duplicating — previousQuantity keeps its max (5→4→3 must
 // not under-report the surplus), the latest newQuantity/removedAt win.
 // Mirrors mergeRemovedCards in storage.js. Returns true if the row is new.
-export function trackRemovedCard(prism, row) {
+// `before` (processCards before the change) lets the copies that left settle
+// other rows for the same mark (settleUnlisted).
+export function trackRemovedCard(prism, row, before) {
   const list = prism.removedCards;
   const idx = list.findIndex((rc) => removalKey(rc) === removalKey(row));
+  const openBefore = idx < 0 ? 0 : removalOpenCopies(list[idx]);
   // A split variant's marks depend on its whole group, so the row keeps the
   // group as painted: Sleeve reuse rebuilds a deleted variant's sleeve from it.
   const deck = prism.decks?.find((d) => d.id === row.deckId);
@@ -67,6 +70,13 @@ export function trackRemovedCard(prism, row) {
     }
     list.splice(idx, 1);
   }
+  const left = removalOpenCopies(row) - openBefore;
+  const key = rowNeededKey(row);
+  if (before && key && left > 0) {
+    for (const rc of openRemovals(prism)) {
+      if (isRemovedCardRow(rc) && rowNeededKey(rc) === key) settleUnlisted(rc, before, left);
+    }
+  }
   list.push(row);
   return idx < 0;
 }
@@ -79,14 +89,17 @@ export function removalOpenCopies(row) {
   return Math.max(0, (row.previousQuantity ?? 1) - (row.newQuantity ?? 0) - (row.clearedQuantity || 0));
 }
 
-// The removedCards rows still listed under Marks to Clear.
+// The removedCards rows with open copies. Marks to Clear lists fewer: listedRemovals.
 export const openRemovals = (prism) => (prism?.removedCards || []).filter((rc) => removalOpenCopies(rc) > 0);
 
 // Done with a row: count its open copies as cleared. Rows close, never go
 // (#501): mergeRemovedCards is a union, so a dropped row comes back from the
 // other copy, while clearedQuantity only goes up.
 export function closeRemoval(row) {
-  row.clearedQuantity = (row.clearedQuantity || 0) + removalOpenCopies(row);
+  closeCopies(row, removalOpenCopies(row));
+}
+function closeCopies(row, copies) {
+  if (copies > 0) row.clearedQuantity = (row.clearedQuantity || 0) + copies;
 }
 
 // The mark a row records, as card + kind + slot + color. Not the side: a
@@ -101,10 +114,10 @@ function rowNeededKey(row) {
   return neededKey(row.cardName, kind, row.stripePosition, row.deckColor);
 }
 
-// How many copies of a row's card need that row's mark on the decks as they are now.
-function copiesNeeding(prism) {
+// How many copies of a row's card need that row's mark, from processCards' cards.
+function copiesNeeding(cards) {
   const needed = new Map();
-  for (const card of processCards(prism)) {
+  for (const card of cards) {
     for (const batch of card.batches) {
       for (const s of batch.stripes) {
         if (s.markType === 'membership') continue;
@@ -116,28 +129,32 @@ function copiesNeeding(prism) {
   return (row) => needed.get(rowNeededKey(row)) || 0;
 }
 
+// A row's open copies whose mark no copy needs, when `needed` copies need it.
+const unneededCopies = (row, needed) =>
+  Math.max(0, Math.min(removalOpenCopies(row), (row.previousQuantity ?? 1) - (row.clearedQuantity || 0) - needed));
+
 /**
- * #566: open rows whose mark a current deck needs on that card, whichever deck
- * the row came from: a mark in use is not one to wipe. Copies that need it
- * leave the row (newQuantity), and a row with none left closes. A save, a sync
- * merge and opening a PRISM all run it, so no path has to. Pool and proxy mark
- * rows have no slot, so none matches. Changes the rows in place; returns those
- * it changed.
+ * What Marks to Clear lists (#566): each open row with its copies no current
+ * deck needs the mark on, whichever deck the row came from. Worked out from the
+ * decks each time, never stored: a deck moved or recolored off the mark lists
+ * the row again, on every device. Pool and proxy mark rows have no slot, so
+ * they list as they are.
+ * @returns {Map<Object, number>} row -> copies to clear
  */
-export function closeNeededRemovals(prism, now = new Date().toISOString()) {
-  const rows = (prism.removedCards || []).filter((rc) => isRemovedCardRow(rc) && removalOpenCopies(rc) > 0);
-  if (!rows.length) return [];
-  const needing = copiesNeeding(prism);
-  return rows.filter((rc) => {
-    const needed = Math.min(needing(rc), rc.previousQuantity ?? 1);
-    if (needed <= (rc.newQuantity ?? 0)) return false;
-    if (removalOpenCopies({ ...rc, newQuantity: needed }) === 0) closeRemoval(rc);
-    else {
-      rc.newQuantity = needed;
-      rc.removedAt = stampPast(now, rc.removedAt);
-    }
-    return true;
-  });
+export function listedRemovals(prism) {
+  const rows = openRemovals(prism).filter(isRemovedCardRow);
+  if (!rows.length) return new Map();
+  const needing = copiesNeeding(processCards(prism));
+  return new Map(rows.map((rc) => [rc, unneededCopies(rc, needing(rc))]).filter(([, copies]) => copies > 0));
+}
+
+// Copies stop needing a mark because they left (a new row lists them, or a
+// Sleeve swap took their sleeve): as many of a row's copies that were unlisted
+// while they needed it close, or one sleeve would be listed twice (#566).
+// `before` is processCards before the change.
+function settleUnlisted(row, before, copies) {
+  const needed = copiesNeeding(before.filter((c) => sameName(c.name, row.cardName)))(row);
+  closeCopies(row, Math.min(copies, removalOpenCopies(row) - unneededCopies(row, needed)));
 }
 
 // Carry each card's Separate sleeve id (#309) from a deck's old rows onto its
@@ -226,7 +243,7 @@ function trackStaleParentStripes(prism, before, after, now) {
         newQuantity: left,
         isCommander: false, // the group's stripe, not one deck's card row
         parentStripe: true,
-      });
+      }, before);
     }
   }
   const stillPainted = [];
@@ -299,7 +316,7 @@ export function trackStaleMarks(prism, before, now) {
         stillInDeck: true,
         markType: mark.markType, // Unsplit leaves no splitGroup to tell a dot by (#566)
         ...(left && existing.generation && { generation: existing.generation }),
-      });
+      }, before);
     }
   }
   const painted = [];
@@ -421,13 +438,13 @@ export function trackStaleProxyMarks(prism, now = new Date().toISOString(), afte
 }
 
 /**
- * Close a row the player cleared (#501). A cleared Pool mark row (#548) took
+ * Close a row's listed copies, which the player cleared (#501). A cleared Pool mark row (#548) took
  * the mark off its sleeves, so the card's ticks for pool batches gone since
  * go too: one back with the same decks and copies reads as to add. A cleared
  * proxy mark row (#549) leaves a mark on each proxy still counted.
  */
-export function clearRemoval(prism, row) {
-  closeRemoval(row);
+export function clearRemoval(prism, row, copies = removalOpenCopies(row)) {
+  closeCopies(row, copies);
   if (row.proxyMark) {
     // #549: a mark stays on each proxy still counted, so the tick says that many.
     prism.markedCards = (prism.markedCards || []).filter((k) => !isProxyTickOf(k, row.cardName));
@@ -464,7 +481,7 @@ export function trackDeckRemoval(prism, deck, before, now) {
       previousQuantity: card.quantity || 1,
       newQuantity: 0,
       isCommander: !!card.isCommander,
-    });
+    }, before);
     if (isNew) removedCount++;
   }
   return removedCount;
@@ -506,7 +523,7 @@ export function markTallies(prism) {
 export function clearReturnedRemovals(prism, deck, now = new Date().toISOString()) {
   const openRows = openRemovals(prism).filter((rc) => rc.deckId === deck.id);
   if (!openRows.length) return [];
-  const needing = copiesNeeding(prism);
+  const needing = copiesNeeding(processCards(prism));
   const position = getRemovalStripePosition(prism, deck);
   const cleared = [];
   // A closed row (#501) has nothing left to close: a Clear took its mark off,
@@ -514,9 +531,9 @@ export function clearReturnedRemovals(prism, deck, now = new Date().toISOString(
   for (const rc of openRows) {
     const quantity = needing(rc);
     // An open row with copies cleared (#376, a Sleeve reuse or a Clear merged
-    // in from another device) no longer has its mark on every copy; so
-    // closeNeededRemovals takes it instead. So does a row whose card's
-    // sleeve a Sleeve swap gave to another card (#401).
+    // in from another device) no longer has its mark on every copy,
+    // nor does a row whose card's sleeve a Sleeve swap gave to another card
+    // (#401): both stay open, and listedRemovals leaves out the copies back.
     // A stillInDeck row (#423) never left, nor did a Pool mark (#548): trackStaleMarks
     // and trackStalePoolMarks close them.
     const back = !rc.stillInDeck
@@ -726,7 +743,7 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
         previousQuantity,
         newQuantity,
         isCommander: false, // a commander throws above
-      });
+      }, before);
     }
   }
   if (!sleeveBatch) {
@@ -736,6 +753,11 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   // this swap wrote none: they record the copies whose sleeve the incoming
   // card now holds, so those sleeves don't count as freed (#401).
   if (sleeveBatch) {
+    const neededBefore = copiesNeeding(before);
+    const neededAfter = copiesNeeding(processCards(next));
+    for (const row of openRemovals(next).filter((rc) => sameName(rc.cardName, outgoing))) {
+      settleUnlisted(row, before, neededBefore(row) - neededAfter(row));
+    }
     for (const row of next.removedCards) {
       if (sameName(row.cardName, outgoing) && removalOpenCopies(row) > 0) {
         row.sleeveSwappedQuantity = (row.sleeveSwappedQuantity || 0) + copies;
@@ -744,8 +766,6 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
     // The incoming card's open rows are marks on its old sleeves. The copies
     // coming in sit in sleeves painted already, so an open row for a mark they
     // use counts them as painted and needed: the old sleeve stays listed (#566).
-    const neededBefore = copiesNeeding(prism);
-    const neededAfter = copiesNeeding(next);
     for (const row of openRemovals(next).filter((rc) => sameName(rc.cardName, incoming))) {
       const gained = neededAfter(row) - neededBefore(row);
       if (gained <= 0) continue;

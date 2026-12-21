@@ -1,7 +1,7 @@
 // #566: Marks to Clear never asks for a mark (slot and color) a current deck
 // still needs on that card, and never drops one no deck needs. Through the real
-// saves, page load and two-device sync.
-import test, { mock } from 'node:test';
+// saves and two-device sync.
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { on, reset } from './helpers/two-devices.mjs';
 
@@ -25,10 +25,10 @@ Object.assign(globalThis.document, { getElementById: () => fakeElement(), queryS
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
 const { createPrism, createDeck, createSplitGroup, addDeckToPrism, moveStripeToPosition } = await import('../js/modules/processor.js');
-const { applySwap, openRemovals, removalOpenCopies } = await import('../js/modules/swap.js');
+const { applySwap, listedRemovals, removalKey } = await import('../js/modules/swap.js');
+const { planSleeveReuse } = await import('../js/modules/sleeve-reuse.js');
 const { state } = await import('../js/core/state.js');
-const { init } = await import('../js/features/init.js');
-const { handleDeleteConfirm, handleEditClick, handleEditConfirm, handleSwitchPrism, handleUnsplit } = await import('../js/features/deck-list.js');
+const { handleClearRemoved, handleDeleteConfirm, handleEditClick, handleEditConfirm, handleUnsplit } = await import('../js/features/deck-list.js');
 state.elements = new Proxy({}, { get: (t, k) => (t[k] ??= fakeElement()) });
 await ensureAuthReady();
 
@@ -60,15 +60,17 @@ const move = (id, slot) => save(moveStripeToPosition(state.currentPrism, id, slo
 const swap = (outgoing, incoming, deckIds, extra = {}) =>
 	save(applySwap(state.currentPrism, { outgoing, incoming, deckIds, ...extra }).prism);
 const NAMES = ['Sol Ring', 'Opt', 'Island'];
-async function edit(id, list) {
+async function edit(id, list, color) {
 	localStorage.setItem('scryfall_canonical_cache', JSON.stringify(Object.fromEntries(NAMES.map((n) => [n.toLowerCase(), n]))));
 	handleEditClick(id);
-	state.elements.deckList.value = list;
+	if (list) state.elements.deckList.value = list;
+	if (color) state.elements.deckColor.value = color;
 	await handleEditConfirm();
 }
-// [card, slot, open copies] as storage holds them.
-const toClear = () => openRemovals(S.getCurrentPrism())
-	.map((r) => `${r.cardName} ${r.stripePosition} ${r.deckColor} x${removalOpenCopies(r)}`).sort();
+const recolor = (id, color) => edit(id, null, color);
+// What Marks to Clear lists for the PRISM in storage: card, slot, color, copies.
+const toClear = () => [...listedRemovals(S.getCurrentPrism())]
+	.map(([r, copies]) => `${r.cardName} ${r.stripePosition} ${r.deckColor} x${copies}`).sort();
 
 // ---------------------------------------------------------------------------
 // Stuck entries
@@ -89,8 +91,8 @@ test('a replacement deck running fewer copies leaves only the extra ones to clea
 	del('Old');
 	add(deck('New', 1, RED, [card('Island', 8)]));
 	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`]);
-	S.savePrism(state.currentPrism);
-	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`], 'saving again changes nothing');
+	const { freedSleeves, spareSleeves } = planSleeveReuse(state.currentPrism);
+	assert.equal([...freedSleeves, ...spareSleeves].reduce((n, s) => n + s.copies, 0), 2, 'Sleeve reuse agrees');
 });
 
 test('a Swap that brings the card to the deck now on the slot closes the entry', () => {
@@ -103,31 +105,15 @@ test('a Swap that brings the card to the deck now on the slot closes the entry',
 	assert.deepEqual(toClear(), [`Opt 1 ${RED} x1`]);
 });
 
-for (const how of ['the build page loads', 'the player switches to its PRISM']) {
-	test(`an entry already stuck in storage closes when ${how}`, async () => {
-		reset();
-		const stuck = use([deck('New', 1, RED, [card('Sol Ring')])]);
-		const other = use([deck('Other', 1, BLUE, [])]);
-		const data = JSON.parse(localStorage.getItem('prism_data'));
-		data.prisms[stuck.id].removedCards = ['Sol Ring', 'Opt'].map((cardName) => (
-			{ cardName, deckId: 'Old', deckName: 'Old', deckColor: RED, stripePosition: 1, removedAt: T(0), previousQuantity: 1, newQuantity: 0 }));
-		data.currentPrismId = how === 'the build page loads' ? stuck.id : other.id;
-		localStorage.setItem('prism_data', JSON.stringify(data));
-		if (how === 'the build page loads') {
-			const { elements } = state;
-			// The fake page ends where init wires its listeners: loading and rendering are done.
-			document.addEventListener = () => { throw new Error('page rendered'); };
-			const loaded = init();
-			mock.timers.tick(100);
-			await assert.rejects(loaded, /page rendered/);
-			state.elements = elements;
-		} else {
-			state.currentPrism = S.getCurrentPrism();
-			handleSwitchPrism(stuck.id);
-		}
-		assert.deepEqual(toClear(), [`Opt 1 ${RED} x1`]);
-	});
-}
+test('an entry already stuck in storage is not listed, with no edit or save', () => {
+	reset();
+	const stuck = use([deck('New', 1, RED, [card('Sol Ring')])]);
+	const data = JSON.parse(localStorage.getItem('prism_data'));
+	data.prisms[stuck.id].removedCards = ['Sol Ring', 'Opt'].map((cardName) => (
+		{ cardName, deckId: 'Old', deckName: 'Old', deckColor: RED, stripePosition: 1, removedAt: T(0), previousQuantity: 1, newQuantity: 0 }));
+	localStorage.setItem('prism_data', JSON.stringify(data));
+	assert.deepEqual(toClear(), [`Opt 1 ${RED} x1`]);
+});
 
 test('an entry another device still holds open closes when it syncs in', async () => {
 	reset();
@@ -207,6 +193,32 @@ test('a card a Sleeve swap brings in sits in another sleeve: its old mark stays 
 	assert.deepEqual(toClear(), [`Sol Ring 1 ${RED} x2`]);
 });
 
+// Every Move (deck, group, the slot picker) and recolor saves the PRISM with
+// the mark on another slot or color; nothing left a deck, so no entry is written.
+for (const [how, onto, off] of [
+	['Move', () => move('New', 1), () => move('New', 2)],
+	['Move that swaps two decks', () => move('Other', 2), () => move('Other', 1)],
+	['recolor in the Edit dialog', () => recolor('New', RED), () => recolor('New', BLUE)],
+]) {
+	test(`a deck put on an entry's slot and color by ${how}, then off again, lists the entry again`, async () => {
+		reset();
+		const slot = how.startsWith('recolor') ? 1 : 2;
+		use([deck('Old', 1, RED, [card('Sol Ring'), card('Island', 10)]),
+			deck('New', slot === 1 ? 3 : 2, slot === 1 ? BLUE : RED, [card('Sol Ring'), card('Island', 8)])]);
+		del('Old');
+		if (slot === 1) move('New', 1);
+		if (how.includes('swaps')) add(deck('Other', 1, BLUE, []));
+		const before = [`Island 1 ${RED} x10`, `Sol Ring 1 ${RED} x1`];
+		assert.deepEqual(toClear(), before);
+		await onto();
+		assert.deepEqual(toClear(), [`Island 1 ${RED} x2`]);
+		S.savePrism(S.getCurrentPrism()); // any other save in between
+		state.currentPrism = S.getCurrentPrism();
+		await off();
+		assert.deepEqual(toClear(), before);
+	});
+}
+
 const variants = (style, cards) => {
 	const G = createSplitGroup({ id: 'G', name: 'G', sideAPosition: 1, sideAColor: RED, splitStyle: style });
 	const decks = cards.map((c, i) => deck(`G${i + 1}`, style === 'dots' ? null : 48 - i, i ? BLUE : RED, c, { splitGroupId: 'G' }));
@@ -265,6 +277,73 @@ test('putting the right list back reopens an entry the wrong list closed (#565)'
 	assert.deepEqual(toClear(), []);
 	await edit('New', '1 Opt');
 	assert.deepEqual(toClear(), [`Sol Ring 1 ${RED} x1`]);
+});
+
+test('copies that leave the deck now on the slot are listed once, not again on the old entry', async () => {
+	reset();
+	const start = () => {
+		use([deck('Old', 1, RED, [card('Sol Ring'), card('Island', 10)]), deck('Other', 2, BLUE, [card('Opt')])]);
+		del('Old');
+	};
+	const all = [`Island 1 ${RED} x10`, `Sol Ring 1 ${RED} x1`];
+
+	start(); // a deck added, then deleted
+	add(deck('New', 1, RED, [card('Sol Ring'), card('Island', 10)]));
+	assert.deepEqual(toClear(), []);
+	del('New');
+	assert.deepEqual(toClear(), all);
+
+	start(); // a Swap, then the Swap reversed
+	add(deck('New', 1, RED, [card('Opt')]));
+	swap('Opt', 'Sol Ring', ['New']);
+	swap('Sol Ring', 'Opt', ['New']);
+	assert.deepEqual(toClear(), all);
+
+	start(); // 8 of the 10 needed, then 2 of those cut, then the deck moves off
+	add(deck('New', 1, RED, [card('Sol Ring'), card('Island', 8)]));
+	await edit('New', '1 Sol Ring\n6 Island');
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`, `Island 1 ${RED} x2`]);
+	move('New', 5);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`, `Island 1 ${RED} x8`, `Sol Ring 1 ${RED} x1`]);
+
+	start(); // a Sleeve swap takes the sleeve: its mark is in use on another card
+	add(deck('New', 1, RED, [card('Sol Ring')]));
+	swap('Sol Ring', 'Opt', ['New'], { sleeve: true });
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x10`]);
+});
+
+test('Clear takes only the listed copies: the rest are listed once the deck moves off', () => {
+	reset();
+	use([deck('Old', 1, RED, [card('Island', 10)])]);
+	del('Old');
+	add(deck('New', 1, RED, [card('Island', 8)]));
+	const [row] = listedRemovals(state.currentPrism).keys();
+	handleClearRemoved('Island', removalKey(row));
+	assert.deepEqual(toClear(), []);
+	move('New', 5);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x8`]);
+});
+
+test('sync: a deck moved onto an entry on one device and off it on the other lists the entry on both', async () => {
+	reset();
+	await on('A', T(0), async () => {
+		use([deck('Old', 1, RED, [card('Sol Ring')]), deck('New', 2, RED, [card('Sol Ring')])]);
+		del('Old');
+		move('New', 1);
+		await S.forceSyncCurrentPrism();
+		assert.deepEqual(toClear(), []);
+	});
+	await on('B', T(1), async () => {
+		await S.syncWithSupabase();
+		assert.deepEqual(toClear(), []);
+		state.currentPrism = S.getCurrentPrism();
+		move('New', 2);
+		await S.forceSyncCurrentPrism();
+	});
+	await on('A', T(2), () => S.syncWithSupabase());
+	for (const name of ['A', 'B']) {
+		await on(name, T(3), () => assert.deepEqual(toClear(), [`Sol Ring 1 ${RED} x1`], name));
+	}
 });
 
 test('sync: an entry no deck needs stays open on both devices', async () => {

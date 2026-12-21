@@ -29,7 +29,6 @@ import {
   markTallies,
   unmarkCardsWithNewStripes as unmarkCardsWithNewStripesIn,
   clearReturnedRemovals,
-  closeNeededRemovals,
   removalMark,
   trackStaleMarks,
   trackStalePoolMarks,
@@ -37,8 +36,7 @@ import {
   trackDeckRemoval,
   unsplitWithRemovals,
   keepSeparateSleeves,
-  openRemovals,
-  removalOpenCopies,
+  listedRemovals,
   clearRemoval,
   removalKey,
 } from "../modules/swap.js";
@@ -194,9 +192,9 @@ export function handleMarkToggle(event) {
 export function handleClearRemoved(cardName, key) {
   if (!state.currentPrism || !state.currentPrism.removedCards) return;
 
-  openRemovals(state.currentPrism)
-    .filter((rc) => removalKey(rc) === key)
-    .forEach((rc) => clearRemoval(state.currentPrism, rc)); // close, never drop (#501)
+  for (const [rc, copies] of listedRemovals(state.currentPrism)) {
+    if (removalKey(rc) === key) clearRemoval(state.currentPrism, rc, copies); // close, never drop (#501)
+  }
 
   state.currentPrism.updatedAt = new Date().toISOString();
   savePrism(state.currentPrism);
@@ -212,9 +210,9 @@ export function handleClearRemoved(cardName, key) {
  * path is gated the same way deck deletion is.
  */
 export function handleClearAllRemovedClick() {
-  if (!openRemovals(state.currentPrism).length) return;
+  const count = listedRemovals(state.currentPrism).size;
+  if (!count) return;
 
-  const count = openRemovals(state.currentPrism).length;
   const { clearAllRemovedDialog, clearAllRemovedCount } = state.elements;
   if (!clearAllRemovedDialog) {
     // No dialog on this page — fall back to acting directly rather than
@@ -229,11 +227,11 @@ export function handleClearAllRemovedClick() {
 }
 
 export function handleClearAllRemoved() {
-  if (!openRemovals(state.currentPrism).length) return;
+  const listed = listedRemovals(state.currentPrism);
+  const count = listed.size;
+  if (!count) return;
 
-  const open = openRemovals(state.currentPrism);
-  const count = open.length;
-  open.forEach((rc) => clearRemoval(state.currentPrism, rc)); // close, never drop (#501)
+  listed.forEach((copies, rc) => clearRemoval(state.currentPrism, rc, copies)); // close, never drop (#501)
   state.currentPrism.updatedAt = new Date().toISOString();
   savePrism(state.currentPrism);
 
@@ -358,6 +356,7 @@ export async function handleEditConfirm() {
   const oldCards = beforeEdit.cards;
   const beforeTallies = getMarkTallies();
   const beforeCards = processCards(state.currentPrism);
+  const listedBefore = [...listedRemovals(state.currentPrism).keys()].map(removalKey);
   const removedFromDeck = calculateRemovedCards(oldCards, parseResult.cards);
 
   if (!state.currentPrism.removedCards) state.currentPrism.removedCards = [];
@@ -376,7 +375,7 @@ export async function handleEditConfirm() {
       previousQuantity: removedCard.previousQuantity,
       isCommander: removedCard.isCommander,
       newQuantity: removedCard.newQuantity,
-    });
+    }, beforeCards);
     if (isNew) removedCount++;
   }
 
@@ -394,12 +393,11 @@ export async function handleEditConfirm() {
   if (cardsChanged) deck.cardsUpdatedAt = now;
 
   // A card back in this deck whose stale mark is still on the sleeve keeps
-  // its done state (#307); closeNeededRemovals takes the rest.
+  // its done state (#307).
   const stillPainted = clearReturnedRemovals(state.currentPrism, deck, now);
   const stalePainted = trackStaleMarks(state.currentPrism, beforeCards, now);
-  // A partial return (#511) keeps its row open: not cleared.
-  const autoClearedCount = [...stillPainted, ...closeNeededRemovals(state.currentPrism, now)]
-    .filter((r) => removalOpenCopies(r) === 0).length;
+  const listedAfter = new Set([...listedRemovals(state.currentPrism).keys()].map(removalKey));
+  const autoClearedCount = listedBefore.filter((key) => !listedAfter.has(key)).length;
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
   const unmarkedCount = unmarkedKeys.length;
 
@@ -621,7 +619,6 @@ export function handleSwitchPrism(prismId) {
   for (const deck of state.currentPrism.decks || []) {
     if (applyCommanderFallback(deck, deck.commander)) normalized = true;
   }
-  if (closeNeededRemovals(state.currentPrism).length) normalized = true; // stuck entries (#566)
   if (normalized) savePrism(state.currentPrism);
 
   resetDeckForm();
