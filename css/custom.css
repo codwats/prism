@@ -497,7 +497,8 @@ wa-page[view='desktop'] [data-toggle-nav] {
 /* Home page site-wide savings counter. Tabular numerals keep the width still while it counts. */
 #site-savings[hidden],
 #stat-saved-wrap[hidden],
-#tokens-toolbar[hidden] {
+#tokens-toolbar[hidden],
+#stats-grid[hidden] {
   display: none; /* wa-cluster/wa-stack's display: flex beats [hidden]; a failed fetch must show nothing */
 }
 
@@ -509,6 +510,13 @@ wa-page[view='desktop'] [data-toggle-nav] {
   color: var(--wa-color-brand-text);
   font-variant-numeric: tabular-nums;
   position: relative; /* anchors .savings-sparkle */
+}
+
+/* stats.html figures */
+.stat-value {
+  margin: 0;
+  color: var(--wa-color-brand-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .savings-sparkle {

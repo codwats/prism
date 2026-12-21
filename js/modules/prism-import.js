@@ -5,7 +5,7 @@
  */
 
 import { createPrism, createDeck, applyCommanderFallback, generateId } from './processor.js';
-import { clampHex } from '../core/utils.js';
+import { clampHex, isObject, isRemovedCardRow } from '../core/utils.js';
 import { cardRowKey } from './parser.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 
@@ -29,7 +29,9 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
     throw new Error('Invalid PRISM JSON format. Expected decks array.');
   }
 
-  if (!prismData.decks || prismData.decks.length === 0) {
+  // A damaged file can hold null rows; drop them so the rest imports.
+  const decks = (prismData.decks || []).filter(isObject);
+  if (decks.length === 0) {
     throw new Error('No decks found in the imported file.');
   }
 
@@ -61,7 +63,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
   // Untrusted file: card name -> whole positive copies (an array or string yields none).
   newPrism.proxies = Object.fromEntries(Object.entries(prismData.proxies || {})
     .filter(([, copies]) => Number.isInteger(copies) && copies > 0));
-  newPrism.removedCards = (prismData.removedCards || []).map(removed => ({
+  newPrism.removedCards = (prismData.removedCards || []).filter(isRemovedCardRow).map(removed => ({
     ...removed,
     deckId: safeId(removed.deckId),
     deckColor: clampHex(removed.deckColor),
@@ -97,7 +99,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
     return [...byName.values()];
   };
 
-  for (const deck of prismData.decks) {
+  for (const deck of decks) {
     const deckCards = normalizeCards(deck.cards);
     const newDeck = createDeck({
       id: safeId(deck.id),
@@ -132,6 +134,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
 
   const deckIds = new Set(newPrism.decks.map(d => d.id));
   newPrism.splitGroups = (prismData.splitGroups || [])
+    .filter(isObject)
     .map(group => {
       const groupId = safeId(group.id);
       const explicit = (group.childDeckIds || []).map(safeId).filter(id => deckIds.has(id));

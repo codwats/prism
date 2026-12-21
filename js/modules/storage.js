@@ -10,7 +10,7 @@ import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
 import { isEntitled } from './billing.js';
 import { showToast } from '../core/notifications.js';
-import { debugLog, clampHex } from '../core/utils.js';
+import { debugLog, clampHex, isObject, isRemovedCardRow } from '../core/utils.js';
 import { PRISM_SELECT } from './prism-select.js';
 
 const STORAGE_KEY = 'prism_data';
@@ -1502,8 +1502,6 @@ function mergeProxies(local, cloud) {
  * Merge removedCards arrays via union, deduplicated by removalKey (card, deck, mark).
  * When both contain the same entry, keep the one with the later removedAt.
  */
-const isRemovedCardRow = (row) => typeof row?.cardName === 'string' && row.cardName !== '';
-
 export function mergeRemovedCards(localArr, cloudArr) {
   const map = new Map();
 
@@ -1978,8 +1976,11 @@ export function importAllData(jsonString) {
 
     // Untrusted file: colors flow unescaped into style="background: ${color}"
     // in render/export HTML, so clamp them to strict hex (same rule as the
-    // deck-import path). Invalid → grey fallback.
+    // deck-import path). Invalid → grey fallback. Malformed rows are dropped.
     for (const prism of Object.values(merged.prisms || {})) {
+      if (prism?.decks) prism.decks = prism.decks.filter(isObject);
+      if (prism?.splitGroups) prism.splitGroups = prism.splitGroups.filter(isObject);
+      if (prism?.removedCards) prism.removedCards = prism.removedCards.filter(isRemovedCardRow);
       for (const deck of prism?.decks || []) {
         deck.color = clampHex(deck.color);
       }
