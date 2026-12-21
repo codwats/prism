@@ -20,6 +20,9 @@ import {
   STRIPE_NUMBERS_MODES,
   getAllPrisms,
   getCurrentPrism,
+  onSyncStatusChange,
+  isCloudLoadFailed,
+  syncWithSupabase,
 } from './modules/storage.js';
 import { applyColorScheme } from './modules/theme.js';
 import { initGlobalErrorReporting } from './core/telemetry.js';
@@ -75,12 +78,48 @@ export function initLayout(options = {}) {
   if (accountMenu) clickItemsOnKeyboardSelect(accountMenu);
   // Nothing here waits on Web Awesome: startAuth only sets style.display on
   // plain elements and attaches listeners, and both work before an upgrade.
+  // Before startAuth, so the session-restore load can't fail unheard
+  initCloudLoadNotice();
   startAuth();
   onAuthChange(updateNavExtras);
   onAuthChange(updateAccountMembership);
   updateNavExtras();
   // Debounced: a mark toggle saves too, and the count runs processCards
   window.addEventListener('prism:saved', debounce(updateNavExtras, 300));
+}
+
+// A failed cloud load stops cloud writes on every page (#563), so say so.
+export function initCloudLoadNotice() {
+  // build.html says it with its own indicator
+  if (document.getElementById('sync-status')) return;
+  onSyncStatusChange(renderCloudLoadNotice);
+  onAuthChange(renderCloudLoadNotice);
+}
+
+// A load that works emits no status: call this after running one in place.
+export function renderCloudLoadNotice() {
+  const shown = document.getElementById('cloud-load-notice');
+  if (!getCurrentUser() || !isCloudLoadFailed()) return shown?.remove();
+  if (shown) return;
+
+  const notice = document.createElement('wa-callout');
+  notice.id = 'cloud-load-notice';
+  notice.setAttribute('variant', 'warning');
+  notice.setAttribute('role', 'alert');
+  const text = document.createElement('p');
+  text.textContent = "Sync failed: your PRISMs didn't load from the cloud. Changes stay on this device until they do.";
+  const retry = document.createElement('wa-button');
+  retry.setAttribute('size', 's');
+  retry.textContent = 'Retry';
+  // Reload only when the load worked, to show what it pulled
+  retry.addEventListener('click', async () => {
+    retry.loading = true;
+    await syncWithSupabase().catch(err => console.error('Retry load failed:', err));
+    retry.loading = false;
+    if (!isCloudLoadFailed()) window.location.reload();
+  });
+  notice.append(text, retry);
+  document.querySelector('main')?.prepend(notice);
 }
 
 // Extras follow entitlement, not the enforcement flag: with the flag off every

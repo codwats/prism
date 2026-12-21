@@ -175,6 +175,12 @@ shown to the reader is *paused*, always with the date of the last sync — never
 itself is at risk when only the uploading has stopped.
 _Avoid_: frozen, locked, suspended, sync disabled
 
+**Failed cloud load**:
+The player's PRISMs did not load from the cloud, so this device writes nothing to
+it until a load works. Every page says so as *Sync failed*, says changes stay on
+this device, and offers **Retry**: build.html in its sync indicator, every other
+page in one message above the content. Not **Paused sync**, which is a lapse.
+
 **Membership**:
 The paid tier: cloud sync, up to 25 cloud PRISMs, the Extras and the paid Discord role, for $3 a month or $30 a year on either billing rail. A **Member** is anyone entitled to it, a Founder included. The verb is **join** on buttons, always with the price attached so it does not collide with the open Discord, and **become a member** in prose. The unpaid state has no name — the profile tag reads Member or shows nothing at all.
 _Avoid_: subscribe, subscription, subscriber (reader-facing prose only), upgrade, downgrade, plan, tier, premium, pro, plus, free trial. *Unlock* is fine: it names a perk gained, not data walled.
