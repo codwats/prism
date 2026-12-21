@@ -91,5 +91,12 @@ BEGIN
     'another account''s deck must keep its cards';
   ASSERT (SELECT updated_at FROM public.decks WHERE id = '39500000-0000-0000-0002-000000000003') = '2026-01-01T00:00:00Z',
     'another account''s deck must keep its updated_at';
+
+  -- #594: a save's upsert without updated_at, on a deck just deleted elsewhere.
+  INSERT INTO public.decks (id, prism_id, name)
+    VALUES ('39500000-0000-0000-0002-000000000004', '39500000-0000-0000-0001-000000000001', 'Deleted')
+    ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;
+  ASSERT (SELECT updated_at FROM public.decks WHERE id = '39500000-0000-0000-0002-000000000004') = 'epoch',
+    'a deck inserted without updated_at must not read as newer than its delete';
 END $$;
 ROLLBACK;
