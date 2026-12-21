@@ -48,11 +48,14 @@ export function normalizeClaimCode(code) {
   return body.replace(/O/g, '0').replace(/[IL]/g, '1');
 }
 
-export function claimCode(secret, backerNumber, seat = 1) {
-  const mac = createHmac('sha256', secret).update(`${backerNumber}:${seat}`).digest();
-  const body = [...mac.subarray(0, 8)].map(b => ALPHABET[b & 31]).join('');
-  return `PRISM-${body.slice(0, 4)}-${body.slice(4)}`;
+// 5 bits a character, `groups` groups of four. Also year-codes.mjs, whose codes have three.
+export function macCode(secret, input, groups) {
+  const mac = createHmac('sha256', secret).update(input).digest();
+  const body = [...mac.subarray(0, groups * 4)].map(b => ALPHABET[b & 31]).join('');
+  return `PRISM-${body.match(/.{4}/g).join('-')}`;
 }
+
+export const claimCode = (secret, backerNumber, seat = 1) => macCode(secret, `${backerNumber}:${seat}`, 2);
 
 export const codeHash = code =>
   createHash('sha256').update(normalizeClaimCode(code), 'utf8').digest('hex');
@@ -153,9 +156,26 @@ FROM public.backer_codes;
 `;
 }
 
+export function readSecret() {
+  const secret = process.env.BACKER_CODE_SECRET ?? '';
+  if (secret.length < 32) throw new Error('BACKER_CODE_SECRET must be at least 32 characters (openssl rand -hex 32).');
+  return secret;
+}
+
+// mkdir first so realpath sees through symlinks before the inside-the-repo check.
+export function privateOutDir(path) {
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const outDir = realpathSync(path);
+  const fromRepo = relative(realpathSync(fileURLToPath(new URL('..', import.meta.url))), outDir);
+  if (fromRepo !== '..' && !fromRepo.startsWith('..' + sep) && !isAbsolute(fromRepo)) {
+    throw new Error('Write the output outside the repo: it holds live codes.');
+  }
+  return outDir;
+}
+
 // Owner-only: the files hold live codes and backer emails. A file left by an
 // earlier run keeps its mode on open, so tighten it before truncating and writing.
-function writePrivate(path, text) {
+export function writePrivate(path, text) {
   const fd = openSync(path, 'a', 0o600);
   try {
     fchmodSync(fd, 0o600);
@@ -176,19 +196,12 @@ function main(argv) {
       tierSeats[title] = Number(n);
     } else paths.push(argv[i]);
   }
-  const secret = process.env.BACKER_CODE_SECRET ?? '';
   if (paths.length !== 2) throw new Error('Usage: BACKER_CODE_SECRET=... node scripts/backer-codes.mjs <report.csv> <out-dir> [--tier "Reward title"]... [--seats "Reward title=4"]...');
-  if (secret.length < 32) throw new Error('BACKER_CODE_SECRET must be at least 32 characters (openssl rand -hex 32).');
+  const secret = readSecret();
   const { backers, skipped } = buildBackers(parseCsv(readFileSync(paths[0], 'utf8')), tiers, tierSeats);
   if (!backers.length) throw new Error('No backers selected: check --tier against the Reward title column.');
 
-  // mkdir first so realpath sees through symlinks before the inside-the-repo check.
-  mkdirSync(paths[1], { recursive: true, mode: 0o700 });
-  const outDir = realpathSync(paths[1]);
-  const fromRepo = relative(realpathSync(fileURLToPath(new URL('..', import.meta.url))), outDir);
-  if (fromRepo !== '..' && !fromRepo.startsWith('..' + sep) && !isAbsolute(fromRepo)) {
-    throw new Error('Write the output outside the repo: it holds backer emails.');
-  }
+  const outDir = privateOutDir(paths[1]);
   const counts = {};
   for (const b of backers) {
     const key = `${b.tier}, ${b.seats} seat${b.seats === 1 ? '' : 's'}`;

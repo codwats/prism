@@ -134,6 +134,20 @@ export default async function handler(request: Request): Promise<Response> {
       return jsonResponse(request, 409, { error: 'You already have a Membership. You can manage it from your profile.' });
     }
 
+    // A running 1-year code (#574) already is a Membership, so don't charge for
+    // a second one. A 404 is the table not being applied yet: no codes exist.
+    const yearRes = await fetch(
+      `${supabaseUrl}/rest/v1/year_codes?redeemed_by=eq.${user.id}&ends_at=gt.${new Date().toISOString()}&select=ends_at&limit=1`,
+      { headers: serviceHeaders() }
+    );
+    if (!yearRes.ok && yearRes.status !== 404) {
+      console.error('Failed to look up 1-year codes:', yearRes.status, await yearRes.text());
+      return jsonResponse(request, 500, { error: 'Failed to start checkout' });
+    }
+    if (yearRes.ok && (await yearRes.json()).length > 0) {
+      return jsonResponse(request, 409, { error: 'You already have a Membership from a 1-year code. You can join once it ends. Your profile shows the date.' });
+    }
+
     // Reuse the user's Stripe customer, or create one
     const lookupRes = await fetch(
       `${supabaseUrl}/rest/v1/stripe_customers?user_id=eq.${user.id}&select=stripe_customer_id`,

@@ -112,16 +112,31 @@ export function clearEntitlementCache() {
   entitlementCache = null;
 }
 
+/** A printed 1-year code (#574) has 12 characters after PRISM; a lifetime code has 8. */
+export const isYearCode = code => code.toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^PRISM/, '').length === 12;
+
 /**
- * Redeem a Kickstarter backer claim code on the signed-in account. Resolves to
- * the RPC's status: 'claimed', 'yours', 'already_founder', 'used', 'invalid' or
- * 'rate_limited'. Throws when the RPC can't be reached.
+ * Redeem a lifetime or 1-year code on the signed-in account. Resolves to the
+ * RPC's status: 'claimed', 'yours', 'already_founder', 'used', 'invalid' or
+ * 'rate_limited', and for a 1-year code also 'cancelled', 'already_member' or
+ * 'already_running'. Throws when the RPC can't be reached.
  */
-export async function redeemBackerCode(code) {
-  const { data, error } = await getSupabase().rpc('redeem_backer_code', { p_code: code });
+export async function redeemCode(code) {
+  const { data, error } = await getSupabase().rpc(isYearCode(code) ? 'redeem_year_code' : 'redeem_backer_code', { p_code: code });
   if (error) throw error;
-  if (data === 'claimed') clearEntitlementCache();
+  // 'yours' too: it follows a 'claimed' whose answer was lost.
+  if (data === 'claimed' || data === 'yours') clearEntitlementCache();
   return data;
+}
+
+/** When the signed-in account's 1-year code ends, or null: none running, or a Founder. */
+export async function getYearMembershipEnd() {
+  try {
+    const { data } = await getSupabase().rpc('year_membership_ends_at');
+    return data || null;
+  } catch {
+    return null;
+  }
 }
 
 /**

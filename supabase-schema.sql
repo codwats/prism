@@ -1352,6 +1352,8 @@ BEGIN;
   ALTER TABLE founders ENABLE ROW LEVEL SECURITY;
   -- founders: RLS enabled, zero policies — service role and SECURITY DEFINER only.
 
+  -- Redefined by the #574 block below, which adds 1-year codes. Re-run that
+  -- block after this one, or those Members lose their entitlement.
   CREATE OR REPLACE FUNCTION is_entitled()
     RETURNS BOOLEAN
     LANGUAGE SQL
@@ -2467,65 +2469,10 @@ COMMIT;
 -- written by the webhook, so the panel can split monthly from yearly: the
 -- price ids live only in Netlify env. Rows written before this column fill in
 -- at their next subscription event, or by hand from the two price ids.
--- ops_membership_counts() returns counts only, never an email or a per-account
--- row, and raises unless is_team(). founders, subscriptions and backer_* keep
--- their RLS as is. Tests: tests/ops.sql. Safe to re-run.
+-- The panel's counts, ops_membership_counts(), are in the #574 block below.
+-- Safe to re-run.
 BEGIN;
   ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS billing_interval TEXT;
-
-  CREATE OR REPLACE FUNCTION ops_membership_counts()
-  RETURNS JSONB
-  LANGUAGE plpgsql
-  STABLE
-  SECURITY DEFINER
-  SET search_path = public, pg_temp
-  AS $$
-  DECLARE
-    result JSONB;
-  BEGIN
-    IF NOT is_team() THEN
-      RAISE EXCEPTION 'team only' USING ERRCODE = 'insufficient_privilege';
-    END IF;
-
-    -- The entitled statuses are is_entitled()'s list; keep the two in step.
-    WITH entitled AS (
-      SELECT user_id, cancel_at_period_end, current_period_end FROM subscriptions
-      WHERE status IN ('active', 'trialing', 'past_due', 'unpaid')
-    ), members AS (
-      SELECT f.user_id IS NOT NULL AS founder, e.user_id IS NOT NULL AS subscribed
-      FROM founders f FULL JOIN entitled e ON e.user_id = f.user_id
-    ), by_status AS (
-      SELECT status,
-             count(*) FILTER (WHERE billing_interval = 'month') AS monthly,
-             count(*) FILTER (WHERE billing_interval = 'year') AS yearly,
-             count(*) FILTER (WHERE billing_interval IS DISTINCT FROM 'month'
-                                AND billing_interval IS DISTINCT FROM 'year') AS other
-      FROM subscriptions GROUP BY status
-    )
-    SELECT jsonb_build_object(
-      'members', (SELECT jsonb_build_object(
-          'founders_only', count(*) FILTER (WHERE founder AND NOT subscribed),
-          'subscription_only', count(*) FILTER (WHERE subscribed AND NOT founder),
-          'both', count(*) FILTER (WHERE founder AND subscribed),
-          'total', count(*)) FROM members),
-      'subscriptions', COALESCE((SELECT jsonb_agg(jsonb_build_object(
-          'status', status, 'monthly', monthly, 'yearly', yearly, 'other', other) ORDER BY status)
-        FROM by_status), '[]'::jsonb),
-      'backer_seats', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_codes),
-      'backer_emails', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_allowlist),
-      'attention', jsonb_build_object(
-        -- A Founder already has Membership for life, so a renewing subscription charges them for nothing.
-        'founders_renewing', (SELECT count(*) FROM entitled e JOIN founders f USING (user_id)
-                              WHERE NOT e.cancel_at_period_end),
-        -- Past its period end yet still entitled: the webhook may have missed an event.
-        'stale_periods', (SELECT count(*) FROM entitled WHERE current_period_end < now()))
-    ) INTO result;
-    RETURN result;
-  END;
-  $$;
-  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM public;
-  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM anon;
-  GRANT EXECUTE ON FUNCTION ops_membership_counts() TO authenticated;
 COMMIT;
 
 -- ============================================
@@ -2552,4 +2499,200 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION founder_discord_ids() FROM anon;
   REVOKE EXECUTE ON FUNCTION founder_discord_ids() FROM authenticated;
   GRANT EXECUTE ON FUNCTION founder_discord_ids() TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Printed 1-year Membership codes (#574)
+-- ============================================
+-- One year of Membership from redemption, on any signed-in account. Nothing is
+-- billed, so Stripe has no part in it and subscriptions, which the webhook owns,
+-- is never written here. The grant is the code's own row: redeemed_by and
+-- ends_at. When it ends, is_entitled() turns false: an ordinary Lapse. Unused
+-- codes never expire; a batch's unused codes are cancelled by hand (runbook:
+-- enforcement-cutover.md). Only the SHA-256 of a code is stored, loaded with
+-- scripts/year-codes.mjs. A code has 12 characters after PRISM and a lifetime
+-- code 8, so the two can never be the same.
+-- Tests: tests/year-codes.sql, tests/year-codes-parallel.sql. Safe to re-run.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS year_codes (
+    code_hash TEXT PRIMARY KEY,
+    batch TEXT NOT NULL,
+    cancelled_at TIMESTAMPTZ,
+    redeemed_at TIMESTAMPTZ,
+    -- redeemed_at stays when the account is deleted, so a code cannot grant twice.
+    redeemed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    ends_at TIMESTAMPTZ,
+    CHECK ((redeemed_at IS NULL) = (ends_at IS NULL)),
+    CHECK (redeemed_at IS NOT NULL OR redeemed_by IS NULL),
+    CHECK (cancelled_at IS NULL OR redeemed_at IS NULL)
+  );
+  CREATE INDEX IF NOT EXISTS year_codes_redeemed_by ON year_codes (redeemed_by);
+  ALTER TABLE year_codes ENABLE ROW LEVEL SECURITY;
+  -- Zero policies, like backer_codes. The checkout function reads running years.
+  GRANT SELECT ON year_codes TO service_role;
+
+  -- As above, plus a running 1-year code.
+  CREATE OR REPLACE FUNCTION is_entitled()
+    RETURNS BOOLEAN
+    LANGUAGE SQL
+    STABLE
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+    SELECT
+      NOT COALESCE(
+        (SELECT value = 'true'::jsonb FROM app_config WHERE key = 'payment_enforcement'),
+        false)
+      OR EXISTS (SELECT 1 FROM founders WHERE user_id = auth.uid())
+      OR EXISTS (SELECT 1 FROM subscriptions
+                  WHERE user_id = auth.uid()
+                    AND status IN ('active', 'trialing', 'past_due', 'unpaid'))
+      OR EXISTS (SELECT 1 FROM year_codes
+                  WHERE redeemed_by = auth.uid() AND ends_at > now());
+  $$;
+  REVOKE EXECUTE ON FUNCTION is_entitled() FROM public;
+  REVOKE EXECUTE ON FUNCTION is_entitled() FROM anon;
+  GRANT EXECUTE ON FUNCTION is_entitled() TO authenticated;
+
+  -- When the caller's running year ends, for the profile. NULL without one, and
+  -- for a Founder, whose Membership does not end.
+  CREATE OR REPLACE FUNCTION year_membership_ends_at()
+    RETURNS TIMESTAMPTZ
+    LANGUAGE sql
+    STABLE
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+    SELECT max(ends_at) FROM year_codes
+    WHERE redeemed_by = auth.uid() AND ends_at > now()
+      AND NOT EXISTS (SELECT 1 FROM founders WHERE user_id = auth.uid());
+  $$;
+  REVOKE EXECUTE ON FUNCTION year_membership_ends_at() FROM public;
+  REVOKE EXECUTE ON FUNCTION year_membership_ends_at() FROM anon;
+  GRANT EXECUTE ON FUNCTION year_membership_ends_at() TO authenticated;
+
+  -- Returns 'claimed', 'yours' (this account redeemed it before), 'used',
+  -- 'cancelled', 'invalid', 'rate_limited', or a refusal that leaves the code
+  -- unused: 'already_founder', 'already_member' (paying) or 'already_running'
+  -- (another 1-year code). Reads a code, locks the account and limits wrong
+  -- tries exactly as redeem_backer_code does; the two share the lock and the
+  -- attempts, so change them together.
+  CREATE OR REPLACE FUNCTION redeem_year_code(p_code TEXT)
+    RETURNS TEXT
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    caller_id UUID := auth.uid();
+    body TEXT := regexp_replace(upper(coalesce(p_code, '')), '[^0-9A-Z]', '', 'g');
+    code year_codes%ROWTYPE;
+  BEGIN
+    IF caller_id IS NULL THEN RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501'; END IF;
+    IF body LIKE 'PRISM%' THEN body := substr(body, 6); END IF;
+    body := translate(body, 'OIL', '011');
+
+    PERFORM pg_advisory_xact_lock(hashtextextended('backer_claim:' || caller_id::text, 0));
+    IF (SELECT count(*) FROM backer_code_attempts
+        WHERE user_id = caller_id AND attempted_at > now() - interval '1 hour') >= 10 THEN
+      RETURN 'rate_limited';
+    END IF;
+
+    -- The row lock makes a second account, or a batch being cancelled, wait and
+    -- then see what this call wrote.
+    SELECT * INTO code FROM year_codes
+    WHERE code_hash = encode(sha256(convert_to(body, 'UTF8')), 'hex') FOR UPDATE;
+    IF NOT FOUND THEN
+      DELETE FROM backer_code_attempts
+      WHERE user_id = caller_id AND attempted_at < now() - interval '1 day';
+      INSERT INTO backer_code_attempts (user_id) VALUES (caller_id);
+      RETURN 'invalid';
+    END IF;
+
+    -- Spent and cancelled first, so a refusal only ever names a code that can be given away.
+    IF code.redeemed_at IS NOT NULL THEN
+      RETURN CASE WHEN code.redeemed_by = caller_id THEN 'yours' ELSE 'used' END;
+    END IF;
+    IF code.cancelled_at IS NOT NULL THEN RETURN 'cancelled'; END IF;
+    IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN
+      RETURN 'already_founder';
+    END IF;
+    IF EXISTS (SELECT 1 FROM subscriptions WHERE user_id = caller_id
+                AND status IN ('active', 'trialing', 'past_due', 'unpaid')) THEN
+      RETURN 'already_member';
+    END IF;
+    IF EXISTS (SELECT 1 FROM year_codes WHERE redeemed_by = caller_id AND ends_at > now()) THEN
+      RETURN 'already_running';
+    END IF;
+
+    UPDATE year_codes
+    SET redeemed_at = now(), redeemed_by = caller_id, ends_at = now() + interval '1 year'
+    WHERE code_hash = code.code_hash;
+    RETURN 'claimed';
+  END;
+  $$;
+  REVOKE EXECUTE ON FUNCTION redeem_year_code(TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION redeem_year_code(TEXT) FROM anon;
+  GRANT EXECUTE ON FUNCTION redeem_year_code(TEXT) TO authenticated;
+
+  -- The ops page's Membership panel (#580): counts only, never an email or a
+  -- per-account row, and raises unless is_team(). Tests: tests/ops.sql.
+  CREATE OR REPLACE FUNCTION ops_membership_counts()
+  RETURNS JSONB
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    result JSONB;
+  BEGIN
+    IF NOT is_team() THEN
+      RAISE EXCEPTION 'team only' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    -- The entitled statuses, and what counts as a running year, are
+    -- is_entitled()'s; keep them in step.
+    WITH entitled AS (
+      SELECT user_id, cancel_at_period_end, current_period_end FROM subscriptions
+      WHERE status IN ('active', 'trialing', 'past_due', 'unpaid')
+    ), years AS (
+      SELECT DISTINCT redeemed_by AS user_id FROM year_codes
+      WHERE redeemed_by IS NOT NULL AND ends_at > now()
+    ), members AS (
+      SELECT f.user_id IS NOT NULL AS founder, e.user_id IS NOT NULL AS subscribed
+      FROM founders f FULL JOIN entitled e USING (user_id) FULL JOIN years y USING (user_id)
+    ), by_status AS (
+      SELECT status,
+             count(*) FILTER (WHERE billing_interval = 'month') AS monthly,
+             count(*) FILTER (WHERE billing_interval = 'year') AS yearly,
+             count(*) FILTER (WHERE billing_interval IS DISTINCT FROM 'month'
+                                AND billing_interval IS DISTINCT FROM 'year') AS other
+      FROM subscriptions GROUP BY status
+    )
+    SELECT jsonb_build_object(
+      'members', (SELECT jsonb_build_object(
+          'founders_only', count(*) FILTER (WHERE founder AND NOT subscribed),
+          'subscription_only', count(*) FILTER (WHERE subscribed AND NOT founder),
+          'both', count(*) FILTER (WHERE founder AND subscribed),
+          'year_code_only', count(*) FILTER (WHERE NOT founder AND NOT subscribed),
+          'total', count(*)) FROM members),
+      'subscriptions', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+          'status', status, 'monthly', monthly, 'yearly', yearly, 'other', other) ORDER BY status)
+        FROM by_status), '[]'::jsonb),
+      'backer_seats', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_codes),
+      'backer_emails', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_allowlist),
+      'attention', jsonb_build_object(
+        -- A Founder already has Membership for life, so a renewing subscription charges them for nothing.
+        'founders_renewing', (SELECT count(*) FROM entitled e JOIN founders f USING (user_id)
+                              WHERE NOT e.cancel_at_period_end),
+        -- Past its period end yet still entitled: the webhook may have missed an event.
+        'stale_periods', (SELECT count(*) FROM entitled WHERE current_period_end < now()))
+    ) INTO result;
+    RETURN result;
+  END;
+  $$;
+  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM public;
+  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM anon;
+  GRANT EXECUTE ON FUNCTION ops_membership_counts() TO authenticated;
 COMMIT;

@@ -160,12 +160,12 @@ _Avoid_: perfect-fit inner sleeve, inner Perfect Fit sleeve, Perfect Fit inner s
 
 **Lapse**:
 The moment a Membership stops entitling its holder — the billing rail has
-given up retrying a failed payment, or a cancelled subscription has reached the
-end of the period already paid for. A Founder never lapses and a free account
+given up retrying a failed payment, a cancelled subscription has reached the
+end of the period already paid for, or a 1-year code's year is over. A Founder never lapses and a free account
 has nothing to lapse from. Verb and noun; the person is a *lapsed member*, never
 a churned or expired one.
 _Avoid_: churn, expiry, downgrade, cancellation (which is the request, not the state)
-_In code_: no field of its own — a lapse is `is_entitled()` turning false, read from `subscriptions.status`.
+_In code_: no field of its own — a lapse is `is_entitled()` turning false, read from `subscriptions.status` or `year_codes.ends_at`.
 
 **Paused sync**:
 The state of a lapsed member's cloud copy: retained forever and still readable
@@ -186,6 +186,11 @@ The paid tier: cloud sync, up to 25 cloud PRISMs, the Extras and the paid Discor
 _Avoid_: subscribe, subscription, subscriber (reader-facing prose only), upgrade, downgrade, plan, tier, premium, pro, plus, free trial. *Unlock* is fine: it names a perk gained, not data walled.
 _In code_: `subscriptions`, `getSubscription()`, `#btn-subscribe`. The mismatch is deliberate — the table is webhook-owned and mirrors Stripe's own object — so do not align either direction. Stripe's hosted Checkout says "Subscribe" and we do not control it. Unrelated: `markType: 'membership'` (`processor.js`) is a card's membership in a split-group variant, and is never rendered.
 
+**1-year code**:
+A code printed on a card (extra Spirit Guides, store kits) that gives one account one year of Membership from the moment it is redeemed. No card needed, no renewal: the year ends in an ordinary Lapse. It makes a Member, never a Founder. Unused codes don't expire; a print batch's unused ones can be cancelled. Founders, paying Members and anyone with a year still running are refused and keep the code to give away ([#574](https://github.com/codwats/prism/issues/574)).
+_Avoid_: gift card, voucher, free trial, promo code
+_In code_: `year_codes`, `redeem_year_code()`. A backer's code for a lifetime seat is a **lifetime code** to the reader and a claim code in code; both kinds go in the same box on Profile.
+
 **Extras**:
 The bundled perks a Membership includes beyond sync. Today that is the MPC Stripe Compositor (`mpc-stripes.html`), the Swap Planner with its Swap Queue (`swap-planner.html`) and Compare PRISMs (`compare-prisms.html`, #446). Only Members can use Extras: a free account does not unlock them, and a Lapse takes them away. An Extra is a perk, not the member's data, so "gate adding, never access" does not cover it. Members reach Extras from build.html and the Membership drawer. Non-Members see Extras only as one line of the Membership pitch. Always capitalized. The modest register is deliberate — Extras is not the sell.
 _Avoid_: premium features, bonus content, perks (as a proper noun)
@@ -193,7 +198,7 @@ _Avoid_: premium features, bonus content, perks (as a proper noun)
 **Founder**:
 A person entitled to PRISM permanently and without paying: every account that existed when payment enforcement was switched on, every Kickstarter backer, and anyone a backer gives a lifetime seat to (a Founder need not be a backer). A Founder **is** a Member — it is *how* someone holds a Membership, not an alternative to holding one. One word in prose and in code — never founding member or founding supporter.
 _Avoid_: grandfathered user, founding member, founding supporter, early adopter
-_In code_: the `founders` table. Every intake writes the same row: the unfiltered stamp at the flip (`docs/runbooks/enforcement-cutover.md`), the backer email match (`claim_backer_membership()`, [#204](https://github.com/codwats/prism/issues/204), [#240](https://github.com/codwats/prism/issues/240)), and a backer claim code redeemed on any account (`redeem_backer_code()`, one code per lifetime seat; `docs/agents/billing.md`). Entitlement is read through `is_entitled()`, which hides whether it came from a Founder row or a subscription. The grant is app-only: a Founder gets no Patreon content library, and pays like anyone else for that.
+_In code_: the `founders` table. Every intake writes the same row: the unfiltered stamp at the flip (`docs/runbooks/enforcement-cutover.md`), the backer email match (`claim_backer_membership()`, [#204](https://github.com/codwats/prism/issues/204), [#240](https://github.com/codwats/prism/issues/240)), and a backer claim code redeemed on any account (`redeem_backer_code()`, one code per lifetime seat; `docs/agents/billing.md`). Entitlement is read through `is_entitled()`, which hides whether it came from a Founder row, a subscription or a 1-year code. The grant is app-only: a Founder gets no Patreon content library, and pays like anyone else for that.
 
 ### Gallery
 

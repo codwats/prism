@@ -9,6 +9,7 @@ test('a code is stable per backer, readable, and differs between backers', () =>
   const code = claimCode(SECRET, 42);
   assert.match(code, /^PRISM-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
   assert.equal(claimCode(SECRET, 42), code);
+  assert.equal(code, 'PRISM-YQ56-XG15', 'codes already mailed to backers must never change');
   assert.notEqual(claimCode(SECRET, 43), code);
   assert.notEqual(claimCode(SECRET, 42, 2), code, 'each seat gets its own code');
   assert.notEqual(claimCode('y'.repeat(32), 42), code);
