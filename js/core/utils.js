@@ -263,3 +263,9 @@ export function pausedSyncDetail(isoDate) {
 export function clampHex(c) {
   return typeof c === 'string' && /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888';
 }
+
+/** A null or non-object entry in a saved or imported list is dropped, not read (#587). */
+export const isObject = (row) => typeof row === 'object' && row !== null;
+
+/** A removedCards row without a card name is malformed: merge and import skip it. */
+export const isRemovedCardRow = (row) => typeof row?.cardName === 'string' && row.cardName !== '';
