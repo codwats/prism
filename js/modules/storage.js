@@ -503,8 +503,9 @@ function recordPrismBaseline(storage, prism) {
   }
 }
 
-// After an account is deleted: with no baselines, the browser's PRISMs count as
-// never synced, so a later sign-in uploads them instead of dropping them.
+// After an account is deleted, or when another one signs in: with no baselines,
+// the browser's PRISMs count as never synced, so a sync uploads them instead of
+// dropping them.
 // `resetAt` tells a sync still running, in any tab, that its history is void.
 // `keptPrismIds` are the user's own, so an empty one is not taken for a placeholder.
 export function forgetSyncHistory() {
@@ -517,14 +518,46 @@ export function forgetSyncHistory() {
   saveStorage(storage);
 }
 
+// Every sync starts here: makes the sync history the signed-in account's.
+// Another account's baselines would read as "deleted elsewhere" against this
+// account's cloud and drop the PRISMs (#579), so its history is reset first.
+// History with no account recorded (older browsers) is taken as this account's.
+// Returns what identifies the history, or null when signed out.
+function claimSyncHistory() {
+  const accountId = getCurrentUser()?.id;
+  if (!accountId) return null;
+  const recorded = ensureSyncState(loadStorage()).accountId;
+  if (recorded && recorded !== accountId) forgetSyncHistory();
+  const storage = loadStorage();
+  const syncState = ensureSyncState(storage);
+  if (syncState.accountId !== accountId) {
+    syncState.accountId = accountId;
+    saveStorage(storage);
+  }
+  return { accountId, resetAt: syncState.resetAt };
+}
+
+// Whether storage still holds the history a sync claimed: not once any tab
+// reset it or signed in to another account.
+function isHistoryClaimed(history, storage) {
+  const { accountId, resetAt } = ensureSyncState(storage);
+  return accountId === history.accountId && resetAt === history.resetAt;
+}
+
+// Whether a sync may go on after an await. If not, it stops: what it read or
+// was about to write is the previous account's, and the new one syncs itself.
+function isSyncCurrent(history) {
+  return getCurrentUser()?.id === history.accountId && isHistoryClaimed(history, loadStorage());
+}
+
 // Records what the cloud now holds, into a FRESH read of storage: a sync awaits
 // the network, and the user may have saved edits meanwhile. recordPrismBaseline
 // only touches syncState, so this write-back cannot clobber their prism data.
-// Skipped when the history was reset since the sync read `resetAt`: a deleted
+// Skipped when the history is no longer the one the sync claimed: another
 // account's baseline would make the next sign-in drop the PRISM.
-function commitPrismBaseline(prism, resetAt) {
+function commitPrismBaseline(prism, history) {
   const storage = loadStorage();
-  if (ensureSyncState(storage).resetAt !== resetAt) return;
+  if (!isHistoryClaimed(history, storage)) return;
   recordPrismBaseline(storage, prism);
   saveStorage(storage);
 }
@@ -989,13 +1022,19 @@ async function canWriteToSupabase() {
   return shouldWriteToSupabase();
 }
 
-// PRISMs the server refused under the 25-cloud-PRISM cap (#209). They stay
-// on this device and are not retried this page load, except by Sync Now.
-const localOnlyPrismIds = new Set();
+// PRISMs the server refused, by id: 'cap' (25 cloud PRISMs, #209) or
+// 'other-account' (another account's cloud holds it, #579). They stay on this
+// device and are not retried this page load, except by Sync Now.
+const localOnlyPrisms = new Map();
 
-/** Whether this PRISM was refused a cloud copy by the cap. Drives the local-only notice. */
+/** Whether this PRISM was refused a cloud copy. Drives the local-only notice. */
 export function isPrismLocalOnly(prismId) {
-  return localOnlyPrismIds.has(prismId);
+  return localOnlyPrisms.has(prismId);
+}
+
+/** Whether it was refused because it belongs to another account. Words the notice. */
+export function isOtherAccountPrism(prismId) {
+  return localOnlyPrisms.get(prismId) === 'other-account';
 }
 
 /** Whether cloud writes are paused by a lapse. Drives the paused notice. */
@@ -1077,15 +1116,26 @@ async function savePrismToSupabase(prism) {
       }, { onConflict: 'id' });
 
     if (prismError) {
-      // An RLS refusal for a PRISM the cloud has never held is the cap: writes
-      // only get here entitled and as the owner (#209).
-      if (prismError.code === '42501' && !getLastCloudSyncDate(prism.id)) {
-        localOnlyPrismIds.add(prism.id);
-        return false;
+      if (prismError.code === '42501') {
+        // Postgres names the USING expression when the id's existing row is
+        // another account's (#579; tests/prism-cap.sql pins the wording).
+        // shortcut: at the cap the INSERT policy refuses first, so that PRISM
+        // reads as the cap until a place frees; a server check could tell.
+        if (prismError.message?.includes('USING expression')) {
+          localOnlyPrisms.set(prism.id, 'other-account');
+          return false;
+        }
+        // For a PRISM the cloud has never held it is the cap: writes only get
+        // here entitled and as the owner (#209).
+        if (!getLastCloudSyncDate(prism.id)) {
+          localOnlyPrisms.set(prism.id, 'cap');
+          return false;
+        }
       }
       console.error('Error saving prism to Supabase:', prismError);
       return false;
     }
+    localOnlyPrisms.delete(prism.id);
 
     const { data: existingDeckRows, error: existingDecksError } = await supabase
       .from('decks')
@@ -1360,7 +1410,8 @@ async function loadPrismFromSupabase(prismId) {
 /**
  * Load all PRISMs from Supabase
  * @returns {Object|null} Map of prism id -> prism object, or null when the read
- *   failed (syncWithSupabase reads null as a failed load, #563)
+ *   failed or an empty one can't be confirmed as this account's
+ *   (syncWithSupabase reads null as a failed load, #563)
  */
 export async function loadPrismsFromSupabase() {
   const supabase = getSupabase();
@@ -1378,6 +1429,14 @@ export async function loadPrismsFromSupabase() {
     if (prismsError) {
       console.error('Error loading prisms from Supabase:', prismsError);
       return null;
+    }
+
+    // A deleted account's token outlives it and reads an empty cloud, as does
+    // the token of an account another tab just signed in to. The merge would
+    // take that as "every PRISM was deleted elsewhere".
+    if (!prisms?.length && Object.keys(ensureSyncState(loadStorage()).prismBaselines).length > 0) {
+      const { data, error } = await supabase.auth.getUser();
+      if (error || data.user?.id !== user.id) return null;
     }
 
     // Transform to app format
@@ -1499,6 +1558,20 @@ export function mergeRemovedCards(localArr, cloudArr) {
   return [...map.values()];
 }
 
+// Reads the cloud, and again when a baseline changed meanwhile (another tab's
+// sync, or a save's here): the upload it stands for may be newer than the read,
+// and the merge would take what the read lacks as deleted elsewhere (#579).
+async function readCloud(history, read) {
+  const baselines = () => stable(ensureSyncState(loadStorage()).prismBaselines);
+  let before;
+  let cloud;
+  do {
+    before = baselines();
+    cloud = await read();
+  } while (isSyncCurrent(history) && baselines() !== before);
+  return cloud;
+}
+
 /**
  * Sync localStorage with Supabase (called on login)
  */
@@ -1509,17 +1582,11 @@ export async function syncWithSupabase() {
   // lapsed member still gets their cloud copy on a new device.
   await refreshCloudWritePause();
 
-  const { resetAt } = ensureSyncState(loadStorage());
-  const cloudPrisms = await loadPrismsFromSupabase();
+  const history = claimSyncHistory();
+  if (!history) return;
+  const cloudPrisms = await readCloud(history, loadPrismsFromSupabase);
+  if (!isSyncCurrent(history)) return;
   cloudLoadFailed = cloudPrisms === null;
-
-  // A deleted account's token outlives it and reads an empty cloud, which the
-  // merge below would take as "every PRISM was deleted elsewhere".
-  if (!cloudLoadFailed && Object.keys(cloudPrisms).length === 0 && Object.keys(ensureSyncState(loadStorage()).prismBaselines).length > 0) {
-    const { error } = await getSupabase().auth.getUser();
-    // Unconfirmed, the empty cloud merged nothing: no writes until a load does.
-    cloudLoadFailed = !!error;
-  }
   if (cloudLoadFailed) {
     emitSyncStatus('failed');
     return;
@@ -1598,13 +1665,13 @@ export async function syncWithSupabase() {
       // writes are paused the upload is skipped AND so is the baseline, which
       // must keep describing what the cloud really holds: it is both the merge
       // reference and the date the paused notice shows.
-      if (cloudWritesPaused) continue;
+      if (cloudWritesPaused || !isSyncCurrent(history)) continue;
       const saved = await savePrismToSupabase(prism);
       if (!saved) continue;
     }
     // Cloud-only prisms get a baseline too, so future debounced syncs have
     // correct reference timestamps.
-    commitPrismBaseline(prism, resetAt);
+    commitPrismBaseline(prism, history);
   }
 
   // A local delete never reaches the cloud while paused — the cloud copy is
@@ -1621,20 +1688,19 @@ export async function syncWithSupabase() {
 }
 
 async function syncPrismToSupabase(prismId) {
-  if (!(await canWriteToSupabase()) || localOnlyPrismIds.has(prismId)) return;
+  if (!(await canWriteToSupabase()) || localOnlyPrisms.has(prismId)) return;
 
   emitSyncStatus('syncing');
 
-  const before = loadStorage();
-  if (!before.prisms[prismId]) {
+  const history = claimSyncHistory();
+  if (!history || !loadStorage().prisms[prismId]) {
     emitSyncStatus('failed');
     return;
   }
-  const { resetAt } = ensureSyncState(before);
 
   let cloudPrism;
   try {
-    cloudPrism = await loadPrismFromSupabase(prismId);
+    cloudPrism = await readCloud(history, () => loadPrismFromSupabase(prismId));
   } catch (err) {
     // Nothing goes up: storage keeps the edit and its baseline, so the next sync merges it.
     console.error('Error loading prism from Supabase:', err);
@@ -1647,7 +1713,7 @@ async function syncPrismToSupabase(prismId) {
   // back a pre-await snapshot would silently erase those edits.
   const storage = loadStorage();
   const localPrism = storage.prisms[prismId];
-  if (!localPrism) {
+  if (!localPrism || !isSyncCurrent(history)) {
     emitSyncStatus('failed');
     return;
   }
@@ -1663,10 +1729,10 @@ async function syncPrismToSupabase(prismId) {
   const saved = await savePrismToSupabase(mergedPrism);
   if (saved) {
     // An edit saved during the upload survives this and syncs on the next debounce.
-    commitPrismBaseline(mergedPrism, resetAt);
+    commitPrismBaseline(mergedPrism, history);
     emitSyncStatus('synced');
   } else {
-    emitSyncStatus(localOnlyPrismIds.has(prismId) ? 'local-only' : 'failed');
+    emitSyncStatus(localOnlyPrisms.has(prismId) ? 'local-only' : 'failed');
   }
 }
 
@@ -1779,7 +1845,7 @@ export async function forceSyncCurrentPrism() {
   // pending sync for a different prism isn't silently discarded.
   queuedPrismIds.delete(prismId);
   // Sync Now retries a capped PRISM: a cloud PRISM may have been deleted elsewhere.
-  localOnlyPrismIds.delete(prismId);
+  localOnlyPrisms.delete(prismId);
   drainQueuedSyncs();
   await syncPrismToSupabase(prismId).catch(err => {
     console.error('Force sync failed:', err);
