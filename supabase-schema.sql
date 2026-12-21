@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS decks (
 -- (distinct from updated_at, which bumps on any deck edit). Nullable; client supplies it.
 ALTER TABLE decks ADD COLUMN IF NOT EXISTS cards_updated_at TIMESTAMPTZ;
 
+-- #594: a save sends an existing deck's row without updated_at. If another device
+-- deleted the deck just before, that upsert inserts it: dated now() it would be
+-- newer than the delete and come back, with no cards, on every device. The epoch
+-- is what the client gives a deck whose cards are not saved yet.
+ALTER TABLE decks ALTER COLUMN updated_at SET DEFAULT 'epoch';
+
 -- ============================================
 -- DECK_CARDS TABLE
 -- ============================================

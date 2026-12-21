@@ -486,25 +486,19 @@ function recordPrismBaseline(storage, prism) {
     (prism.splitGroups || []).map(group => [group.id, getEntityUpdatedAt(group, baseline.updatedAt)])
   );
 
-  for (const deckId of Object.keys(baseline.deletedDecks)) {
-    if (baseline.deckUpdatedAts[deckId]) {
-      delete baseline.deletedDecks[deckId];
-    }
-  }
-
-  for (const groupId of Object.keys(baseline.deletedSplitGroups)) {
-    if (baseline.splitGroupUpdatedAts[groupId]) {
-      delete baseline.deletedSplitGroups[groupId];
-    }
-  }
-
   baseline.plannedSwapUpdatedAts = Object.fromEntries(
     (prism.plannedSwaps || []).map(swap => [swap.id, swap.updatedAt])
   );
-  for (const swapId of Object.keys(baseline.deletedPlannedSwaps)) {
-    if (baseline.plannedSwapUpdatedAts[swapId]) {
-      delete baseline.deletedPlannedSwaps[swapId];
-    }
+
+  // By what storage holds now, not what went up: one deleted here during the
+  // upload keeps its tombstone, or the next merge would bring it back (#594).
+  const held = storage.prisms[prism.id];
+  for (const [tombstones, items] of [
+    [baseline.deletedDecks, held?.decks],
+    [baseline.deletedSplitGroups, held?.splitGroups],
+    [baseline.deletedPlannedSwaps, held?.plannedSwaps]
+  ]) {
+    for (const { id } of items || []) delete tombstones[id];
   }
 }
 
@@ -619,7 +613,9 @@ function buildPrismFromRow(prism) {
       sideAColor: clampHex(group.sideAColor),
       updatedAt: group.updatedAt || prism.updated_at
     })),
-    decks: (prism.decks || []).map(deck => ({
+    // A row at the epoch has no cards yet: its upload is running or failed (#503).
+    // Taken in, it could be stamped as an edit and beat the real deck or its delete.
+    decks: (prism.decks || []).filter(deck => Date.parse(deck.updated_at) !== 0).map(deck => ({
       id: deck.id,
       name: deck.name,
       color: clampHex(deck.color),
@@ -1269,18 +1265,20 @@ async function savePrismToSupabase(prism) {
       }
     }
 
-    const staleDeckIds = (existingDeckRows || [])
-      .filter(deck => !localDeckIdSet.has(deck.id))
-      .map(deck => deck.id);
-
-    if (staleDeckIds.length > 0) {
-      const { error: deleteDecksError } = await supabase
+    // Delete only decks this device deleted, and has not seen edited since: the
+    // merge's rule, compared by the server. A deck merely absent here may have
+    // been uploaded by another device after this save's merge (#594).
+    const { deletedDecks } = getPrismBaseline(loadStorage(), prism.id);
+    for (const { id } of existingDeckRows || []) {
+      if (localDeckIdSet.has(id) || !deletedDecks[id]) continue;
+      const { error: deleteDeckError } = await supabase
         .from('decks')
         .delete()
-        .in('id', staleDeckIds);
+        .eq('id', id)
+        .lte('updated_at', deletedDecks[id]);
 
-      if (deleteDecksError) {
-        console.error('Error deleting removed decks from Supabase:', deleteDecksError);
+      if (deleteDeckError) {
+        console.error('Error deleting removed deck from Supabase:', deleteDeckError);
         return false;
       }
     }
