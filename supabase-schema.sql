@@ -1699,6 +1699,35 @@ BEGIN;
 COMMIT;
 
 -- ============================================
+-- MIGRATION: deck counts for the public stats page (#515)
+-- ============================================
+-- One row of totals across every synced PRISM. A split group is one logical
+-- deck. The multi_deck_* pair covers only PRISMs with two or more logical
+-- decks: the page's averages skip the rest. Service role only.
+-- Tests: tests/site-card-savings.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION site_deck_stats()
+    RETURNS TABLE (total_decks BIGINT, multi_deck_prisms BIGINT, multi_deck_decks BIGINT)
+    LANGUAGE sql
+    STABLE
+    SET search_path = public, pg_temp
+  AS $$
+    WITH per_prism AS (
+      SELECT count(DISTINCT coalesce(split_group_id, id)) AS n FROM decks GROUP BY prism_id
+    )
+    SELECT coalesce(sum(n), 0)::bigint,
+           count(*) FILTER (WHERE n >= 2),
+           coalesce(sum(n) FILTER (WHERE n >= 2), 0)::bigint
+    FROM per_prism
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION site_deck_stats() FROM public;
+  REVOKE EXECUTE ON FUNCTION site_deck_stats() FROM anon;
+  REVOKE EXECUTE ON FUNCTION site_deck_stats() FROM authenticated;
+  GRANT EXECUTE ON FUNCTION site_deck_stats() TO service_role;
+COMMIT;
+
+-- ============================================
 -- MIGRATION: Gallery artwork text length limits (#437)
 -- ============================================
 -- title 120, description 2000, artist_name 80, original_card_name 200 on every

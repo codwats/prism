@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en" class="wa-cloak">
+  <head>
+    <!-- Cookieless analytics (docs/adr/0006). data-exclude-hash keeps login tokens and claim codes out. -->
+    <script defer src="https://cloud.umami.is/script.js" data-website-id="04a6739f-fbf6-4601-ab8b-a8e385e2502c" data-exclude-hash="true" data-domains="prismmtg.com,www.prismmtg.com"></script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PRISM Stats</title>
+    <meta name="description" content="Money saved, decks counted and the most-shared card across every synced PRISM." />
+    <!-- Share cards (#243 follow-up). Absolute URLs on purpose: og:image and
+         og:url are fetched by a scraper that has no page context, so a relative
+         path resolves against the scraper, not the site. They therefore resolve
+         only once prismmtg.com serves the site; until the domain points here a
+         shared link previews as it does today, with no card. One card serves
+         every page: assets/og-card.png (1200x630), made by hand. -->
+    <link rel="canonical" href="https://prismmtg.com/stats.html" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PRISM" />
+    <meta property="og:title" content="PRISM Stats" />
+    <meta property="og:description" content="Money saved, decks counted and the most-shared card across every synced PRISM." />
+    <meta property="og:url" content="https://prismmtg.com/stats.html" />
+    <meta property="og:image" content="https://prismmtg.com/assets/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The PRISM wordmark under the tagline “One Card. Every Deck.”, above five colored stripes" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="PRISM Stats" />
+    <meta name="twitter:description" content="Money saved, decks counted and the most-shared card across every synced PRISM." />
+    <meta name="twitter:image" content="https://prismmtg.com/assets/og-card.png" />
+    <style>.wa-cloak { visibility: hidden; }</style>
+    <style>wa-page:not(:defined) { visibility: hidden; }</style>
+    <!-- CDN resilience. Both rules above hide the page until Web Awesome loads, and
+         nothing removes them if it never does, so a blocked or stalled kit leaves a
+         blank white document. Reveal at 5s regardless: unstyled but readable beats
+         invisible. WA removes the class itself on a normal load, well before this. -->
+    <style>
+      @keyframes prism-uncloak { to { visibility: visible; } }
+      .wa-cloak,
+      wa-page:not(:defined) { animation: prism-uncloak 0s linear 5s forwards; }
+    </style>
+    <!-- iOS Home Screen icon (layout.js injects these as a fallback) -->
+    <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+    <link rel="manifest" href="./assets/site.webmanifest" />
+    <meta name="theme-color" content="#281645" />
+    <meta name="apple-mobile-web-app-title" content="PRISM" />
+    <!-- Preconnect to CDNs (Supabase SDK on cdn.jsdelivr.net is lazy-loaded for logged-in users) -->
+    <link rel="preconnect" href="https://ka-p.webawesome.com" />
+    <link rel="preconnect" href="https://ka-p.webawesome.com" crossorigin />
+    <link rel="preconnect" href="https://fonts.bunny.net" />
+    <link rel="preconnect" href="https://fonts.bunny.net" crossorigin />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+    <link rel="preconnect" href="https://use.typekit.net" />
+    <link rel="preconnect" href="https://use.typekit.net" crossorigin />
+    <!-- Web Awesome, fonts, and app CSS as static tags so the browser preload scanner
+         starts them immediately; layout.js injectHeadResources skips tags already present -->
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/themes/default.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/native.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/utilities.css" />
+    <script type="module" src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/webawesome.loader.js"></script>
+    <link rel="stylesheet" href="https://fonts.bunny.net/css2?family=Geist+Mono:wght@100..900&display=swap" />
+    <link rel="stylesheet" href="https://use.typekit.net/gbw6ibc.css" />
+    <link rel="stylesheet" href="css/custom.css" />
+  </head>
+  <body>
+    <wa-page mobile-breakpoint="768">
+      <main style="max-width: 900px; margin: 0 auto;">
+        <div class="wa-stack wa-gap-l">
+          <h1 class="wa-heading-2xl">PRISM Stats</h1>
+          <p>Totals across every synced PRISM, refreshed daily. PRISMs saved only in a browser are not counted.</p>
+
+          <wa-callout id="stats-error" variant="neutral" hidden>
+            <wa-icon slot="icon" name="circle-info"></wa-icon>
+            The stats could not be loaded. Try again later.
+          </wa-callout>
+
+          <div id="stats-grid" class="wa-grid wa-gap-m" style="--min-column-size: 16rem;">
+            <wa-card>
+              <div class="wa-stack wa-gap-2xs">
+                <h2 class="wa-body-m" style="margin: 0;">Total saved</h2>
+                <p class="wa-heading-2xl stat-value" data-stat="usd"><wa-skeleton effect="pulse"></wa-skeleton></p>
+              </div>
+            </wa-card>
+            <wa-card>
+              <div class="wa-stack wa-gap-2xs">
+                <h2 class="wa-body-m" style="margin: 0;">Average saved per PRISM</h2>
+                <p class="wa-heading-2xl stat-value" data-stat="perPrism"><wa-skeleton effect="pulse"></wa-skeleton></p>
+              </div>
+            </wa-card>
+            <wa-card>
+              <div class="wa-stack wa-gap-2xs">
+                <h2 class="wa-body-m" style="margin: 0;">Average decks per PRISM</h2>
+                <p class="wa-heading-2xl stat-value" data-stat="decksPerPrism"><wa-skeleton effect="pulse"></wa-skeleton></p>
+              </div>
+            </wa-card>
+            <wa-card>
+              <div class="wa-stack wa-gap-2xs">
+                <h2 class="wa-body-m" style="margin: 0;">Total decks</h2>
+                <p class="wa-heading-2xl stat-value" data-stat="decks"><wa-skeleton effect="pulse"></wa-skeleton></p>
+              </div>
+            </wa-card>
+            <wa-card>
+              <div class="wa-stack wa-gap-2xs">
+                <h2 class="wa-body-m" style="margin: 0;">Most-shared card</h2>
+                <p class="wa-heading-2xl stat-value" data-stat="topCard"><wa-skeleton effect="pulse"></wa-skeleton></p>
+                <p class="wa-caption-s" style="margin: 0;">The card with the most saved copies.</p>
+              </div>
+            </wa-card>
+            <wa-card>
+              <div class="wa-stack wa-gap-2xs">
+                <h2 class="wa-body-m" style="margin: 0;">Sol Rings freed</h2>
+                <p class="wa-heading-2xl stat-value" data-stat="solRings"><wa-skeleton effect="pulse"></wa-skeleton></p>
+                <p class="wa-caption-s" style="margin: 0;">Sol Ring copies nobody needs to own twice.</p>
+              </div>
+            </wa-card>
+          </div>
+
+          <p class="wa-caption-s">
+            A split group counts as one deck, and basic lands are left out. Averages skip PRISMs with fewer than two decks.
+            Dollar figures are approximate and slightly low: only the 1,500 most-saved cards are priced, at each card’s
+            default-printing USD price (foil or etched if no regular price).
+          </p>
+        </div>
+      </main>
+    </wa-page>
+
+    <script type="module">
+      import { initLayout } from './js/layout.js';
+      import { loadStats } from './js/stats.js';
+      initLayout({ activePage: 'stats', headerCta: { href: 'build.html', label: 'Build PRISM', icon: 'wand-magic-sparkles' } });
+      loadStats();
+    </script>
+  </body>
+</html>
