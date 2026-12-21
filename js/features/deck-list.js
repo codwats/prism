@@ -44,6 +44,7 @@ import {
   getRemovalStripePosition,
 } from "../modules/swap.js";
 import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
+import { startListEdit, finishListEdit } from "../modules/list-edits.js";
 import { trackEvent } from "../modules/supabase-client.js";
 import { openMembershipDrawer } from "../modules/membership.js";
 import { openDeckExportDialog } from "../modules/deck-export-panel.js";
@@ -334,10 +335,6 @@ export async function handleEditConfirm() {
   const deck = state.currentPrism.decks.find((d) => d.id === state.deckToEdit);
   if (!deck) return;
 
-  const beforeTallies = getMarkTallies();
-  const beforeCards = processCards(state.currentPrism);
-  const oldCards = [...deck.cards];
-
   // Fields → text once at save entry (idempotent) — see handleDeckSubmit
   applyCommanderFieldsToText(commanderRefs());
 
@@ -392,6 +389,12 @@ export async function handleEditConfirm() {
     return;
   }
 
+  const cardsChanged = cardListChanged(deck.cards, parseResult.cards);
+  // Cards an earlier edit changed and nobody touched since count from before it (#565)
+  const beforeEdit = startListEdit(state.currentPrism, deck);
+  const oldCards = beforeEdit.cards;
+  const beforeTallies = getMarkTallies();
+  const beforeCards = processCards(state.currentPrism);
   const removedFromDeck = calculateRemovedCards(oldCards, parseResult.cards);
 
   if (!state.currentPrism.removedCards) state.currentPrism.removedCards = [];
@@ -415,7 +418,6 @@ export async function handleEditConfirm() {
   }
 
   keepSeparateSleeves(oldCards, parseResult.cards);
-  const cardsChanged = cardListChanged(oldCards, parseResult.cards);
 
   deck.name = name;
   deck.bracket = parseInt(bracket, 10);
@@ -441,6 +443,7 @@ export async function handleEditConfirm() {
 
   state.currentPrism.updatedAt = now;
   savePrism(state.currentPrism);
+  finishListEdit(state.currentPrism, deck, beforeEdit);
   if (current) {
     state.deckToEdit = null;
     closeDeckDialog();
