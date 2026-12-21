@@ -4,11 +4,13 @@ BEGIN;
 
 INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
   ('15000000-0000-0000-0000-000000000001', 'saver-a@example.invalid', now()),
-  ('15000000-0000-0000-0000-000000000002', 'saver-b@example.invalid', now());
+  ('15000000-0000-0000-0000-000000000002', 'saver-b@example.invalid', now()),
+  ('15000000-0000-0000-0000-000000000003', 'saver-c@example.invalid', now());
 
 INSERT INTO public.prisms (id, user_id, name) VALUES
   ('15100000-0000-0000-0000-000000000001', '15000000-0000-0000-0000-000000000001', 'A'),
-  ('15100000-0000-0000-0000-000000000002', '15000000-0000-0000-0000-000000000002', 'B');
+  ('15100000-0000-0000-0000-000000000002', '15000000-0000-0000-0000-000000000002', 'B'),
+  ('15100000-0000-0000-0000-000000000003', '15000000-0000-0000-0000-000000000003', 'C');
 
 -- PRISM A: two standalone decks and a two-variant split group.
 INSERT INTO public.decks (id, prism_id, name, split_group_id) VALUES
@@ -17,7 +19,10 @@ INSERT INTO public.decks (id, prism_id, name, split_group_id) VALUES
   ('15200000-0000-0000-0000-000000000003', '15100000-0000-0000-0000-000000000001', 'Var 1', '15300000-0000-0000-0000-000000000001'),
   ('15200000-0000-0000-0000-000000000004', '15100000-0000-0000-0000-000000000001', 'Var 2', '15300000-0000-0000-0000-000000000001'),
   ('15200000-0000-0000-0000-000000000005', '15100000-0000-0000-0000-000000000002', 'B One', NULL),
-  ('15200000-0000-0000-0000-000000000006', '15100000-0000-0000-0000-000000000002', 'B Two', NULL);
+  ('15200000-0000-0000-0000-000000000006', '15100000-0000-0000-0000-000000000002', 'B Two', NULL),
+  -- PRISM C: two variants of one split group are one deck, so the averages skip it.
+  ('15200000-0000-0000-0000-000000000007', '15100000-0000-0000-0000-000000000003', 'C Var 1', '15300000-0000-0000-0000-000000000002'),
+  ('15200000-0000-0000-0000-000000000008', '15100000-0000-0000-0000-000000000003', 'C Var 2', '15300000-0000-0000-0000-000000000002');
 
 INSERT INTO public.deck_cards (deck_id, card_name, quantity, is_basic_land, sleeve) VALUES
   -- Sol Ring in One, Two and both variants: 3 logical decks, 1 copy needed, 2 saved.
@@ -48,6 +53,17 @@ BEGIN
   ASSERT NOT has_function_privilege('anon', 'public.site_card_savings()', 'EXECUTE'), 'anon must not read site savings';
   ASSERT NOT has_function_privilege('authenticated', 'public.site_card_savings()', 'EXECUTE'), 'authenticated must not read site savings';
   ASSERT has_function_privilege('service_role', 'public.site_card_savings()', 'EXECUTE'), 'service_role reads site savings';
+END $$;
+
+-- Deck counts: A has 3 logical decks (its split group is one), B has 2, C has 1.
+DO $$
+DECLARE
+  got JSONB := (SELECT to_jsonb(s) FROM public.site_deck_stats() s);
+BEGIN
+  ASSERT got = '{"total_decks": 6, "multi_deck_prisms": 2, "multi_deck_decks": 5}'::jsonb, format('unexpected deck stats: %s', got);
+  ASSERT NOT has_function_privilege('anon', 'public.site_deck_stats()', 'EXECUTE'), 'anon must not read deck stats';
+  ASSERT NOT has_function_privilege('authenticated', 'public.site_deck_stats()', 'EXECUTE'), 'authenticated must not read deck stats';
+  ASSERT has_function_privilege('service_role', 'public.site_deck_stats()', 'EXECUTE'), 'service_role reads deck stats';
 END $$;
 
 ROLLBACK;

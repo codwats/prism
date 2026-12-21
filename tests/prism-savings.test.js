@@ -9,13 +9,14 @@ const endpointTest = (name, fn) => test(name, { skip: !mod && 'Needs Node with n
 const env = { SUPABASE_URL: 'https://db.example', SUPABASE_SERVICE_ROLE_KEY: 'test-service-key' };
 const originalDeno = globalThis.Deno;
 
-async function get(t, { rows, cards = [], scryStatus = 200, dbStatus = 200, environment = env, stored, waitUntil }) {
+async function get(t, { rows, cards = [], scryStatus = 200, dbStatus = 200, deckStatus = 200, decks = [{ total_decks: 9, multi_deck_prisms: 3, multi_deck_decks: 8 }], environment = env, stored, waitUntil }) {
   const requests = [];
   const db = { row: stored };
   t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
     const url = String(input);
     requests.push({ url, options });
     if (url.startsWith('https://db.example/rest/v1/rpc/site_card_savings')) return Response.json(rows, { status: dbStatus });
+    if (url === 'https://db.example/rest/v1/rpc/site_deck_stats') return Response.json(decks, { status: deckStatus });
     if (url.startsWith('https://db.example/rest/v1/app_config?') && !options.method) return Response.json(db.row ? [{ value: db.row }] : []);
     if (url === 'https://db.example/rest/v1/app_config' && options.method === 'POST') { db.row = JSON.parse(options.body).value; return new Response(null, { status: 201 }); }
     if (url.startsWith('https://db.example/rest/v1/app_config?') && options.method === 'DELETE') { db.row = undefined; return new Response(null, { status: 204 }); }
@@ -55,7 +56,11 @@ endpointTest('prices each saved copy at its Scryfall USD price and counts every 
     ]
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body, { usd: 33, copies: 16 });
+  assert.deepEqual(res.body, {
+    usd: 33, copies: 16,
+    decks: 9, perPrism: 11, decksPerPrism: 2.7,
+    topCard: { name: 'Sol Ring', copies: 10 }, solRings: 10,
+  });
   assert.equal(res.db.row.usd, 33, 'the fresh total is stored for the next visitor');
   // Scryfall only matches a double-faced card by its front face.
   assert.ok(JSON.parse(scryCalls(res)[0].options.body).identifiers.some(i => i.name === 'Fable of the Mirror-Breaker'));
@@ -108,4 +113,26 @@ endpointTest('a failed first build stores nothing; missing env is a 503', async 
   assert.equal(res.status, 502);
   assert.equal(res.db.row, undefined);
   assert.equal((await get(t, { rows: [], environment: {} })).status, 503);
+});
+
+endpointTest('before the deck stats SQL is applied, the money total still refreshes', async t => {
+  const res = await get(t, {
+    rows: [{ card_name: 'Sol Ring', saved_copies: 4 }], cards: [{ name: 'Sol Ring', prices: { usd: '2' } }], deckStatus: 404,
+  });
+  assert.deepEqual(res.body, { usd: 8, copies: 4, topCard: { name: 'Sol Ring', copies: 4 }, solRings: 4 });
+});
+
+endpointTest('a failing deck stats query keeps every stored stat', async t => {
+  const stored = { usd: 500, copies: 40, decks: 12, computed_at: hoursAgo(30) };
+  const res = await get(t, { rows: [], deckStatus: 500, stored: { ...stored }, waitUntil: true });
+  assert.deepEqual(res.body, { usd: 500, copies: 40, decks: 12 });
+  assert.deepEqual(res.db.row, stored);
+});
+
+endpointTest('re-stamping a stale total keeps its stats for visitors during the rebuild', async t => {
+  const res = await get(t, {
+    rows: [], stored: { usd: 500, copies: 40, decks: 12, computed_at: hoursAgo(30) }, waitUntil: true,
+  });
+  const writes = res.requests.filter(r => r.options.method === 'POST' && r.url.endsWith('/app_config'));
+  assert.equal(JSON.parse(writes[0].options.body).value.decks, 12);
 });
