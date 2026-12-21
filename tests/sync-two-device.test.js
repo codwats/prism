@@ -381,6 +381,54 @@ test('restoring a backup over the PRISM keeps an unsynced un-mark the backup als
 	assert.deepEqual(cloudRow(id).marked_cards, ['Beta Card'], 'cloud');
 });
 
+// decks.id and planned_swaps.id are unique over every PRISM in the cloud, so a
+// copy that kept them took the original's rows (#595).
+for (const [how, restore] of [
+	['restored as a new PRISM (Profile)', (file) => buildPrismFromJson(file, { preserveId: false })],
+	['imported from a file with another PRISM id (build page)', (file) => {
+		file.prism.id = '59500000-0000-4000-8000-000000000001';
+		return buildPrismFromJson(file);
+	}],
+	['imported from a file with no PRISM id (build page)', (file) => {
+		delete file.prism.id;
+		return buildPrismFromJson(file);
+	}],
+]) {
+	test(`a backup ${how} leaves the original its decks and Planned swaps`, async () => {
+		const id = await seed({ marked: ['Sol Ring'], split: 2 });
+		await on('A', T(10), async () => {
+			S.savePrism(queueSwap(prism(), { incoming: 'Opt', deckId: deck(prism(), 'Beta').id }));
+			await sync();
+		});
+		const original = cloudRow(id);
+		const copyId = await on('A', T(11), async () => {
+			const copy = restore(JSON.parse(exportToJSON(prism())));
+			S.savePrism(copy);
+			S.setCurrentPrism(copy.id);
+			await sync();
+			return copy.id;
+		});
+		assert.notEqual(copyId, id);
+		await on('A', T(12), load);
+		await on('B', T(13), load);
+
+		const names = original.decks.map((d) => d.name).sort();
+		assert.equal(names.length, 3);
+		assert.deepEqual(cloudRow(id).decks.map((d) => d.id).sort(), original.decks.map((d) => d.id).sort(), 'cloud');
+		for (const device of ['A', 'B']) {
+			await on(device, T(14), () => {
+				for (const prismId of [id, copyId]) {
+					const p = S.getPrism(prismId);
+					assert.deepEqual(p.decks.map((d) => d.name).sort(), names, device);
+					assert.deepEqual(p.plannedSwaps.map((s) => s.incoming), ['Opt'], device);
+					assert.deepEqual(p.markedCards, ['Sol Ring'], device);
+					assertStructure(p);
+				}
+			});
+		}
+	});
+}
+
 test('a mark and an un-mark the old client left unsynced both reach the other device', async () => {
 	const id = await seed({ marked: ['Sol Ring'] });
 	// As the client before #500 stored them: no mark times, the un-mark a local tombstone.
