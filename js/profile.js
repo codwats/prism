@@ -5,6 +5,7 @@
 
 import { startAuth, onAuthChange, getCurrentUser, signOut, updatePassword, updateEmail, updateAuthUI, ensureAuthReady, canPaintAuthState, connectDiscord, getIdentities, disconnectIdentity, deleteAccount } from './modules/auth.js';
 import { getAllPrisms, setCurrentPrism, deletePrism, savePrism, getCurrentPrism, getLastCloudSyncDate, syncWithSupabase } from './modules/storage.js';
+import { renderCloudLoadNotice } from './layout.js';
 import { createPrism, processCards } from './modules/processor.js';
 import { downloadJSON } from './modules/export.js';
 import { buildPrismFromJson } from './modules/prism-import.js';
@@ -557,6 +558,7 @@ async function handleRedeemCode(e) {
       // The storage write gate is read once per load; re-sync so edits paused by
       // a lapse go up now, not on the next page load.
       await syncWithSupabase().catch(err => console.error('Sync after claim failed:', err));
+      renderCloudLoadNotice();
       await renderSubscriptionSection();
     }
   } catch (err) {
