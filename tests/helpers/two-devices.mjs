@@ -18,6 +18,8 @@ globalThis.localStorage = {
 	clear: () => active.clear(),
 };
 
+// What an inserted row gets for a column the upsert left out (supabase-schema.sql).
+const columnDefaults = { decks: { updated_at: new Date(0).toISOString() } };
 const tables = { prisms: new Map(), decks: new Map(), deck_cards: new Map(), planned_swaps: new Map(), token_choices: new Map(), deck_history: new Map(), surplus_cards: new Map() };
 // token_choices, deck_history and surplus_cards have a composite primary key; every other table has `id`.
 const keyOf = (table, r) => (table === 'token_choices' ? `${r.prism_id}|${r.kind}|${r.oracle_id}|${r.deck_id}`
@@ -141,7 +143,7 @@ function from(table) {
 				// The keep_newest trigger (tests/surplus-cards.sql): an older change leaves the row as it is.
 				rows = rows.filter((r) => !(Date.parse(tables[table].get(keyOf(table, r))?.updated_at) > Date.parse(r.updated_at)));
 			}
-			for (const r of rows) if (!ignoreDuplicates || !tables[table].has(keyOf(table, r))) tables[table].set(keyOf(table, r), { ...tables[table].get(keyOf(table, r)), ...structuredClone(r) });
+			for (const r of rows) if (!ignoreDuplicates || !tables[table].has(keyOf(table, r))) tables[table].set(keyOf(table, r), { ...(tables[table].get(keyOf(table, r)) || columnDefaults[table]), ...structuredClone(r) });
 			return { data: null, error: null };
 		}
 		if (action === 'delete') {
@@ -167,6 +169,7 @@ function from(table) {
 		limit: (n) => { max = n; return q; },
 		gt: (col, val) => { filters.push((r) => r[col] > val); return q; },
 		eq: (col, val) => { if (col === 'deck_id') deckId = val; filters.push((r) => r[col] === val); return q; },
+		lte: (col, val) => { filters.push((r) => Date.parse(r[col]) <= Date.parse(val)); return q; },
 		in: (col, vals) => { filters.push((r) => vals.includes(r[col])); return q; },
 		maybeSingle: () => { one = true; return q; },
 		upsert: (r, options) => { action = 'upsert'; rows = [].concat(r); ignoreDuplicates = !!options?.ignoreDuplicates; return q; },

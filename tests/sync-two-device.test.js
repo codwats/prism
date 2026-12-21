@@ -5,7 +5,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, afterPrismsRead, deleteCloudAccount, account, signInAs, switchedElsewhere, useToken, historyUploads, prismReads, historyTable } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, afterPrismsRead, deleteCloudAccount, account, signInAs, switchedElsewhere, useToken, historyUploads, prismReads, historyTable, failReads } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -380,6 +380,54 @@ test('restoring a backup over the PRISM keeps an unsynced un-mark the backup als
 	await on('B', T(14), () => assert.deepEqual(prism().markedCards, ['Beta Card'], 'B'));
 	assert.deepEqual(cloudRow(id).marked_cards, ['Beta Card'], 'cloud');
 });
+
+// decks.id and planned_swaps.id are unique over every PRISM in the cloud, so a
+// copy that kept them took the original's rows (#595).
+for (const [how, restore] of [
+	['restored as a new PRISM (Profile)', (file) => buildPrismFromJson(file, { preserveId: false })],
+	['imported from a file with another PRISM id (build page)', (file) => {
+		file.prism.id = '59500000-0000-4000-8000-000000000001';
+		return buildPrismFromJson(file);
+	}],
+	['imported from a file with no PRISM id (build page)', (file) => {
+		delete file.prism.id;
+		return buildPrismFromJson(file);
+	}],
+]) {
+	test(`a backup ${how} leaves the original its decks and Planned swaps`, async () => {
+		const id = await seed({ marked: ['Sol Ring'], split: 2 });
+		await on('A', T(10), async () => {
+			S.savePrism(queueSwap(prism(), { incoming: 'Opt', deckId: deck(prism(), 'Beta').id }));
+			await sync();
+		});
+		const original = cloudRow(id);
+		const copyId = await on('A', T(11), async () => {
+			const copy = restore(JSON.parse(exportToJSON(prism())));
+			S.savePrism(copy);
+			S.setCurrentPrism(copy.id);
+			await sync();
+			return copy.id;
+		});
+		assert.notEqual(copyId, id);
+		await on('A', T(12), load);
+		await on('B', T(13), load);
+
+		const names = original.decks.map((d) => d.name).sort();
+		assert.equal(names.length, 3);
+		assert.deepEqual(cloudRow(id).decks.map((d) => d.id).sort(), original.decks.map((d) => d.id).sort(), 'cloud');
+		for (const device of ['A', 'B']) {
+			await on(device, T(14), () => {
+				for (const prismId of [id, copyId]) {
+					const p = S.getPrism(prismId);
+					assert.deepEqual(p.decks.map((d) => d.name).sort(), names, device);
+					assert.deepEqual(p.plannedSwaps.map((s) => s.incoming), ['Opt'], device);
+					assert.deepEqual(p.markedCards, ['Sol Ring'], device);
+					assertStructure(p);
+				}
+			});
+		}
+	});
+}
 
 test('a mark and an un-mark the old client left unsynced both reach the other device', async () => {
 	const id = await seed({ marked: ['Sol Ring'] });
@@ -1175,6 +1223,177 @@ test('a deck B saved while A was saving is not written over, and both devices co
 			assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Alpha New', 'Sol Ring'], `Alpha on ${name}`);
 			assert.deepEqual(cardNames(deck(prism(), 'Beta')), ['Beta New', 'Sol Ring'], `Beta on ${name}`);
 		});
+	}
+});
+
+// ---------------------------------------------------------------------------
+// A save deletes only the decks this device deleted (#594)
+// ---------------------------------------------------------------------------
+
+// A edits Alpha and starts a sync; `fn` runs on B, and syncs, once A has read
+// the PRISM from the cloud and before A writes anything.
+async function whileASaves(fn, start = sync) {
+	await on('A', T(10), () => { S.savePrism(bracketUp(prism(), 'Alpha')); });
+	afterPrismsRead.fn = async () => {
+		await on('B', T(11), fn);
+		await on('B', T(11), sync);
+		await on('A', T(11), () => {});
+	};
+	await on('A', T(11), start);
+}
+
+// Both devices load, in this order, and end with these decks, as the cloud does.
+async function bothHold(id, deckNames, order = ['A', 'B', 'A']) {
+	let min = 20;
+	for (const name of order) await on(name, T(min++), load);
+	for (const name of ['A', 'B']) {
+		await on(name, T(30), () => assert.deepEqual(prism().decks.map((d) => d.name).sort(), deckNames, name));
+	}
+	assert.deepEqual(cloudRow(id).decks.map((d) => d.name).sort(), deckNames, 'cloud');
+}
+
+test('a deck B uploads while A is saving is not deleted', async () => {
+	for (const start of [sync, load]) for (const order of [['A', 'B'], ['B', 'A']]) {
+		const id = await seed();
+		await whileASaves(() => addDeck('Gamma', [card('Gamma Card')]), start);
+		await bothHold(id, ['Alpha', 'Beta', 'Gamma'], order);
+	}
+});
+
+test('a deck B edits while A uploads its older delete comes back with the edit', async () => {
+	const id = await seed();
+	const alphaId = await on('A', T(2), () => deck(prism(), 'Alpha').id);
+	await on('A', T(10), () => deleteDeck('Beta'));
+	// A has listed the cloud's decks, Beta unedited, and is still sending cards.
+	beforeCardWrite.set(alphaId, async () => {
+		await on('B', T(11), () => editCards('Beta', [card('Beta New')]));
+		await on('B', T(11), sync);
+		await on('A', T(12), () => {});
+	});
+	await on('A', T(11), sync);
+	await bothHold(id, ['Alpha', 'Beta']);
+	await on('A', T(31), () => assert.deepEqual(cardNames(deck(prism(), 'Beta')), ['Beta New']));
+});
+
+test('a deck B splits while A is saving stays split', async () => {
+	for (const start of [sync, load]) for (const order of [['A', 'B', 'A'], ['B', 'A']]) {
+		const id = await seed();
+		await whileASaves(() => S.savePrism(P.splitDeck(prism(), deck(prism(), 'Beta').id, 2)), start);
+		await bothHold(id, ['Alpha', 'Beta (1)', 'Beta (2)'], order);
+		for (const name of ['A', 'B']) {
+			await on(name, T(31), () => {
+				assertStructure(prism());
+				assert.deepEqual(prism().splitGroups.map((g) => g.childDeckIds.length), [2], name);
+			});
+		}
+	}
+});
+
+// Each leaves Beta deleted on A, one way or another.
+const deletes = {
+	'made offline, then a page load': async () => {
+		await on('A', T(10), () => deleteDeck('Beta'));
+		await on('A', T(11), load);
+	},
+	'whose upload failed': async () => {
+		await on('A', T(10), () => deleteDeck('Beta'));
+		failReads.on = true;
+		await on('A', T(11), sync);
+		failReads.on = false;
+		failCardsOnce.add(await on('A', T(11), () => deck(prism(), 'Alpha').id));
+		await on('A', T(12), sync);
+	},
+	'synced before an account switch and back': async () => {
+		await on('A', T(10), () => deleteDeck('Beta'));
+		await on('A', T(11), sync);
+		await on('A', T(12), () => signInAs('u2'));
+		await on('A', T(13), () => signInAs('u1'));
+	},
+	'while a second tab holds the deck and saves': async () => {
+		let tab = await on('A', T(9), prism);
+		await on('A', T(10), () => deleteDeck('Beta'));
+		await on('A', T(11), () => { tab = bracketUp(tab, 'Alpha'); S.savePrism(tab); });
+		await on('A', T(12), sync);
+		await on('A', T(13), () => S.savePrism(bracketUp(tab, 'Alpha')));
+	},
+	'in a second tab while the first uploads it': async () => {
+		const tab = await on('A', T(9), prism);
+		await on('A', T(9), () => S.savePrism(bracketUp(prism(), 'Alpha')));
+		beforeCardWrite.set(deck(tab, 'Alpha').id, () => S.savePrism(P.removeDeckFromPrism(tab, deck(tab, 'Beta').id)));
+		await on('A', T(10), sync);
+	},
+	'during a Lapse, then rejoined': async () => {
+		account.lapsed = true;
+		clearEntitlementCache();
+		await on('A', T(10), load);
+		await on('A', T(11), () => deleteDeck('Beta'));
+		await on('A', T(12), load);
+		account.lapsed = false;
+		clearEntitlementCache();
+	},
+};
+for (const [how, remove] of Object.entries(deletes)) {
+	test(`a deck deleted on A ${how} is gone from every device`, async () => {
+		for (const order of [['A', 'B', 'A'], ['B', 'A', 'B']]) {
+			const id = await seed();
+			await remove();
+			await bothHold(id, ['Alpha'], order);
+		}
+	});
+}
+
+test('a deck B deletes while A is saving stays deleted', async () => {
+	for (const at of ['read', 'rows', 'cards']) for (const order of [['A', 'B', 'A'], ['B', 'A']]) {
+		const id = await seed();
+		const alphaId = await on('A', T(9), () => deck(prism(), 'Alpha').id);
+		const hook = async () => {
+			await on('B', T(11), () => deleteDeck('Beta'));
+			await on('B', T(11), sync);
+			await on('A', T(12), () => {}); // time passes: a row A's save inserts is newer than the delete
+		};
+		if (at === 'read') afterPrismsRead.fn = hook;
+		else if (at === 'rows') beforeDeckUpsert.fn = hook;
+		else beforeCardWrite.set(alphaId, hook);
+		await on('A', T(11), sync);
+		await bothHold(id, ['Alpha'], order);
+	}
+});
+
+test('a deck, split group or Planned swap deleted while its upload runs stays deleted', async () => {
+	// Alone, or with the delete's own sync finishing before the first upload does.
+	for (const hold of ['rows', 'cards']) for (const overlap of [false, true]) {
+		const id = await seed({ split: 2 });
+		await on('A', T(5), () => S.savePrism(queueSwap(prism(), { incoming: 'Arcane Signet', deckId: deck(prism(), 'Alpha (1)').id })));
+		const remove = async () => {
+			S.savePrism(removeSwap(prism(), prism().plannedSwaps[0].id));
+			S.savePrism(unsplitWithRemovals(prism(), prism().splitGroups[0].id, P.processCards(prism())));
+			deleteDeck('Beta');
+			if (overlap) await sync();
+			await on('A', T(11), () => {});
+		};
+		if (hold === 'rows') beforeDeckUpsert.fn = remove;
+		else beforeCardWrite.set(await on('A', T(9), () => deck(prism(), 'Beta').id), remove);
+		await on('A', T(10), sync);
+		await on('A', T(12), sync);
+		await bothHold(id, ['Alpha'], ['B', 'A']);
+		for (const name of ['A', 'B']) {
+			await on(name, T(31), () => assert.deepEqual([prism().splitGroups, prism().plannedSwaps], [[], []], `${name}, ${hold}, ${overlap}`));
+		}
+	}
+});
+
+test('a new deck whose cards failed to upload reaches the other device whole, or not at all once deleted', async () => {
+	for (const deleted of [false, true]) {
+		const id = await seed();
+		await on('A', T(9), () => addDeck('Delta', [card('Delta Card')])); // takes the slot Gamma takes on B
+		await on('B', T(10), () => addDeck('Gamma', [card('Gamma Card')]));
+		failCardsOnce.add(await on('B', T(10), () => deck(prism(), 'Gamma').id));
+		await on('B', T(11), sync);
+		await on('A', T(12), load);
+		await on('A', T(13), () => assert.equal(deck(prism(), 'Gamma'), undefined, 'A took a deck with no cards'));
+		if (deleted) await on('B', T(14), () => deleteDeck('Gamma'));
+		await bothHold(id, deleted ? ['Alpha', 'Beta', 'Delta'] : ['Alpha', 'Beta', 'Delta', 'Gamma']);
+		if (!deleted) await on('A', T(31), () => assert.deepEqual(cardNames(deck(prism(), 'Gamma')), ['Gamma Card']));
 	}
 });
 
