@@ -37,6 +37,7 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
 const NAV_LINKS = [
   { href: 'index.html', label: 'Home', page: 'home' },
   { href: 'build.html', label: 'My PRISM', page: 'build' },
+  { href: 'surplus.html', label: 'Surplus list', page: 'surplus' },
   { href: 'guide.html', label: 'Guide', page: 'guide' },
   { href: 'tools.html', label: 'Supplies', page: 'tools' },
   { href: 'calendar.html', label: 'Calendar', page: 'calendar' },
@@ -53,7 +54,7 @@ const EXTRAS_LINKS = [
 /**
  * Initialize shared layout components.
  * @param {Object} options
- * @param {string} options.activePage - Which nav link to highlight ('home'|'guide'|'tools'|'calendar'|'build'|'profile'|'privacy'|'terms')
+ * @param {string} options.activePage - Which nav link to highlight ('home'|'guide'|'tools'|'calendar'|'build'|'surplus'|'profile'|'privacy'|'terms')
  * @param {Object|null} [options.headerCta] - Header CTA button config. Pass
  *   null to render no CTA; omit for the default "Build PRISM" link.
  * @param {string} [options.headerCta.id] - Button id (e.g. 'btn-new-prism')

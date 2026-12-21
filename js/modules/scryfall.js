@@ -1,5 +1,6 @@
 // Scryfall API client with caching and rate limiting
 import { logToSupabase } from './supabase-client.js';
+import { foldText } from '../core/utils.js';
 
 const CACHE_KEY = 'scryfall_card_cache';
 const CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours
@@ -252,7 +253,7 @@ export async function prefetchCards(cardNames) {
 // Corrects spelling/capitalization and normalizes multi-face names to the
 // Oracle name ("fire" → "Fire // Ice").
 // Mutates the cards array in place, setting each card's name to the Oracle name.
-const COLLECTION_BATCH_SIZE = 75; // Scryfall's max per request
+export const COLLECTION_BATCH_SIZE = 75; // Scryfall's max per request
 
 // Separate cache for canonical name lookups
 const CANONICAL_CACHE_KEY = 'scryfall_canonical_cache';
@@ -379,6 +380,27 @@ function saveScryfallCache(cache, key) {
   }
 }
 
+// One /cards/collection request, for up to COLLECTION_BATCH_SIZE identifiers.
+// Throws when it fails, so a failure never reads as a miss.
+async function fetchCollection(identifiers) {
+  const response = await scryfallFetch(`${API_BASE}/cards/collection`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifiers }),
+  });
+  if (!response.ok) throw new Error(`Scryfall lookup failed: ${response.status}`);
+  return (await response.json()).data || [];
+}
+
+const cardFacts = (card) => ({
+  colorIdentity: card.color_identity || [],
+  typeLine: card.type_line || '',
+  // Front face when the card carries its cost on the faces, like the
+  // free card hover: the Planner prints nothing the hover doesn't.
+  manaCost: card.mana_cost || card.card_faces?.[0]?.mana_cost || '',
+  cmc: card.cmc ?? 0,
+});
+
 /**
  * Look up attributes for card names, fetching only uncached ones through
  * /cards/collection (75 per request, on the shared rate chain). Multi-face
@@ -400,21 +422,10 @@ export async function getCardAttributes(names) {
   try {
     for (let i = 0; i < uncached.length; i += COLLECTION_BATCH_SIZE) {
       const chunk = uncached.slice(i, i + COLLECTION_BATCH_SIZE);
-      const response = await scryfallFetch(`${API_BASE}/cards/collection`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifiers: chunk.map((k) => ({ name: asWritten.get(k).split(' // ')[0].trim() })) }),
-      });
-      if (!response.ok) throw new Error(`Scryfall attribute lookup failed: ${response.status}`);
       const found = new Map();
-      for (const card of (await response.json()).data || []) {
+      for (const card of await fetchCollection(chunk.map((k) => ({ name: asWritten.get(k).split(' // ')[0].trim() })))) {
         const attrs = {
-          colorIdentity: card.color_identity || [],
-          typeLine: card.type_line || '',
-          // Front face when the card carries its cost on the faces, like the
-          // free card hover: the Planner prints nothing the hover doesn't.
-          manaCost: card.mana_cost || card.card_faces?.[0]?.mana_cost || '',
-          cmc: card.cmc ?? 0,
+          ...cardFacts(card),
           oracleId: card.oracle_id,
           // Default printing's price, for the Saved stat; null when Scryfall has none.
           // shortcut: cached forever like the rest, so it drifts; add a TTL if it matters.
@@ -438,6 +449,25 @@ export async function getCardAttributes(names) {
     if (uncached.length) saveScryfallCache(cache, ATTRIBUTES_KEY);
   }
   return new Map(names.map((n) => [n, cache[attributeKey(n)] || null]));
+}
+
+/**
+ * What the surplus search reads (#514) for up to COLLECTION_BATCH_SIZE front-face
+ * names, in one request. Not cached here (card-details.js does): rules text for
+ * thousands of cards would crowd localStorage.
+ * @param {string[]} names
+ * @returns {Promise<Map<string, {name: string, text: string, colorIdentity: string[], typeLine: string, manaCost: string, cmc: number}>>}
+ *   keyed by the input name, without the names Scryfall couldn't match
+ * @throws when the request fails
+ */
+export async function getCardDetails(names) {
+  // Scryfall matches a name typed without its accents, so the way back does too.
+  const found = new Map((await fetchCollection(names.map((name) => ({ name })))).map((card) => [foldText(card.name.split(' // ')[0]), {
+    name: card.name,
+    text: (card.card_faces || [card]).map((face) => face.oracle_text || '').join('\n'),
+    ...cardFacts(card),
+  }]));
+  return new Map(names.map((name) => [name, found.get(foldText(name))]).filter(([, details]) => details));
 }
 
 // Token types (#412): one identity per Scryfall oracle_id. Cached forever like
@@ -504,13 +534,7 @@ async function lookupTokenTypes(keys) {
     for (let i = 0; i < uncached.length; i += COLLECTION_BATCH_SIZE) {
       const identifiers = uncached.slice(i, i + COLLECTION_BATCH_SIZE)
         .map((k) => (k.startsWith('id:') ? { id: k.slice(3) } : { oracle_id: k.slice(7) }));
-      const response = await scryfallFetch(`${API_BASE}/cards/collection`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifiers }),
-      });
-      if (!response.ok) throw new Error(`Scryfall token lookup failed: ${response.status}`);
-      for (const card of (await response.json()).data || []) cacheTokenType(fresh, card);
+      for (const card of await fetchCollection(identifiers)) cacheTokenType(fresh, card);
     }
   } finally {
     saveTokenTypes(fresh);

@@ -33,6 +33,10 @@ The user-supplied list of cards and quantities for a deck. PRISM treats it as au
 The dated card changes made to one deck, newest first, as `+` and `−` lines with quantities. Each save that changes its cards adds one entry, labelled Edit, Import or Swap; a new deck starts with one "Deck added" entry. Read-only, latest 100 entries per deck, free for everyone, synced for Members, deleted with the deck. It says nothing about marks, colors or slots, and it is not Compare PRISMs, which sets two PRISMs side by side.
 _Avoid_: changelog, version history, undo
 
+**Surplus list**:
+The cards a player owns outside their decks, with how many of each. One list per player, beside their PRISMs and shared across them. The player keeps it by hand, by pasting or uploading a list; editing a deck never moves cards on or off it. Its search also covers the cards in every deck and says where each one is. Free for everyone, synced for Members, part of a full backup but not of a PRISM's export. A card on it is a surplus card.
+_Avoid_: collection, binder, inventory, trade list
+
 **PRISM**:
 A named container of decks, split groups, and their marks. A user may keep several. The product and the container share the name, so reader-facing prose introduces the container sense on first use.
 
