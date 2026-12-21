@@ -1,7 +1,8 @@
 // Two devices, one cloud (#416). Each device is its own localStorage; the cloud
 // is an in-memory stand-in for the Supabase tables storage.js reads and writes
 // (prisms, decks, deck_cards via replace_deck_cards and its #513 stamp, planned_swaps,
-// token_choices), with the schema's cascades and no updated_at triggers. Each device's clock is the
+// token_choices), with the schema's cascades and ownership RLS (each account sees and writes only its
+// own PRISMs) and no updated_at triggers. Each device's clock is the
 // mocked Date, so a scenario sets the time each action happens at, skew included.
 //
 // Import this before js/modules/*: it installs the globals the real module
@@ -32,8 +33,26 @@ export const beforeDeckUpsert = { fn: null };
 // RPC names the project lacks (schema not run): calls fail as PostgREST does.
 export const missingRpcs = new Set();
 
+// Async fn run once after the next read of `prisms` has its rows, before the
+// reader gets them: whatever it does, the read is older.
+export const afterPrismsRead = { fn: null };
+
 // A deleted account: its token still reads (nothing), getUser does not.
 export const account = { deleted: false };
+
+// Whose token requests carry. Every tab of a browser shares it.
+let session = { user: { id: 'u1' } };
+let authChanged;
+const RLS = 'new row violates row-level security policy';
+const visible = (table, r, uid) => (table === 'prisms' ? r : tables.prisms.get(r.prism_id))?.user_id === uid;
+// What Postgres answers an upsert row it refuses: the INSERT policy first, then
+// the UPDATE policy of the row the id already has (tests/prism-cap.sql).
+function refusal(table, r, uid) {
+	const refused = (message) => ({ code: '42501', message: `${message} for table "${table}"` });
+	if (!visible(table, r, uid)) return refused(RLS);
+	const existing = tables[table].get(keyOf(table, r));
+	return existing && !visible(table, existing, uid) ? refused(`${RLS} (USING expression)`) : null;
+}
 
 // While on, every read of `prisms` fails as PostgREST does when PRISM_SELECT
 // names a column the database lacks (#563).
@@ -68,16 +87,19 @@ function from(table) {
 	let rows = [];
 	let one = false;
 	let deckId = null;
-	const run = () => {
+	const run = (uid) => {
 		// deck_cards is kept per deck (as PRISM_SELECT nests it), so the
 		// fallback's DELETE + INSERT go by deck id.
+		if (table === 'app_logs') return { data: null, error: null };
 		if (table === 'deck_cards') {
 			if (action === 'delete') tables.deck_cards.delete(deckId);
 			else for (const r of rows) tables.deck_cards.set(r.deck_id, [...(tables.deck_cards.get(r.deck_id) || []), structuredClone(r)]);
 			return { data: null, error: null };
 		}
-		const match = () => [...tables[table].values()].filter((r) => filters.every((f) => f(r)));
+		const match = () => [...tables[table].values()].filter((r) => visible(table, r, uid) && filters.every((f) => f(r)));
 		if (action === 'upsert') {
+			const error = rows.map((r) => refusal(table, r, uid)).find(Boolean);
+			if (error) return { data: null, error };
 			for (const r of rows) tables[table].set(keyOf(table, r), { ...tables[table].get(keyOf(table, r)), ...structuredClone(r) });
 			return { data: null, error: null };
 		}
@@ -98,19 +120,26 @@ function from(table) {
 		upsert: (r) => { action = 'upsert'; rows = [].concat(r); return q; },
 		insert: (r) => { action = 'insert'; rows = [].concat(r); return q; },
 		delete: () => { action = 'delete'; return q; },
-		then: (ok, err) => Promise.resolve().then(async () => {
+		then: (ok, err) => Promise.resolve(session.user.id).then(async (uid) => {
 			if (table === 'decks' && action === 'upsert' && beforeDeckUpsert.fn) {
 				const hook = beforeDeckUpsert.fn;
 				beforeDeckUpsert.fn = null;
 				await hook();
 			}
-			return run();
+			const result = run(uid);
+			if (table === 'prisms' && action === 'select' && afterPrismsRead.fn) {
+				const hook = afterPrismsRead.fn;
+				afterPrismsRead.fn = null;
+				await hook();
+			}
+			return result;
 		}).then(ok, err),
 	};
 	return q;
 }
 
 async function replaceDeckCards(args) {
+	const uid = session.user.id;
 	const hook = beforeCardWrite.get(args.p_deck_id);
 	beforeCardWrite.delete(args.p_deck_id);
 	await hook?.();
@@ -119,7 +148,7 @@ async function replaceDeckCards(args) {
 	// nothing unless it still holds the staged updated_at.
 	if (args.p_updated_at) {
 		const deck = tables.decks.get(args.p_deck_id);
-		if (!deck || Date.parse(deck.updated_at) !== Date.parse(args.p_expected_updated_at)) return { data: false, error: null };
+		if (!deck || !visible('decks', deck, uid) || Date.parse(deck.updated_at) !== Date.parse(args.p_expected_updated_at)) return { data: false, error: null };
 		deck.updated_at = args.p_updated_at;
 	}
 	tables.deck_cards.set(args.p_deck_id, structuredClone(args.p_cards));
@@ -139,10 +168,12 @@ const client = {
 	from,
 	rpc,
 	auth: {
-		getSession: async () => ({ data: { session: { user: { id: 'u1' } } } }),
+		getSession: async () => ({ data: { session } }),
 		signOut: async () => ({ error: null }),
-		getUser: async () => ({ error: account.deleted ? { code: 'user_not_found', message: 'User from sub claim in JWT does not exist' } : null }),
-		onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+		getUser: async () => (account.deleted
+			? { data: { user: null }, error: { code: 'user_not_found', message: 'User from sub claim in JWT does not exist' } }
+			: { data: { user: session.user }, error: null }),
+		onAuthStateChange: (fn) => { authChanged = fn; return { data: { subscription: { unsubscribe() {} } } }; },
 	},
 };
 
@@ -165,6 +196,30 @@ export async function on(name, iso, fn) {
 	return fn();
 }
 
+/** Sign out, then in to an account, through auth.js: resolves once its sync is done and the page would reload. */
+export async function signInAs(userId) {
+	account.deleted = false;
+	authChanged('SIGNED_OUT', null);
+	useToken(userId);
+	const reload = new Promise((resolve) => { window.location.reload = resolve; });
+	authChanged('SIGNED_IN', session);
+	mock.timers.tick(1);
+	await reload;
+}
+
+/** Another tab went straight from one account to this one: this tab hears of it, and does not sync. */
+export async function switchedElsewhere(userId) {
+	useToken(userId);
+	authChanged('SIGNED_IN', session);
+	mock.timers.tick(1);
+	await new Promise((resolve) => setImmediate(resolve));
+}
+
+/** Another tab signed in to this account, and this tab has not heard yet. */
+export function useToken(userId) {
+	session = { user: { id: userId } };
+}
+
 export function deleteCloudAccount() {
 	account.deleted = true;
 	for (const t of Object.values(tables)) t.clear();
@@ -180,6 +235,7 @@ export function reset() {
 	failCardsOnce.clear();
 	beforeCardWrite.clear();
 	missingRpcs.clear();
+	afterPrismsRead.fn = null;
 	active = stores.A;
 }
 

@@ -5,7 +5,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, deleteCloudAccount, account } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, afterPrismsRead, deleteCloudAccount, account, signInAs, switchedElsewhere, useToken } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -1470,4 +1470,238 @@ test('an empty PRISM survives an account deletion; a later placeholder is still 
   await on('A', T(2), async () => S.savePrism(P.createPrism('Placeholder')));
   await on('A', T(3), load);
   await on('A', T(3), async () => assert.deepEqual(Object.values(S.getAllPrisms()).map(p => p.name), ['Commander night']));
+});
+
+// #579: a different account signs in on a browser that already holds PRISMs.
+const names = () => S.getAllPrisms().map((p) => p.name).sort();
+const owner = (id) => cloudRow(id)?.user_id;
+
+// The active device holds `name` (a deck, a card), synced to the signed-in account.
+async function syncedPrism(name) {
+	const p = P.createPrism(name);
+	S.savePrism(p);
+	S.setCurrentPrism(p.id);
+	addDeck('D', [card('Sol Ring')]);
+	await sync();
+	return p.id;
+}
+
+test('an account deleted on A: a new account on B keeps B\'s PRISMs and uploads them', async () => {
+	reset();
+	const id = await on('A', T(0), async () => {
+		await signInAs('u1');
+		return syncedPrism('Keep me');
+	});
+	await on('B', T(1), load);
+	await on('A', T(2), async () => {
+		deleteCloudAccount();
+		S.forgetSyncHistory();
+	});
+	await on('B', T(3), async () => {
+		await signInAs('u2');
+		assert.deepEqual(names(), ['Keep me']);
+		assert.deepEqual(cardNames(deck(prism(), 'D')), ['Sol Ring']);
+	});
+	assert.equal(owner(id), 'u2');
+	assert.equal(cloudRow(id).decks[0].deck_cards.length, 1);
+});
+
+test('switching accounts: every PRISM stays, one of a live account on this device only, and switching back merges', async () => {
+	reset();
+	const [mine, edited, empty] = await on('A', T(0), async () => {
+		await signInAs('u1');
+		const ids = [await syncedPrism('Unchanged'), await syncedPrism('Edited')];
+		const p = P.createPrism('Empty');
+		S.savePrism(p);
+		return [...ids, p.id];
+	});
+	// Another device keeps using the first account.
+	await on('B', T(1), load);
+
+	const theirs = await on('A', T(2), async () => {
+		await signInAs('u2');
+		assert.deepEqual(names(), ['Edited', 'Empty', 'Unchanged']);
+		for (const id of [mine, edited]) {
+			assert.equal(S.isOtherAccountPrism(id), true, 'the notice names the other account');
+			assert.equal(S.getLastCloudSyncDate(id), null, 'no baseline for a refused upload');
+		}
+		assert.equal(S.isOtherAccountPrism(empty), false);
+		assert.equal(owner(empty), 'u2', 'a PRISM no account has goes to this one');
+		S.setCurrentPrism(edited);
+		addDeck('Added under u2', [card('Forest')]);
+		await sync();
+		return syncedPrism('Theirs');
+	});
+	assert.equal(owner(theirs), 'u2');
+	assert.deepEqual([mine, edited].map(owner), ['u1', 'u1']);
+	assert.equal(cloudRow(edited).decks.length, 1, "u2 cannot write to u1's PRISM");
+
+	await on('A', T(3), async () => {
+		await signInAs('u1');
+		assert.deepEqual(names(), ['Edited', 'Empty', 'Theirs', 'Unchanged']);
+		assert.deepEqual(S.getPrism(edited).decks.map((d) => d.name).sort(), ['Added under u2', 'D']);
+		assert.equal(S.getPrism(mine).decks.length, 1);
+		assert.equal(S.isOtherAccountPrism(theirs), true);
+		assert.equal(S.isOtherAccountPrism(edited), false, 'back in its own account, it syncs');
+	});
+	assert.equal(cloudRow(edited).decks.length, 2, 'the edit made under u2 syncs once u1 is back');
+	await on('B', T(4), async () => {
+		await load();
+		assert.deepEqual(names(), ['Edited', 'Unchanged']);
+	});
+});
+
+test('signing out and back in to the same account keeps its history, so a delete made on B is not undone', async () => {
+	for (const recorded of [true, false]) {
+		reset();
+		await on('A', T(0), async () => {
+			await signInAs('u1');
+			await syncedPrism('Gone');
+			await syncedPrism('Stays');
+			if (recorded) return;
+			// A browser from before the account was recorded: its history is this account's.
+			const data = JSON.parse(localStorage.getItem('prism_data'));
+			delete data.syncState.accountId;
+			localStorage.setItem('prism_data', JSON.stringify(data));
+		});
+		await on('B', T(1), async () => {
+			await load();
+			S.deletePrism(S.getAllPrisms().find((p) => p.name === 'Gone').id);
+			await flush();
+		});
+		await on('A', T(2), async () => {
+			await signInAs('u1');
+			assert.deepEqual(names(), ['Stays']);
+			await signInAs('u2');
+			assert.deepEqual(names(), ['Stays'], 'the account was recorded, so a different one starts over');
+			assert.equal(S.isOtherAccountPrism(S.getAllPrisms()[0].id), true);
+		});
+	}
+});
+
+// The first account's PRISM and the second's, both on A, the first signed in.
+async function twoAccountsOnA() {
+	reset();
+	return on('A', T(0), async () => {
+		await signInAs('u2');
+		const theirs = await syncedPrism('Theirs');
+		await signInAs('u1');
+		return { theirs, mine: await syncedPrism('Mine') };
+	});
+}
+
+// The other tab signs in as u2 and syncs; this one has not heard yet.
+async function otherTabSignsInAsU2() {
+	await signInAs('u2');
+	const stored = localStorage.getItem('prism_data');
+	await signInAs('u1');
+	localStorage.setItem('prism_data', stored);
+	useToken('u2');
+}
+
+for (const [where, switchAccount] of [['this tab', () => signInAs('u2')], ['another tab', otherTabSignsInAsU2]]) {
+	test(`a sync still reading when ${where} switches accounts drops nothing and records nothing`, async () => {
+		for (const start of [load, sync]) {
+			const { mine, theirs } = await twoAccountsOnA();
+			await on('A', T(1), async () => {
+				afterPrismsRead.fn = switchAccount;
+				await start();
+				assert.deepEqual(names(), ['Mine', 'Theirs']);
+				assert.equal(S.getLastCloudSyncDate(mine), null, "u1's PRISM has a baseline in u2's history");
+				assert.ok(S.getLastCloudSyncDate(theirs));
+			});
+			await on('A', T(2), async () => {
+				await signInAs('u2');
+				assert.deepEqual(names(), ['Mine', 'Theirs']);
+			});
+			assert.deepEqual([mine, theirs].map(owner), ['u1', 'u2']);
+		}
+	});
+
+	test(`a sync still uploading when ${where} switches accounts drops nothing and records nothing`, async () => {
+		for (const start of [load, sync]) {
+			const { mine } = await twoAccountsOnA();
+			await on('A', T(1), async () => {
+				editCards('D', [card('Forest')]);
+				beforeCardWrite.set(deck(prism(), 'D').id, switchAccount);
+				await start();
+				assert.equal(S.getLastCloudSyncDate(mine), null, "u1's PRISM has a baseline in u2's history");
+			});
+			await on('A', T(2), async () => {
+				await signInAs('u2');
+				assert.deepEqual(names(), ['Mine', 'Theirs']);
+			});
+		}
+	});
+}
+
+test("a sync cut off by a switch leaves the rest for its own account, with no baseline for them", async () => {
+	for (const start of [load, sync]) for (const during of ['read', 'upload']) {
+		reset();
+		await on('A', T(0), async () => {
+			await signInAs('u1');
+			for (const name of ['New 1', 'New 2']) {
+				const p = P.createPrism(name);
+				S.savePrism(p);
+				S.setCurrentPrism(p.id);
+				addDeck('D', [card('Sol Ring')]);
+			}
+			const toU2 = () => switchedElsewhere('u2');
+			if (during === 'read') afterPrismsRead.fn = toU2;
+			else for (const p of S.getAllPrisms()) beforeCardWrite.set(deck(p, 'D').id, toU2);
+			await start();
+			beforeCardWrite.clear();
+			for (const p of S.getAllPrisms()) assert.notEqual(owner(p.id), 'u2', `${p.name} went up as u2`);
+			await signInAs('u1');
+			assert.deepEqual(names(), ['New 1', 'New 2']);
+			for (const p of S.getAllPrisms()) assert.equal(owner(p.id), 'u1');
+		});
+	}
+});
+
+test("an empty cloud read with another account's token drops nothing", async () => {
+	await twoAccountsOnA();
+	await on('A', T(1), async () => {
+		useToken('u3');
+		await load();
+		assert.deepEqual(names(), ['Mine', 'Theirs']);
+		useToken('u1');
+		await load();
+		assert.deepEqual(names(), ['Mine', 'Theirs']);
+	});
+});
+
+test('a PRISM and a deck another tab syncs while this one is still reading are not taken for deleted', async () => {
+	for (const start of [load, sync]) {
+		reset();
+		await on('A', T(0), async () => {
+			await signInAs('u1');
+			const shared = await syncedPrism('Shared');
+			afterPrismsRead.fn = async () => {
+				addDeck('E', [card('Forest')]);
+				await sync();
+				await syncedPrism('New');
+				S.setCurrentPrism(shared);
+			};
+			await start();
+			assert.deepEqual(names(), ['New', 'Shared']);
+			assert.deepEqual(S.getPrism(shared).decks.map((d) => d.name).sort(), ['D', 'E']);
+			assert.deepEqual(cloudRow(shared).decks.map((d) => d.name).sort(), ['D', 'E']);
+		});
+	}
+});
+
+test('two tabs signing in to a new account together both keep every PRISM', async () => {
+	reset();
+	await on('A', T(0), async () => {
+		await signInAs('u1');
+		await syncedPrism('One');
+		await syncedPrism('Two');
+		deleteCloudAccount();
+		// The first tab reads u2's empty cloud, then the second tab's whole sync runs.
+		afterPrismsRead.fn = load;
+		await signInAs('u2');
+		assert.deepEqual(names(), ['One', 'Two']);
+		for (const p of S.getAllPrisms()) assert.equal(owner(p.id), 'u2');
+	});
 });
