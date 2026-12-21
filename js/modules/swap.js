@@ -7,7 +7,7 @@
 
 import { processCards, unsplitGroup } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
-import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
+import { isCardDone, markSingleBatchDone, clonePrism, isRemovedCardRow } from "../core/utils.js";
 import { POOL_MARK_COLOR, poolMarkKey, poolNameKey, isPoolTickOf } from "./pool-mark.js";
 import { PROXY_MARK_COLOR, proxyMarkKey, proxyMarksPainted, isProxyTickOf, proxyTickName } from "./proxy-mark.js";
 import { proxyCopies } from "./proxies.js";
@@ -63,6 +63,7 @@ export function trackRemovedCard(prism, row) {
       // A proxy mark a Sleeve swap moved stays on that sleeve (#549).
       if (old.sleeveNowHolds && !row.sleeveNowHolds) row.sleeveNowHolds = old.sleeveNowHolds;
       if (old.generation) row.generation = old.generation;
+      if (old.markType && !row.markType) row.markType = old.markType; // the same row, still that mark (#566)
     }
     list.splice(idx, 1);
   }
@@ -86,6 +87,57 @@ export const openRemovals = (prism) => (prism?.removedCards || []).filter((rc) =
 // other copy, while clearedQuantity only goes up.
 export function closeRemoval(row) {
   row.clearedQuantity = (row.clearedQuantity || 0) + removalOpenCopies(row);
+}
+
+// The mark a row records, as card + kind + slot + color. Not the side: a
+// variant's stripe and a standalone deck's on one slot are the same paint. A
+// dot shares its group stripe's slot, and often its color, so kind matters.
+const neededKey = (cardName, kind, position, color) =>
+  `${normalizeCardName(cardName)}|${kind}|${position}|${String(color).toUpperCase()}`;
+function rowNeededKey(row) {
+  // An Unsplit row from before markType was recorded: dot or stripe, no way to tell.
+  if (row.stillInDeck && !row.splitGroup && !row.markType) return null;
+  const kind = row.markType || (row.splitGroup?.splitStyle === 'dots' ? 'dot' : 'stripe');
+  return neededKey(row.cardName, kind, row.stripePosition, row.deckColor);
+}
+
+// How many copies of a row's card need that row's mark on the decks as they are now.
+function copiesNeeding(prism) {
+  const needed = new Map();
+  for (const card of processCards(prism)) {
+    for (const batch of card.batches) {
+      for (const s of batch.stripes) {
+        if (s.markType === 'membership') continue;
+        const key = neededKey(card.name, s.markType || 'stripe', s.position, s.color);
+        needed.set(key, (needed.get(key) || 0) + batch.copyCount);
+      }
+    }
+  }
+  return (row) => needed.get(rowNeededKey(row)) || 0;
+}
+
+/**
+ * #566: open rows whose mark a current deck needs on that card, whichever deck
+ * the row came from: a mark in use is not one to wipe. Copies that need it
+ * leave the row (newQuantity), and a row with none left closes. A save, a sync
+ * merge and opening a PRISM all run it, so no path has to. Pool and proxy mark
+ * rows have no slot, so none matches. Changes the rows in place; returns those
+ * it changed.
+ */
+export function closeNeededRemovals(prism, now = new Date().toISOString()) {
+  const rows = (prism.removedCards || []).filter((rc) => isRemovedCardRow(rc) && removalOpenCopies(rc) > 0);
+  if (!rows.length) return [];
+  const needing = copiesNeeding(prism);
+  return rows.filter((rc) => {
+    const needed = Math.min(needing(rc), rc.previousQuantity ?? 1);
+    if (needed <= (rc.newQuantity ?? 0)) return false;
+    if (removalOpenCopies({ ...rc, newQuantity: needed }) === 0) closeRemoval(rc);
+    else {
+      rc.newQuantity = needed;
+      rc.removedAt = stampPast(now, rc.removedAt);
+    }
+    return true;
+  });
 }
 
 // Carry each card's Separate sleeve id (#309) from a deck's old rows onto its
@@ -245,6 +297,7 @@ export function trackStaleMarks(prism, before, now) {
         newQuantity: needed,
         isCommander: !!deckCard.isCommander,
         stillInDeck: true,
+        markType: mark.markType, // Unsplit leaves no splitGroup to tell a dot by (#566)
         ...(left && existing.generation && { generation: existing.generation }),
       });
     }
@@ -447,23 +500,26 @@ export function markTallies(prism) {
 // and valid again (#307). A full return closes the row (#501); a partial one
 // (#511) raises newQuantity to the copies back, so the returned copies go in
 // stale sleeves, as Sleeve reuse counts them. Returns copies of the rows with
-// `returnedCopies`, for unmarkCardsWithNewStripes and the Swap summary.
+// `returnedCopies`, for unmarkCardsWithNewStripes and the Swap summary. Copies
+// back that don't need the mark (every variant runs the card now) leave the
+// row open (#566), so call it once every deck has its new cards.
 export function clearReturnedRemovals(prism, deck, now = new Date().toISOString()) {
-  const quantities = new Map(markingCards(deck.cards).map((c) => [normalizeCardName(c.name), c.quantity]));
+  const openRows = openRemovals(prism).filter((rc) => rc.deckId === deck.id);
+  if (!openRows.length) return [];
+  const needing = copiesNeeding(prism);
   const position = getRemovalStripePosition(prism, deck);
   const cleared = [];
   // A closed row (#501) has nothing left to close: a Clear took its mark off,
   // or the card already came back. Leaving again opens a new generation.
-  for (const rc of openRemovals(prism)) {
-    const quantity = quantities.get(normalizeCardName(rc.cardName));
+  for (const rc of openRows) {
+    const quantity = needing(rc);
     // An open row with copies cleared (#376, a Sleeve reuse or a Clear merged
-    // in from another device) no longer has its mark on every copy; the
-    // quantity auto-clear takes it instead. So does a row whose card's
+    // in from another device) no longer has its mark on every copy; so
+    // closeNeededRemovals takes it instead. So does a row whose card's
     // sleeve a Sleeve swap gave to another card (#401).
     // A stillInDeck row (#423) never left, nor did a Pool mark (#548): trackStaleMarks
     // and trackStalePoolMarks close them.
-    const back = rc.deckId === deck.id
-      && !rc.stillInDeck
+    const back = !rc.stillInDeck
       && !rc.poolMark
       && !rc.clearedQuantity
       && !rc.sleeveSwappedQuantity
@@ -672,7 +728,9 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
         isCommander: false, // a commander throws above
       });
     }
-    if (!sleeveBatch) returned.push(...clearReturnedRemovals(next, deck, now));
+  }
+  if (!sleeveBatch) {
+    for (const deck of next.decks.filter((d) => deckIds.includes(d.id))) returned.push(...clearReturnedRemovals(next, deck, now));
   }
   // The outgoing card's open rows rebuild its old sleeves in Sleeve reuse, but
   // this swap wrote none: they record the copies whose sleeve the incoming
@@ -682,6 +740,18 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
       if (sameName(row.cardName, outgoing) && removalOpenCopies(row) > 0) {
         row.sleeveSwappedQuantity = (row.sleeveSwappedQuantity || 0) + copies;
       }
+    }
+    // The incoming card's open rows are marks on its old sleeves. The copies
+    // coming in sit in sleeves painted already, so an open row for a mark they
+    // use counts them as painted and needed: the old sleeve stays listed (#566).
+    const neededBefore = copiesNeeding(prism);
+    const neededAfter = copiesNeeding(next);
+    for (const row of openRemovals(next).filter((rc) => sameName(rc.cardName, incoming))) {
+      const gained = neededAfter(row) - neededBefore(row);
+      if (gained <= 0) continue;
+      row.previousQuantity = (row.previousQuantity ?? 1) + gained;
+      row.newQuantity = (row.newQuantity ?? 0) + gained;
+      row.removedAt = stampPast(now, row.removedAt);
     }
   }
   next.updatedAt = now;

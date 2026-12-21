@@ -32,11 +32,11 @@ globalThis.fetch = async () => new Response('{}', { status: 500 });
 
 const { createPrism, createDeck, createSplitGroup, processCards } = await import('../js/modules/processor.js');
 const { isCardDone } = await import('../js/core/utils.js');
-const { applySwap, openRemovals, removalOpenCopies } = await import('../js/modules/swap.js');
+const { applySwap, openRemovals, removalOpenCopies, closeNeededRemovals } = await import('../js/modules/swap.js');
 const { planSleeveReuse } = await import('../js/modules/sleeve-reuse.js');
 const { mergeRemovedCards } = await import('../js/modules/storage.js');
 const { state } = await import('../js/core/state.js');
-const { autoClearRemovedCards, handleEditClick, handleEditConfirm, handleDeleteConfirm, handleUnsplit } = await import('../js/features/deck-list.js');
+const { handleEditClick, handleEditConfirm, handleDeleteConfirm, handleUnsplit } = await import('../js/features/deck-list.js');
 state.elements = new Proxy({}, { get: (t, k) => (t[k] ??= fakeElement()) });
 
 const card = (name, quantity = 1) => ({ name, quantity, isCommander: false, isBasicLand: false });
@@ -54,6 +54,9 @@ function group(variantCards, splitStyle = 'stripes') {
 	prism.splitGroups.push(g);
 	return prism;
 }
+// A save of `deck`, in the PRISM as it saves: how many rows close.
+const autoClear = (deck) => closeNeededRemovals({ ...state.currentPrism, decks: [...state.currentPrism.decks.filter((d) => d.id !== deck.id), deck] })
+	.filter((r) => removalOpenCopies(r) === 0).length;
 const swap = (prism, outgoing, incoming, deckIds) => applySwap(prism, { outgoing, incoming, deckIds }).prism;
 
 test('stripes: a gained variant lists the stale child stripes as stillInDeck rows; the card stays Done', () => {
@@ -134,7 +137,7 @@ test('a stillInDeck row survives a later edit of the same deck', () => {
 	const edited = swap(shared, 'Opt', 'Island', ['G1']); // runs clearReturnedRemovals on G1
 	assert.deepEqual(solRows(edited).map((r) => r.deckId), ['G1', 'G2']);
 	state.currentPrism = edited;
-	assert.equal(autoClearRemovedCards(edited.decks[0]), 0);
+	assert.equal(autoClear(edited.decks[0]), 0);
 	assert.equal(solRows(state.currentPrism).length, 2);
 });
 
@@ -229,7 +232,7 @@ test('#545: saving another deck that runs the card keeps the open row', () => {
 	const cut = swap(twoDecks(), 'Sol Ring', 'Opt', ['A']);
 	assert.deepEqual(solRows(cut).map((r) => r.deckId), ['A']);
 	state.currentPrism = cut;
-	assert.equal(autoClearRemovedCards(cut.decks.find((d) => d.id === 'B')), 0);
+	assert.equal(autoClear(cut.decks.find((d) => d.id === 'B')), 0);
 	assert.deepEqual(solRows(state.currentPrism).map((r) => r.deckId), ['A']);
 });
 
@@ -238,10 +241,10 @@ test('#545: a new deck at another slot keeps a deleted deck\'s open row; one at 
 	cut.decks = cut.decks.filter((d) => d.id !== 'A'); // A deleted, its row still open
 	state.currentPrism = cut;
 	const elsewhere = createDeck({ id: 'C', name: 'C', bracket: 3, color: '#000003', stripePosition: 3, cards: [card('Sol Ring')] });
-	assert.equal(autoClearRemovedCards(elsewhere), 0);
+	assert.equal(autoClear(elsewhere), 0);
 	assert.equal(solRows(state.currentPrism).length, 1);
 	const samePlace = createDeck({ id: 'D', name: 'D', bracket: 3, color: '#000001', stripePosition: 1, cards: [card('Sol Ring')] });
-	assert.equal(autoClearRemovedCards(samePlace), 1);
+	assert.equal(autoClear(samePlace), 1);
 	assert.equal(solRows(state.currentPrism).length, 0);
 });
 
@@ -250,7 +253,7 @@ test('#545: the saved deck\'s own row with copies cleared still closes once the 
 	Object.assign(solRows(cut)[0], { previousQuantity: 2, clearedQuantity: 1 }); // 1 of 2 copies cleared: clearReturnedRemovals skips it
 	state.currentPrism = cut;
 	const back = { ...cut.decks.find((d) => d.id === 'A'), cards: [card('Sol Ring', 2)] };
-	assert.equal(autoClearRemovedCards(back), 1);
+	assert.equal(autoClear(back), 1);
 	assert.equal(solRows(state.currentPrism).length, 0);
 });
 

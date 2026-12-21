@@ -27,11 +27,10 @@ import {
 } from "../modules/processor.js";
 import { savePrism } from "../modules/storage.js";
 import { canonicalizeCards } from "../modules/scryfall.js";
-import { trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
+import { closeNeededRemovals, removalOpenCopies, trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
 import {
   getMarkTallies,
   unmarkCardsWithNewStripes,
-  autoClearRemovedCards,
   handleEditConfirm,
 } from "./deck-list.js";
 import { resetFileInput, cancelDeckUrlImport, hideImportMessages } from "./deck-import.js";
@@ -529,7 +528,7 @@ export async function handleDeckSubmit(e) {
     const unmarkedCount = unmarkedKeys.length;
 
     // Auto-clear any removed cards that are now back
-    const autoClearedCount = autoClearRemovedCards(deck);
+    const autoClearedCount = closeNeededRemovals(state.currentPrism).filter((r) => removalOpenCopies(r) === 0).length;
     // A deck only adds copies: a stale Pool mark may be needed again, a ticked one on more copies (#548)
     trackStalePoolMarks(state.currentPrism, beforeCards);
     trackStaleProxyMarks(state.currentPrism); // copies back may close a proxy mark row (#549)

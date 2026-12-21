@@ -5,7 +5,7 @@
 import { state } from "../core/state.js";
 import { showError, showSuccess } from "../core/notifications.js";
 import { escapeHtml, debugLog, markSingleBatchDone, clickItemsOnKeyboardSelect } from "../core/utils.js";
-import { parseDecklist, validateDecklist, cardsToDecklistText, normalizeCardName, markingCards, cardRowKey } from "../modules/parser.js";
+import { parseDecklist, validateDecklist, cardsToDecklistText, markingCards, cardRowKey } from "../modules/parser.js";
 import {
   processCards,
   commanderNames,
@@ -29,6 +29,7 @@ import {
   markTallies,
   unmarkCardsWithNewStripes as unmarkCardsWithNewStripesIn,
   clearReturnedRemovals,
+  closeNeededRemovals,
   removalMark,
   trackStaleMarks,
   trackStalePoolMarks,
@@ -38,10 +39,8 @@ import {
   keepSeparateSleeves,
   openRemovals,
   removalOpenCopies,
-  closeRemoval,
   clearRemoval,
   removalKey,
-  getRemovalStripePosition,
 } from "../modules/swap.js";
 import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
 import { startListEdit, finishListEdit } from "../modules/list-edits.js";
@@ -97,42 +96,6 @@ function cardListChanged(oldCards, newCards) {
 
 export function unmarkCardsWithNewStripes(before, stillPainted) {
   return unmarkCardsWithNewStripesIn(state.currentPrism, before, stillPainted);
-}
-
-// Closes open rows of the saved deck whose card is back (#545: never another
-// deck's), plus rows of a deleted deck whose slot and color this deck now paints.
-export function autoClearRemovedCards(deck) {
-  const prism = state.currentPrism;
-  const newCards = deck?.cards;
-  if (!prism?.removedCards?.length || !newCards?.length) return 0;
-  const liveIds = new Set(prism.decks.map((d) => d.id));
-  const position = getRemovalStripePosition(prism, deck);
-  const ownsRow = (rc) => rc.deckId === deck.id
-    || (!liveIds.has(rc.deckId) && rc.stripePosition === position && rc.deckColor === deck.color);
-
-  // normalizeCardName (not bare toLowerCase) so printing suffixes, back faces
-  // and stray whitespace match the same way processCards dedups cards.
-  const newByName = new Map(
-    markingCards(newCards).map((c) => [normalizeCardName(c.name), c]),
-  );
-
-  let cleared = 0;
-  for (const rc of openRemovals(prism)) {
-    if (!ownsRow(rc)) continue;
-    const newCard = newByName.get(normalizeCardName(rc.cardName));
-    if (!newCard) continue; // still absent — keep the row
-    // Never left (#423) or a group's parent stripe (#509): trackStaleMarks closes it;
-    // a Pool mark (#548) or proxy mark (#549): trackStalePoolMarks, trackStaleProxyMarks
-    if (rc.stillInDeck || rc.parentStripe || rc.poolMark || rc.proxyMark) continue;
-    // Quantity-decrease rows (#151) only clear once the quantity is fully
-    // restored — otherwise the very save that created the row would clear it.
-    // Legacy rows without quantity fields keep the present-in-list rule.
-    if (rc.previousQuantity != null && (newCard.quantity || 1) < rc.previousQuantity) continue;
-    closeRemoval(rc); // close, never drop (#501)
-    cleared++;
-  }
-
-  return cleared;
 }
 
 // ============================================================================
@@ -431,13 +394,12 @@ export async function handleEditConfirm() {
   if (cardsChanged) deck.cardsUpdatedAt = now;
 
   // A card back in this deck whose stale mark is still on the sleeve keeps
-  // its done state (#307); the auto-clear takes this deck's rest.
+  // its done state (#307); closeNeededRemovals takes the rest.
   const stillPainted = clearReturnedRemovals(state.currentPrism, deck, now);
-  // A partial return (#511) keeps its row open: not cleared.
-  const autoClearedCount = stillPainted.filter((r) => removalOpenCopies(r) === 0).length
-    + autoClearRemovedCards(deck);
-
   const stalePainted = trackStaleMarks(state.currentPrism, beforeCards, now);
+  // A partial return (#511) keeps its row open: not cleared.
+  const autoClearedCount = [...stillPainted, ...closeNeededRemovals(state.currentPrism, now)]
+    .filter((r) => removalOpenCopies(r) === 0).length;
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
   const unmarkedCount = unmarkedKeys.length;
 
@@ -659,6 +621,7 @@ export function handleSwitchPrism(prismId) {
   for (const deck of state.currentPrism.decks || []) {
     if (applyCommanderFallback(deck, deck.commander)) normalized = true;
   }
+  if (closeNeededRemovals(state.currentPrism).length) normalized = true; // stuck entries (#566)
   if (normalized) savePrism(state.currentPrism);
 
   resetDeckForm();

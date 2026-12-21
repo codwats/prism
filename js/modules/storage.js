@@ -4,7 +4,7 @@
  */
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
-import { removalKey, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
+import { removalKey, unsplitWithRemovals, clearReturnedRemovals, closeNeededRemovals, trackStaleProxyMarks } from './swap.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
@@ -817,7 +817,11 @@ function repairMergedStructure(prism, sides) {
     ].reduce(stampAfter, new Date().toISOString());
     next = unsplitWithRemovals(next, group.id, processCards(asPainted(next, sides, group.id)), now);
   }
-  return clearRestoredDeckRemovals(separateSharedSlots(next), sides);
+  next = clearRestoredDeckRemovals(separateSharedSlots(next), sides);
+  if (!next.removedCards?.length) return next;
+  next = withOwnRemovalRows(next);
+  closeNeededRemovals(next); // a row from one side, a deck that needs its mark from the other (#566)
+  return next;
 }
 
 // A variant edited on one side after the other side unsplit or deleted its
@@ -1805,6 +1809,7 @@ export function savePrism(prism) {
   const readAs = prism[READ_AS];
   const base = previousPrism && readAs && readAs.raw !== raw ? readAs.base() : null;
   const nextPrism = base && !same(base, previousPrism) ? rebasePrism(base, prism, previousPrism) : prism;
+  closeNeededRemovals(nextPrism); // #566
   recordLocalPrismChanges(storage, previousPrism, nextPrism);
   storage.prisms[prism.id] = nextPrism;
   pruneSyncState(storage);
