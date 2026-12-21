@@ -77,8 +77,22 @@ function save(history) {
 export function shrinkDeckHistory() {
   const history = load();
   const before = JSON.stringify(history).length;
-  save(newestWithin(history, before / 2));
+  try {
+    save(newestWithin(history, before / 2));
+  } catch (error) {
+    console.error('Deck history could not be read, so all of it gave way:', error);
+    localStorage.removeItem(KEY);
+  }
   return JSON.stringify(load()).length < before;
+}
+
+// The save, sync or page load that records history goes on without it.
+function neverThrows(record) {
+  try {
+    record();
+  } catch (error) {
+    console.error('Deck history was not updated:', error);
+  }
 }
 
 /** One PRISM's history: { [deckId]: entries, newest first }. */
@@ -121,9 +135,11 @@ function mergeSources(deckIds, ...sources) {
  * there goes.
  */
 export function updateDeckHistory(prisms, incoming = {}) {
-  const stored = load();
-  save(Object.fromEntries(Object.entries(prisms)
-    .map(([id, prism]) => [id, mergeSources((prism.decks || []).map((deck) => deck.id), stored[id], incoming[id])])));
+  neverThrows(() => {
+    const stored = load();
+    save(Object.fromEntries(Object.entries(prisms)
+      .map(([id, prism]) => [id, mergeSources((prism.decks || []).map((deck) => deck.id), stored[id], incoming[id])])));
+  });
 }
 
 /**
@@ -133,23 +149,25 @@ export function updateDeckHistory(prisms, incoming = {}) {
  * @param {'edit'|'import'|'swap'} kind - what the save was, for decks that were there
  */
 export function recordDeckHistory(prisms, prism, decksBefore, kind) {
-  const before = new Map(decksBefore.map((deck) => [deck.id, deck]));
-  const incoming = prism[HISTORY] || {};
-  let stored = prism[HISTORY] && prismHistory(prism.id);
-  delete prism[HISTORY];
-  for (const deck of prism.decks || []) {
-    const old = before.get(deck.id);
-    before.delete(deck.id);
-    if (old && sameRows(old.cards, deck.cards)) continue;
-    const changes = old ? cardChanges(old.cards, deck.cards) : [];
-    if (old ? !changes.length : incoming[deck.id]) continue;
-    stored ??= prismHistory(prism.id);
-    // After the deck's newest entry, so another device's fast clock can't reorder them (#502).
-    const after = Date.parse(stored[deck.id]?.[0]?.at) + 1 || 0;
-    const at = new Date(Math.max(Date.now(), after)).toISOString();
-    incoming[deck.id] = [...(incoming[deck.id] || []), { id: generateId(), at, kind: old ? kind : 'added', changes }];
-  }
-  if (before.size || stored) updateDeckHistory(prisms, { [prism.id]: incoming });
+  neverThrows(() => {
+    const before = new Map(decksBefore.map((deck) => [deck.id, deck]));
+    const incoming = prism[HISTORY] || {};
+    let stored = prism[HISTORY] && prismHistory(prism.id);
+    delete prism[HISTORY];
+    for (const deck of prism.decks || []) {
+      const old = before.get(deck.id);
+      before.delete(deck.id);
+      if (old && sameRows(old.cards, deck.cards)) continue;
+      const changes = old ? cardChanges(old.cards, deck.cards) : [];
+      if (old ? !changes.length : incoming[deck.id]) continue;
+      stored ??= prismHistory(prism.id);
+      // After the deck's newest entry, so another device's fast clock can't reorder them (#502).
+      const after = Date.parse(stored[deck.id]?.[0]?.at) + 1 || 0;
+      const at = new Date(Math.max(Date.now(), after)).toISOString();
+      incoming[deck.id] = [...(incoming[deck.id] || []), { id: generateId(), at, kind: old ? kind : 'added', changes }];
+    }
+    if (before.size || stored) updateDeckHistory(prisms, { [prism.id]: incoming });
+  });
 }
 
 /**
