@@ -18,4 +18,6 @@ export const state = {
   // URL a URL import just filled the add / edit form from; the save writes it to deck.sourceUrl (#377)
   addSourceUrl: null,
   editSourceUrl: null,
+  // A URL import or file upload replaced the list in the edit form: deck history says Import (#495)
+  editImported: false,
 };

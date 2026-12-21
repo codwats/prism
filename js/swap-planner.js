@@ -394,7 +394,7 @@ function confirmSwap() {
     return;
   }
   const { scope: chosen, result } = swap;
-  savePrism(result.prism);
+  savePrism(result.prism, 'swap');
 
   const { outgoing, incoming, decks } = dialogState;
   const deckNames = listFormat.format(chosen.deckIds.map((id) => decks.get(id).name));
@@ -619,7 +619,7 @@ function confirmQueue() {
     showError(err.message);
     return;
   }
-  savePrism(result.prism);
+  savePrism(result.prism, 'swap');
 
   const deck = result.prism.decks.find((d) => d.id === queueState.deckId);
   $('queue-result-summary').textContent = `Applied ${plural(result.steps.length, 'Planned swap')} to ${deck.name}. PRISM only changes its own decklist, so copy the changes to Moxfield or Archidekt too.`;

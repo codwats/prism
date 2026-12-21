@@ -7,6 +7,7 @@ import { processCards, getColorName, formatSlotLabel, commanderNames, isConstruc
 import { stripeNumberLabel, countVisibleMarks, STRIPE_SPARSE_MAX, escapeHtml, isCardDone } from '../core/utils.js';
 import { getPreferences, getStripeNumbersMode } from './storage.js';
 import { proxyCopies } from './proxies.js';
+import { prismHistory } from './deck-history.js';
 import { POOL_MARK_COLOR, POOL_MARK_TEXT } from './pool-mark.js';
 import { marksWithHoles, paintsProxyMarks, proxyMarkText, PROXY_MARK_COLOR } from './proxy-mark.js';
 
@@ -134,6 +135,7 @@ export function exportToCSV(prism) {
  */
 export function exportToJSON(prism) {
   const processedCards = processCards(prism);
+  const history = prismHistory(prism.id);
   
   const exportData = {
     prism: {
@@ -170,6 +172,7 @@ export function exportToJSON(prism) {
         splitGroupId: deck.splitGroupId || null,
         cardCount: deck.cards.length,
         cards: deck.cards, // Include full cards for re-import
+        history: history[deck.id] || [],
         createdAt: deck.createdAt,
         updatedAt: deck.updatedAt,
         cardsUpdatedAt: deck.cardsUpdatedAt,

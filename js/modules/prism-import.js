@@ -8,6 +8,7 @@ import { createPrism, createDeck, applyCommanderFallback, generateId } from './p
 import { clampHex, isObject, isRemovedCardRow } from '../core/utils.js';
 import { cardRowKey } from './parser.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
+import { HISTORY, cleanHistory } from './deck-history.js';
 
 /**
  * Validate and construct a PRISM object from parsed backup JSON.
@@ -99,6 +100,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
     return [...byName.values()];
   };
 
+  newPrism[HISTORY] = {}; // savePrism stores it (#495)
   for (const deck of decks) {
     const deckCards = normalizeCards(deck.cards);
     const newDeck = createDeck({
@@ -117,6 +119,8 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
     // Backup flags win; a pre-#147 backup's commander scalar is the fallback
     applyCommanderFallback(newDeck, deck.commander);
     newPrism.decks.push(newDeck);
+    const history = cleanHistory(deck.history);
+    if (history.length) newPrism[HISTORY][newDeck.id] = history;
   }
 
   // Batch keys embed sorted participant deck ids (processCards); follow replaced ids and re-sort.

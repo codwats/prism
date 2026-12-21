@@ -12,6 +12,7 @@ import { isEntitled } from './billing.js';
 import { showToast } from '../core/notifications.js';
 import { debugLog, clampHex, isObject, isRemovedCardRow } from '../core/utils.js';
 import { PRISM_SELECT } from './prism-select.js';
+import { cleanHistory, recordDeckHistory, updateDeckHistory, shrinkDeckHistory, historyToSync } from './deck-history.js';
 
 const STORAGE_KEY = 'prism_data';
 const CURRENT_VERSION = 2;
@@ -84,11 +85,15 @@ export function loadStorage(raw = readRawStorage()) {
  */
 export function saveStorage(data) {
   const raw = JSON.stringify(data);
-  try {
-    localStorage.setItem(STORAGE_KEY, raw);
-  } catch (error) {
-    console.error('Error saving PRISM data:', error);
-    throw new Error('Failed to save data. LocalStorage may be full.');
+  for (;;) {
+    try {
+      localStorage.setItem(STORAGE_KEY, raw);
+      break;
+    } catch (error) {
+      if (shrinkDeckHistory()) continue; // full: deck history gives way first (#495)
+      console.error('Error saving PRISM data:', error);
+      throw new Error('Failed to save data. LocalStorage may be full.');
+    }
   }
   // Every write lands here (edits, marks, cloud merges); the nav's Extras count listens
   if (typeof window !== 'undefined') window.dispatchEvent?.(new Event('prism:saved'));
@@ -1570,6 +1575,70 @@ async function readCloud(history, read) {
   return cloud;
 }
 
+// ============================================
+// DECK HISTORY SYNC (#495)
+// ============================================
+// After the decks, in requests of its own that no deck sync waits for. A
+// failure only logs: local history stays, and the next save or page load tries again.
+
+// The cloud's deck history as this page's load read it, plus what the page wrote
+// since: { [prismId]: { [deckId]: entries } }. Null until a read works, and
+// nothing is sent before that.
+let cloudHistory = null;
+
+const logHistoryFailure = (error) => console.error('Deck history did not sync:', error);
+
+// Page load, once the decks are up: the only read.
+async function syncDeckHistory(history) {
+  const { data, error } = await getSupabase()
+    .from('prisms')
+    .select('id, decks ( id, deck_history ( id, changed_at, kind, changes ) )')
+    .eq('user_id', history.accountId);
+  if (error) throw error;
+  if (!isSyncCurrent(history)) return;
+  cloudHistory = Object.fromEntries(data.map(({ id, decks }) => [id, Object.fromEntries(decks.map((deck) => [deck.id,
+    cleanHistory(deck.deck_history.map(({ changed_at: at, ...entry }) => ({ ...entry, at })))]))]));
+  updateDeckHistory(loadStorage().prisms, cloudHistory);
+  for (const prismId of Object.keys(cloudHistory)) await uploadDeckHistory(prismId, history);
+}
+
+// A save, once its decks are up.
+async function sendDeckHistory(prism, cloudPrism, history) {
+  if (!cloudHistory) return;
+  // A deck the cloud did not hold before this save has no history there, even
+  // one it held at page load: deleting it elsewhere deleted that too.
+  const held = new Set(cloudPrism?.decks.map(({ id }) => id));
+  const known = cloudHistory[prism.id];
+  cloudHistory[prism.id] = Object.fromEntries(prism.decks.map(({ id }) => [id, (held.has(id) && known?.[id]) || []]));
+  await uploadDeckHistory(prism.id, history);
+}
+
+// Adds the entries the cloud lacks and deletes the ones past the limit.
+async function uploadDeckHistory(prismId, history) {
+  if (cloudWritesPaused || !isSyncCurrent(history)) return;
+  const supabase = getSupabase();
+  const cloudDecks = cloudHistory[prismId];
+  const { added, dropped } = historyToSync(prismId, cloudDecks);
+  if (added.length > 0) {
+    const { error } = await supabase
+      .from('deck_history')
+      .upsert(added.map(({ deckId, id, at, kind, changes }) => ({ deck_id: deckId, id, changed_at: at, kind, changes })),
+        { onConflict: 'deck_id,id', ignoreDuplicates: true });
+    if (error) return logHistoryFailure(error);
+    for (const { deckId, ...entry } of added) cloudDecks[deckId].push(entry);
+  }
+  if (dropped.length > 0) {
+    const ids = dropped.slice(0, 100); // they go in the URL; the next sync drops the rest
+    const { error } = await supabase
+      .from('deck_history')
+      .delete()
+      .in('deck_id', Object.keys(cloudDecks))
+      .in('id', ids);
+    if (error) return logHistoryFailure(error);
+    for (const deckId of Object.keys(cloudDecks)) cloudDecks[deckId] = cloudDecks[deckId].filter(({ id }) => !ids.includes(id));
+  }
+}
+
 /**
  * Sync localStorage with Supabase (called on login)
  */
@@ -1656,6 +1725,7 @@ export async function syncWithSupabase() {
   }
 
   saveStorage(storage);
+  updateDeckHistory(storage.prisms);
 
   for (const [prismId, prism] of Object.entries(storage.prisms)) {
     if (needsCloudWrite.has(prismId)) {
@@ -1682,6 +1752,7 @@ export async function syncWithSupabase() {
     }
   }
 
+  syncDeckHistory(history).catch(logHistoryFailure);
   debugLog('Synced with Supabase');
 }
 
@@ -1723,12 +1794,14 @@ async function syncPrismToSupabase(prismId) {
 
   storage.prisms[prismId] = mergedPrism;
   saveStorage(storage);
+  updateDeckHistory(storage.prisms);
 
   const saved = await savePrismToSupabase(mergedPrism);
   if (saved) {
     // An edit saved during the upload survives this and syncs on the next debounce.
     commitPrismBaseline(mergedPrism, history);
     emitSyncStatus('synced');
+    sendDeckHistory(mergedPrism, cloudPrism, history).catch(logHistoryFailure);
   } else {
     emitSyncStatus(localOnlyPrisms.has(prismId) ? 'local-only' : 'failed');
   }
@@ -1795,10 +1868,12 @@ export function setCurrentPrism(prismId) {
 }
 
 /**
- * Save a PRISM (create or update)
+ * Save a PRISM (create or update). Decks whose cards it changes get a deck
+ * history entry (#495).
  * @param {Object} prism - The PRISM to save
+ * @param {'edit'|'import'|'swap'} [kind] - what that entry is labelled
  */
-export function savePrism(prism) {
+export function savePrism(prism, kind = 'edit') {
   const raw = readRawStorage();
   const storage = loadStorage(raw);
   const previousPrism = storage.prisms[prism.id] || null;
@@ -1809,6 +1884,10 @@ export function savePrism(prism) {
   storage.prisms[prism.id] = nextPrism;
   pruneSyncState(storage);
   const written = saveStorage(storage);
+  // Against storage, not the caller's snapshot: what the save did to the deck.
+  // A deck only the snapshot has was removed elsewhere, and this save brought it back.
+  const snapshot = previousPrism ? base : readAs?.base();
+  recordDeckHistory(storage.prisms, nextPrism, [...(snapshot?.decks || []), ...(previousPrism?.decks || [])], kind);
   // The caller now holds what it saved; storage may hold more it never saw.
   if (nextPrism === prism) {
     stampRead(prism, written);
@@ -1868,6 +1947,7 @@ export function deletePrism(prismId) {
 
   pruneSyncState(storage);
   saveStorage(storage);
+  updateDeckHistory(storage.prisms);
 
   // Sync deletion to Supabase if logged in. Paused: the cloud copy is the
   // member's retained snapshot and outlives a local delete. The verdict may

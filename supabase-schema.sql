@@ -2696,3 +2696,46 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM anon;
   GRANT EXECUTE ON FUNCTION ops_membership_counts() TO authenticated;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Deck history (#495)
+-- ============================================
+-- One row per save that changed a deck's cards: changes is a list of lines
+-- like "+1 Sol Ring", kind says what the save was. id and changed_at are the
+-- client's. A row never changes, so there is no UPDATE policy: the client adds
+-- the rows the cloud lacks (ON CONFLICT DO NOTHING) and deletes the ones past
+-- the deck's latest 100. Rows go with their deck. Keyed by deck first, which
+-- also serves the per-deck read. Owner-only through the deck, like deck_cards;
+-- history is free, so INSERT has no is_entitled() gate (the client pauses its
+-- writes on a Lapse). The client reads it in a query of its own, not in
+-- PRISM_SELECT: without this table decks sync as usual and history stays on
+-- each device until it exists. The deploy schema check does not cover it.
+-- Tests: tests/deck-history.sql.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS deck_history (
+    deck_id UUID REFERENCES decks(id) ON DELETE CASCADE NOT NULL,
+    id UUID NOT NULL,
+    changed_at TIMESTAMPTZ NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('added', 'edit', 'import', 'swap')),
+    changes JSONB NOT NULL CHECK (jsonb_typeof(changes) = 'array'),
+    PRIMARY KEY (deck_id, id)
+  );
+
+  ALTER TABLE deck_history ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON deck_history FROM anon;
+
+  DROP POLICY IF EXISTS "Users can view history of own decks" ON deck_history;
+  CREATE POLICY "Users can view history of own decks"
+    ON deck_history FOR SELECT
+    USING (deck_id IN (SELECT d.id FROM decks d JOIN prisms p ON d.prism_id = p.id WHERE p.user_id = auth.uid()));
+
+  DROP POLICY IF EXISTS "Users can add history to own decks" ON deck_history;
+  CREATE POLICY "Users can add history to own decks"
+    ON deck_history FOR INSERT
+    WITH CHECK (deck_id IN (SELECT d.id FROM decks d JOIN prisms p ON d.prism_id = p.id WHERE p.user_id = auth.uid()));
+
+  DROP POLICY IF EXISTS "Users can delete history of own decks" ON deck_history;
+  CREATE POLICY "Users can delete history of own decks"
+    ON deck_history FOR DELETE
+    USING (deck_id IN (SELECT d.id FROM decks d JOIN prisms p ON d.prism_id = p.id WHERE p.user_id = auth.uid()));
+COMMIT;

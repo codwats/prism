@@ -59,6 +59,7 @@ export function endDeckFormSession() {
   state.deckToEdit = null;
   state.addSourceUrl = null;
   state.editSourceUrl = null;
+  state.editImported = false;
 }
 
 /** Start a session in `mode` ('add' | 'edit'; edit needs deckId) and relabel the form. */
