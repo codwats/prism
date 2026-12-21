@@ -308,8 +308,8 @@ test('a backup restored as a new PRISM brings its history', async () => {
 	await edit('1 Opt');
 	const copy = buildPrismFromJson(backup(), { preserveId: false });
 	S.savePrism(copy);
-	assert.deepEqual(log('Alpha', copy.id), [['edit', '-1 Ponder', '-10 Island']]);
-	assert.deepEqual(history('Alpha', copy.id), history('Alpha'), 'dates and all');
+	assert.deepEqual(log(copy.decks[0].id, copy.id), [['edit', '-1 Ponder', '-10 Island']]);
+	assert.deepEqual(history(copy.decks[0].id, copy.id), history('Alpha'), 'dates and all');
 	// Nothing left on the PRISM itself, so the next saves don't carry it.
 	assert.doesNotMatch(localStorage.getItem('prism_data'), /-10 Island/);
 });
@@ -334,7 +334,7 @@ test('a backup from before history still imports, and its decks start here', () 
 	for (const d of file.prism.decks) delete d.history;
 	const copy = buildPrismFromJson(file, { preserveId: false });
 	S.savePrism(copy);
-	assert.deepEqual(log('Alpha', copy.id), [['added']]);
+	assert.deepEqual(log(copy.decks[0].id, copy.id), [['added']]);
 });
 
 test('malformed history in a backup is dropped, the rest imports', async () => {
@@ -352,9 +352,9 @@ test('malformed history in a backup is dropped, the rest imports', async () => {
 	file.prism.decks[1].history = 'none';
 	const copy = buildPrismFromJson(file, { preserveId: false });
 	S.savePrism(copy);
-	assert.deepEqual(history('Alpha', copy.id), [good,
+	assert.deepEqual(history(copy.decks[0].id, copy.id), [good,
 		{ id: '49500000-0000-4000-8000-000000000005', at: '2026-09-30T22:00:00.000Z', kind: 'edit', changes: ['+1 Shock'] }]);
-	assert.deepEqual(log('Beta', copy.id), [['added']]);
+	assert.deepEqual(log(copy.decks[1].id, copy.id), [['added']]);
 });
 
 test('the dialog lists dated, labelled entries, or says there are none', (t) => {
