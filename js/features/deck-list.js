@@ -45,6 +45,7 @@ import { startListEdit, finishListEdit } from "../modules/list-edits.js";
 import { trackEvent } from "../modules/supabase-client.js";
 import { openMembershipDrawer } from "../modules/membership.js";
 import { openDeckExportDialog } from "../modules/deck-export-panel.js";
+import { openDeckHistoryDialog } from "./deck-history-dialog.js";
 import { deckSourceSite } from "../modules/deck-source.js";
 import { canonicalizeCards, fetchCard } from "../modules/scryfall.js";
 import {
@@ -329,6 +330,7 @@ export async function handleEditConfirm() {
   // the next form session (its source URL or its open dialog).
   const session = currentFormSession();
   const editSourceUrl = state.editSourceUrl;
+  const editKind = state.editImported ? 'import' : 'edit';
 
   // Spinner for the Scryfall round-trip — the only network-bound wait here.
   const saveBtn = state.elements.btnSubmitDeck;
@@ -402,7 +404,7 @@ export async function handleEditConfirm() {
   const unmarkedCount = unmarkedKeys.length;
 
   state.currentPrism.updatedAt = now;
-  savePrism(state.currentPrism);
+  savePrism(state.currentPrism, editKind);
   finishListEdit(state.currentPrism, deck, beforeEdit);
   if (current) {
     state.deckToEdit = null;
@@ -710,6 +712,7 @@ function getDeckActionsKebabHtml(deck, isInGroup) {
         ? item("btn-export-deck", "file-export", "Copy for Moxfield or Archidekt")
         : `${item("btn-export-deck", "file-export", "Copy for Moxfield", "moxfield")}
            ${item("btn-export-deck", "file-export", "Copy for Archidekt", "archidekt")}`}
+      ${item("btn-deck-history", "clock-rotate-left", "Deck history")}
       <wa-divider></wa-divider>
       ${item("btn-delete-deck", "trash", "Delete deck", null, "danger")}
     </wa-dropdown>
@@ -910,6 +913,12 @@ export function renderDecksList() {
     btn.addEventListener("click", () => {
       const deck = state.currentPrism.decks.find((d) => d.id === btn.dataset.deckId);
       if (deck) openDeckExportDialog(deck, btn.dataset.site);
+    });
+  });
+  state.elements.decksList.querySelectorAll(".btn-deck-history").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const deck = state.currentPrism.decks.find((d) => d.id === btn.dataset.deckId);
+      if (deck) openDeckHistoryDialog(deck);
     });
   });
   state.elements.decksList.querySelectorAll(".btn-edit-deck").forEach((btn) => {

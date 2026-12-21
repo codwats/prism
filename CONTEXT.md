@@ -29,6 +29,10 @@ _Avoid_: token box, token list
 **Decklist**:
 The user-supplied list of cards and quantities for a deck. PRISM treats it as authoritative and does not adjudicate legality: deck size, format or Commander rules.
 
+**Deck history**:
+The dated card changes made to one deck, newest first, as `+` and `−` lines with quantities. Each save that changes its cards adds one entry, labelled Edit, Import or Swap; a new deck starts with one "Deck added" entry. Read-only, latest 100 entries per deck, free for everyone, synced for Members, deleted with the deck. It says nothing about marks, colors or slots, and it is not Compare PRISMs, which sets two PRISMs side by side.
+_Avoid_: changelog, version history, undo
+
 **PRISM**:
 A named container of decks, split groups, and their marks. A user may keep several. The product and the container share the name, so reader-facing prose introduces the container sense on first use.
 

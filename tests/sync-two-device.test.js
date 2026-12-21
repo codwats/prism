@@ -5,7 +5,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, afterPrismsRead, deleteCloudAccount, account, signInAs, switchedElsewhere, useToken } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, afterPrismsRead, deleteCloudAccount, account, signInAs, switchedElsewhere, useToken, historyUploads } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -19,6 +19,8 @@ const { buildPrismFromJson } = await import('../js/modules/prism-import.js');
 const { setProxyCopies, proxyCopies } = await import('../js/modules/proxies.js');
 const { trackStaleProxyMarks, clearRemoval } = await import('../js/modules/swap.js');
 const { proxyMarkKey, proxyMarksPainted } = await import('../js/modules/proxy-mark.js');
+const { prismHistory } = await import('../js/modules/deck-history.js');
+const { clearEntitlementCache } = await import('../js/modules/billing.js');
 
 await ensureAuthReady();
 
@@ -1704,4 +1706,162 @@ test('two tabs signing in to a new account together both keep every PRISM', asyn
 		assert.deepEqual(names(), ['One', 'Two']);
 		for (const p of S.getAllPrisms()) assert.equal(owner(p.id), 'u2');
 	});
+});
+
+// ============================================================================
+// Deck history (#495)
+// ============================================================================
+
+const historyLog = (name) => (prismHistory(prism().id)[deck(prism(), name).id] || []).map((e) => [e.kind, ...e.changes].join(' '));
+// Takes effect at the next load, as on a new page.
+function setLapsed(lapsed) {
+	account.lapsed = lapsed;
+	clearEntitlementCache();
+}
+const cloudHistory = (id, name) => cloudRow(id).decks.find((d) => d.name === name).deck_history;
+
+test('edits made offline on two devices both appear in the deck history after a sync', async () => {
+	const id = await seed();
+	await on('A', T(10), () => editCards('Alpha', [card('Sol Ring'), card('A Card')]));
+	await on('B', T(11), () => editCards('Alpha', [card('Sol Ring'), card('B Card')]));
+	await on('A', T(20), sync);
+	await on('B', T(21), sync);
+	await on('A', T(30), load);
+	for (const device of ['A', 'B']) {
+		await on(device, T(40), () => assert.deepEqual(historyLog('Alpha'), [
+			'edit +1 B Card -1 Alpha Card', 'edit +1 A Card -1 Alpha Card', 'added',
+		], `on ${device}`));
+	}
+	assert.equal(cloudHistory(id, 'Alpha').length, 3);
+});
+
+test('the 101st entry drops the oldest everywhere, and no sync brings it back', async () => {
+	const id = await seed();
+	// 60 offline edits on each device: 121 entries with the "added" one.
+	await on('A', T(10), () => { for (let i = 0; i < 60; i++) editCards('Alpha', [card(`A${i}`)]); });
+	await on('B', T(20), () => { for (let i = 0; i < 60; i++) editCards('Alpha', [card(`B${i}`)]); });
+	for (const [min, device, go] of [[30, 'A', sync], [31, 'B', sync], [32, 'A', load], [33, 'B', load], [34, 'A', sync]]) await on(device, T(min), go);
+	const logs = {};
+	for (const device of ['A', 'B']) await on(device, T(40), () => { logs[device] = historyLog('Alpha'); });
+	assert.equal(logs.A.length, 100);
+	assert.deepEqual(logs.A, logs.B);
+	assert.equal(logs.A[0], 'edit +1 B59 -1 B58');
+	assert.equal(logs.A.at(-1), 'edit +1 A20 -1 A19');
+	assert.equal(cloudHistory(id, 'Alpha').length, 100);
+});
+
+test('a sync sends only the history entries the cloud lacks', async () => {
+	await seed();
+	await on('A', T(10), async () => { editCards('Alpha', [card('Shock')]); await sync(); });
+	historyUploads.length = 0;
+	await on('A', T(11), async () => { setMarked(['Shock'], true); await sync(); });
+	assert.deepEqual(historyUploads, [], 'a mark sends no history');
+	await on('A', T(12), async () => { editCards('Alpha', [card('Opt')]); await sync(); });
+	assert.deepEqual(historyUploads.map((rows) => rows.map((r) => r.changes)), [[['+1 Opt', '-1 Shock']]]);
+});
+
+test('a page open since before a sync neither loses nor repeats history entries', async () => {
+	await seed();
+	let page;
+	await on('A', T(5), () => { page = prism(); });
+	await on('B', T(10), async () => { editCards('Alpha', [card('Sol Ring'), card('B Card')]); await sync(); });
+	await on('A', T(11), load);
+	// The page never saw B's card: its list replaces B's, and its entry says so.
+	const save = (cards) => S.savePrism(Object.assign(page, P.updateDeckInPrism(page, deck(page, 'Alpha').id, { cards })));
+	await on('A', T(12), () => save([card('Sol Ring'), card('Alpha Card'), card('Shock')]));
+	await on('A', T(13), () => save([card('Sol Ring'), card('Alpha Card'), card('Opt')]));
+	await on('A', T(14), () => { page.markedCards = ['Opt']; S.savePrism(page); });
+	await on('A', T(15), sync);
+	await on('B', T(16), load);
+	for (const device of ['A', 'B']) {
+		await on(device, T(20), () => assert.deepEqual(historyLog('Alpha'), [
+			'edit +1 Opt -1 Shock',
+			'edit +1 Alpha Card +1 Shock -1 B Card',
+			'edit +1 B Card -1 Alpha Card',
+			'added',
+		], `on ${device}`));
+	}
+});
+
+test('a deck edited on a page after B deleted it is back with the edit, not as a new deck', async () => {
+	await seed();
+	let page;
+	await on('A', T(5), () => { page = prism(); });
+	await on('B', T(10), async () => { deleteDeck('Alpha'); await sync(); });
+	await on('A', T(11), load);
+	await on('A', T(12), () => S.savePrism(P.updateDeckInPrism(page, deck(page, 'Alpha').id, { cards: [card('Sol Ring')] })));
+	await on('A', T(13), () => assert.deepEqual(historyLog('Alpha'), ['edit -1 Alpha Card']));
+});
+
+test('an edit on a page whose PRISM B deleted is recorded as that edit, and its other decks as nothing', async () => {
+	const id = await seed();
+	let page;
+	await on('A', T(5), () => { page = prism(); });
+	await on('B', T(10), () => { S.deletePrism(id); });
+	await on('B', T(11), flush);
+	await on('A', T(12), load);
+	await on('A', T(13), () => S.savePrism(P.updateDeckInPrism(page, deck(page, 'Alpha').id, { cards: [card('Sol Ring')] })));
+	await on('A', T(14), () => {
+		S.setCurrentPrism(id);
+		assert.deepEqual([historyLog('Alpha'), historyLog('Beta')], [['edit -1 Alpha Card'], []]);
+	});
+});
+
+test('clock skew: an entry from the device whose clock is behind is still the newest', async () => {
+	await seed();
+	await on('B', T(60), async () => { editCards('Alpha', [card('Shock')]); await sync(); });
+	await on('A', T(10), load);
+	await on('A', T(11), async () => { editCards('Alpha', [card('Opt')]); await sync(); });
+	await on('B', T(61), load);
+	await on('B', T(62), () => assert.equal(historyLog('Alpha')[0], 'edit +1 Opt -1 Shock'));
+});
+
+test('a deck deleted on B takes its history along on both devices and in the cloud', async () => {
+	const id = await seed();
+	await on('B', T(10), async () => { deleteDeck('Alpha'); await sync(); });
+	await on('A', T(11), load);
+	const [beta] = cloudRow(id).decks;
+	for (const device of ['A', 'B']) await on(device, T(20), () => assert.deepEqual(Object.keys(prismHistory(id)), [beta.id]));
+});
+
+test('a deck deleted on A and edited later on B comes back with the history B holds', async () => {
+	const id = await seed();
+	await on('A', T(10), async () => { deleteDeck('Alpha'); await sync(); });
+	await on('B', T(11), async () => { editCards('Alpha', [card('Shock')]); await sync(); });
+	await on('A', T(12), load);
+	await on('A', T(13), () => assert.deepEqual(historyLog('Alpha'), ['edit +1 Shock -1 Sol Ring -1 Alpha Card', 'added']));
+	assert.equal(cloudHistory(id, 'Alpha').length, 2);
+});
+
+test('a Lapse keeps history readable and recording here, and uploads it on rejoining', async () => {
+	const id = await seed();
+	await on('A', T(10), async () => { editCards('Alpha', [card('Shock')]); await sync(); });
+	setLapsed(true);
+	await on('B', T(20), load);
+	await on('B', T(21), async () => {
+		assert.equal(historyLog('Alpha')[0], 'edit +1 Shock -1 Sol Ring -1 Alpha Card', 'A\'s entry still arrives');
+		editCards('Alpha', [card('Opt')]);
+		await sync();
+		assert.equal(historyLog('Alpha')[0], 'edit +1 Opt -1 Shock');
+	});
+	assert.equal(cloudHistory(id, 'Alpha').length, 2, 'nothing goes up');
+	setLapsed(false);
+	await on('B', T(30), load);
+	assert.equal(cloudHistory(id, 'Alpha').length, 3);
+});
+
+test('history kept before signing in goes up with the PRISM, and arrives on a new device', async () => {
+	reset();
+	setLapsed(true);
+	await on('A', T(0), async () => {
+		await load();
+		S.savePrism(P.createPrism('Mine'));
+		S.setCurrentPrism(S.getAllPrisms()[0].id);
+		addDeck('Alpha', [card('Sol Ring')]);
+		editCards('Alpha', [card('Opt')]);
+	});
+	setLapsed(false);
+	await on('A', T(10), load);
+	await on('B', T(11), load);
+	await on('B', T(12), () => assert.deepEqual(historyLog('Alpha'), ['edit +1 Opt -1 Sol Ring', 'added']));
 });

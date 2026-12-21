@@ -4,7 +4,7 @@ Helps MTG players who share cards across decks mark sleeves with colored stripes
 
 ## Read before touching
 
-- **Storage, cloud sync, auth init** (`storage.js`, `auth.js`, `syncState`, build.html sync UI) → `docs/agents/sync.md`
+- **Storage, cloud sync, auth init, deck history** (`storage.js`, `deck-history.js`, `auth.js`, `syncState`, build.html sync UI) → `docs/agents/sync.md`
 - **Marks, batches, split groups, decklist parsing, Swap** (`processor.js`, `parser.js`, `swap.js`, `sleeve-reuse.js`, `results.js`, `deck-form.js`, `deck-list.js`, `markedCards`/`removedCards`) → `docs/agents/marking.md`
 - **Billing, Membership, entitlement** (`billing.js`, `stripe-*-edge.ts`, `founders`/`subscriptions`/`app_config`, `isEntitled()`) → `docs/agents/billing.md`
 - **Deck export / `sourceUrl`** (`deck-export.js`, Copy for Moxfield/Archidekt) → `docs/agents/deck-export.md`

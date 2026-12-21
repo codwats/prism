@@ -1,7 +1,7 @@
 // Two devices, one cloud (#416). Each device is its own localStorage; the cloud
 // is an in-memory stand-in for the Supabase tables storage.js reads and writes
 // (prisms, decks, deck_cards via replace_deck_cards and its #513 stamp, planned_swaps,
-// token_choices), with the schema's cascades and ownership RLS (each account sees and writes only its
+// token_choices, deck_history), with the schema's cascades and ownership RLS (each account sees and writes only its
 // own PRISMs) and no updated_at triggers. Each device's clock is the
 // mocked Date, so a scenario sets the time each action happens at, skew included.
 //
@@ -18,9 +18,12 @@ globalThis.localStorage = {
 	clear: () => active.clear(),
 };
 
-const tables = { prisms: new Map(), decks: new Map(), deck_cards: new Map(), planned_swaps: new Map(), token_choices: new Map() };
-// token_choices has a composite primary key; every other table has `id`.
-const keyOf = (table, r) => (table === 'token_choices' ? `${r.prism_id}|${r.kind}|${r.oracle_id}|${r.deck_id}` : r.id);
+const tables = { prisms: new Map(), decks: new Map(), deck_cards: new Map(), planned_swaps: new Map(), token_choices: new Map(), deck_history: new Map() };
+// token_choices and deck_history have a composite primary key; every other table has `id`.
+const keyOf = (table, r) => (table === 'token_choices' ? `${r.prism_id}|${r.kind}|${r.oracle_id}|${r.deck_id}`
+	: table === 'deck_history' ? `${r.deck_id}|${r.id}` : r.id);
+// deck_history rows as each upload sent them, one array per request.
+export const historyUploads = [];
 // Deck ids whose next replace_deck_cards call fails, as a dropped request would.
 export const failCardsOnce = new Set();
 // Deck id -> async fn run once just before that deck's next replace_deck_cards
@@ -38,13 +41,15 @@ export const missingRpcs = new Set();
 export const afterPrismsRead = { fn: null };
 
 // A deleted account: its token still reads (nothing), getUser does not.
-export const account = { deleted: false };
+// Lapsed: is_entitled() is false, so cloud writes pause at the next load.
+export const account = { deleted: false, lapsed: false };
 
 // Whose token requests carry. Every tab of a browser shares it.
 let session = { user: { id: 'u1' } };
 let authChanged;
 const RLS = 'new row violates row-level security policy';
-const visible = (table, r, uid) => (table === 'prisms' ? r : tables.prisms.get(r.prism_id))?.user_id === uid;
+const visible = (table, r, uid) => (table === 'prisms' ? r
+	: tables.prisms.get(table === 'deck_history' ? tables.decks.get(r.deck_id)?.prism_id : r.prism_id))?.user_id === uid;
 // What Postgres answers an upsert row it refuses: the INSERT policy first, then
 // the UPDATE policy of the row the id already has (tests/prism-cap.sql).
 function refusal(table, r, uid) {
@@ -61,7 +66,11 @@ export const failReads = { on: false };
 function nest(row) {
 	const decks = [...tables.decks.values()]
 		.filter((d) => d.prism_id === row.id)
-		.map((d) => ({ ...d, deck_cards: tables.deck_cards.get(d.id) || [] }));
+		.map((d) => ({
+			...d,
+			deck_cards: tables.deck_cards.get(d.id) || [],
+			deck_history: [...tables.deck_history.values()].filter((h) => h.deck_id === d.id),
+		}));
 	const planned_swaps = [...tables.planned_swaps.values()].filter((s) => s.prism_id === row.id);
 	const token_choices = [...tables.token_choices.values()].filter((c) => c.prism_id === row.id);
 	return { ...row, decks, planned_swaps, token_choices };
@@ -76,6 +85,7 @@ function remove(table, id) {
 	}
 	if (table === 'decks') {
 		tables.deck_cards.delete(id);
+		for (const [k, h] of [...tables.deck_history]) if (h.deck_id === id) tables.deck_history.delete(k);
 		for (const s of [...tables.planned_swaps.values()]) if (s.deck_id === id) tables.planned_swaps.delete(s.id);
 	}
 }
@@ -86,6 +96,7 @@ function from(table) {
 	let action = 'select';
 	let rows = [];
 	let one = false;
+	let ignoreDuplicates = false;
 	let deckId = null;
 	const run = (uid) => {
 		// deck_cards is kept per deck (as PRISM_SELECT nests it), so the
@@ -100,7 +111,8 @@ function from(table) {
 		if (action === 'upsert') {
 			const error = rows.map((r) => refusal(table, r, uid)).find(Boolean);
 			if (error) return { data: null, error };
-			for (const r of rows) tables[table].set(keyOf(table, r), { ...tables[table].get(keyOf(table, r)), ...structuredClone(r) });
+			if (table === 'deck_history') historyUploads.push(structuredClone(rows));
+			for (const r of rows) if (!ignoreDuplicates || !tables[table].has(keyOf(table, r))) tables[table].set(keyOf(table, r), { ...tables[table].get(keyOf(table, r)), ...structuredClone(r) });
 			return { data: null, error: null };
 		}
 		if (action === 'delete') {
@@ -117,7 +129,7 @@ function from(table) {
 		eq: (col, val) => { if (col === 'deck_id') deckId = val; filters.push((r) => r[col] === val); return q; },
 		in: (col, vals) => { filters.push((r) => vals.includes(r[col])); return q; },
 		maybeSingle: () => { one = true; return q; },
-		upsert: (r) => { action = 'upsert'; rows = [].concat(r); return q; },
+		upsert: (r, options) => { action = 'upsert'; rows = [].concat(r); ignoreDuplicates = !!options?.ignoreDuplicates; return q; },
 		insert: (r) => { action = 'insert'; rows = [].concat(r); return q; },
 		delete: () => { action = 'delete'; return q; },
 		then: (ok, err) => Promise.resolve(session.user.id).then(async (uid) => {
@@ -159,7 +171,7 @@ function rpc(name, args) {
 	let p;
 	if (missingRpcs.has(name)) p = Promise.resolve({ data: null, error: { code: 'PGRST202', message: `Could not find the function public.${name}` } });
 	else if (name === 'replace_deck_cards') p = replaceDeckCards(args);
-	else p = Promise.resolve({ data: name === 'is_entitled' ? true : null, error: null });
+	else p = Promise.resolve({ data: name === 'is_entitled' ? !account.lapsed : null, error: null });
 	p.abortSignal = () => p;
 	return p;
 }
@@ -231,6 +243,8 @@ export function reset() {
 	stores.B.clear();
 	for (const t of Object.values(tables)) t.clear();
 	account.deleted = false;
+	account.lapsed = false;
+	historyUploads.length = 0;
 	failReads.on = false;
 	failCardsOnce.clear();
 	beforeCardWrite.clear();

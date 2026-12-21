@@ -50,8 +50,10 @@ export function handleFileUpload(e) {
     cancelDeckUrlImport();
     if (state.elements.deckList) state.elements.deckList.value = content;
     // The list no longer comes from the imported URL
-    if (state.deckFormMode === 'edit') state.editSourceUrl = null;
-    else state.addSourceUrl = null;
+    if (state.deckFormMode === 'edit') {
+      state.editSourceUrl = null;
+      state.editImported = true;
+    } else state.addSourceUrl = null;
     // Programmatic .value writes fire no change event — sync fields explicitly
     syncCommanderFieldsFromText(commanderRefs());
 
@@ -206,7 +208,7 @@ export function handleJsonImport(e) {
       const jsonData = JSON.parse(event.target.result);
       const newPrism = buildPrismFromJson(jsonData);
 
-      savePrism(newPrism);
+      savePrism(newPrism, 'import');
       setCurrentPrism(newPrism.id);
       state.currentPrism = newPrism;
 
@@ -271,8 +273,10 @@ export async function handleDeckUrlImport(urlOrId = state.elements.deckUrl?.valu
       if (deckData.bracket && state.elements.deckBracket) state.elements.deckBracket.value = String(deckData.bracket);
     }
     if (state.elements.deckList) state.elements.deckList.value = toDecklistText(deckData);
-    if (editing) state.editSourceUrl = deckData.sourceUrl || null;
-    else state.addSourceUrl = deckData.sourceUrl || null;
+    if (editing) {
+      state.editSourceUrl = deckData.sourceUrl || null;
+      state.editImported = true;
+    } else state.addSourceUrl = deckData.sourceUrl || null;
     // Commander fields auto-fill from the text's Commander section (#147)
     syncCommanderFieldsFromText(commanderRefs());
     // A deck with no commander is Constructed (#29); its importer kept the Sideboard
