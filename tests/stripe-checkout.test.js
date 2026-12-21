@@ -13,12 +13,13 @@ const env = {
 };
 
 // staleCustomer: Stripe doesn't know the stored cus_existing under this key (#258).
-async function checkout(t, body, annualPrice = 'price_year', subscriptions = Response.json([]), { stripeKey = env.STRIPE_SECRET_KEY, staleCustomer = false } = {}) {
+async function checkout(t, body, annualPrice = 'price_year', subscriptions = Response.json([]), { stripeKey = env.STRIPE_SECRET_KEY, staleCustomer = false, years = Response.json([]) } = {}) {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     requests.push({ url: String(url), options });
     if (String(url).endsWith('/auth/v1/user')) return Response.json({ id: 'u1' });
     if (String(url).includes('/subscriptions?')) return subscriptions;
+    if (String(url).includes('/year_codes?')) return years;
     if (String(url).includes('/stripe_customers?')) return Response.json([{ stripe_customer_id: 'cus_existing' }]);
     if (String(url) === 'https://api.stripe.com/v1/customers') return Response.json({ id: 'cus_new' });
     if (String(url) === 'https://api.stripe.com/v1/checkout/sessions') {
@@ -89,6 +90,29 @@ for (const status of ['canceled', 'incomplete', 'incomplete_expired', 'paused'])
 
 endpointTest('a failed Membership lookup answers 500 without reaching Stripe', async t => {
   const { response, requests } = await checkout(t, {}, undefined, Response.json({ message: 'down' }, { status: 503 }));
+  assert.equal(response.status, 500);
+  assert.equal(reachedStripe(requests), false);
+});
+
+endpointTest('a running 1-year code is refused before Stripe is reached (#574)', async t => {
+  const { response, requests } = await checkout(t, {}, undefined, undefined, { years: Response.json([{ ends_at: '2027-12-21T00:00:00+00:00' }]) });
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /1-year code/);
+  assert.equal(reachedStripe(requests), false);
+  const lookup = new URL(requests.find(r => r.url.includes('/year_codes?')).url).searchParams;
+  assert.equal(lookup.get('redeemed_by'), 'eq.u1');
+  assert.ok(Math.abs(new Date(lookup.get('ends_at').replace('gt.', '')) - Date.now()) < 60_000, 'only a year still running counts');
+});
+
+endpointTest('checkout still works before the 1-year code table is applied', async t => {
+  const missing = Response.json({ code: 'PGRST205', message: 'no table' }, { status: 404 });
+  const { response } = await checkout(t, {}, undefined, undefined, { years: missing });
+  assert.equal(response.status, 200);
+});
+
+endpointTest('a failed 1-year code lookup answers 500 without reaching Stripe', async t => {
+  t.mock.method(console, 'error', () => {});
+  const { response, requests } = await checkout(t, {}, undefined, undefined, { years: Response.json({ message: 'down' }, { status: 503 }) });
   assert.equal(response.status, 500);
   assert.equal(reachedStripe(requests), false);
 });

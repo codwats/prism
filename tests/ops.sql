@@ -224,7 +224,9 @@ INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
   ('55700000-0000-0000-0000-000000000007', 'canceled@example.invalid', now()),
   ('55700000-0000-0000-0000-000000000008', 'past-due@example.invalid', now()),
   ('55700000-0000-0000-0000-000000000009', 'founder-ending@example.invalid', now()),
-  ('55700000-0000-0000-0000-000000000010', 'trialing@example.invalid', now());
+  ('55700000-0000-0000-0000-000000000010', 'trialing@example.invalid', now()),
+  ('55700000-0000-0000-0000-000000000011', 'year-code@example.invalid', now()),
+  ('55700000-0000-0000-0000-000000000012', 'year-code-over@example.invalid', now());
 INSERT INTO public.founders (user_id) VALUES
   ('55700000-0000-0000-0000-000000000004'),
   ('55700000-0000-0000-0000-000000000005'),
@@ -243,6 +245,14 @@ INSERT INTO public.backer_codes (code_hash, backer_number, seat, email, claimed_
   ('sample-hash-2', 9001, 2, NULL, now()),
   ('sample-hash-3', 9002, 1, 'backer-b@example.invalid', NULL),
   ('sample-hash-4', 9003, 1, 'backer-c@example.invalid', NULL);
+-- 1-year codes (#574): one running on its own, one held by a Founder and one by a subscriber
+-- (each counted once), one over, one unused.
+INSERT INTO public.year_codes (code_hash, batch, redeemed_at, redeemed_by, ends_at) VALUES
+  ('sample-year-1', 'kit', now(), '55700000-0000-0000-0000-000000000011', now() + interval '1 year'),
+  ('sample-year-2', 'kit', now(), '55700000-0000-0000-0000-000000000004', now() + interval '1 year'),
+  ('sample-year-3', 'kit', now(), '55700000-0000-0000-0000-000000000006', now() + interval '1 year'),
+  ('sample-year-4', 'kit', now() - interval '1 year', '55700000-0000-0000-0000-000000000012', now()),
+  ('sample-year-5', 'kit', NULL, NULL, NULL);
 
 DO $$
 BEGIN
@@ -273,7 +283,7 @@ DO $$
 DECLARE got JSONB := public.ops_membership_counts();
 BEGIN
   ASSERT got = '{
-    "members": {"founders_only": 1, "subscription_only": 3, "both": 2, "total": 6},
+    "members": {"founders_only": 1, "subscription_only": 3, "both": 2, "year_code_only": 1, "total": 7},
     "subscriptions": [
       {"status": "active",   "monthly": 1, "yearly": 2, "other": 0},
       {"status": "canceled", "monthly": 1, "yearly": 0, "other": 0},
