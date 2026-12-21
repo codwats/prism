@@ -13,6 +13,7 @@ import { showToast } from '../core/notifications.js';
 import { debugLog, clampHex, isObject, isRemovedCardRow } from '../core/utils.js';
 import { PRISM_SELECT } from './prism-select.js';
 import { cleanHistory, recordDeckHistory, updateDeckHistory, shrinkDeckHistory, historyToSync } from './deck-history.js';
+import { claimSurplus, mergeSurplus, surplusToSync } from './surplus.js';
 
 const STORAGE_KEY = 'prism_data';
 const CURRENT_VERSION = 2;
@@ -1639,6 +1640,80 @@ async function uploadDeckHistory(prismId, history) {
   }
 }
 
+// ============================================
+// SURPLUS LIST SYNC (#514)
+// ============================================
+// Like the deck history: in requests of its own that no deck sync waits for,
+// and a failure only logs.
+
+const SURPLUS_BATCH = 1000; // rows per request, the most the API returns for one
+
+// When each card last changed in the account's cloud list, as this page read it
+// or wrote it since: { accountId, times }. Nothing is sent before a read works.
+let cloudSurplus = null;
+
+const logSurplusFailure = (error) => console.error('Surplus list did not sync:', error);
+
+// Tells a page that shows the list to draw it again.
+const surplusChanged = () => window.dispatchEvent?.(new Event('prism:surplus'));
+
+// Reads the account's whole list, merges it into this browser's, and uploads
+// what is newer here.
+async function syncSurplus(history) {
+  const rows = [];
+  let page;
+  do {
+    const { data, error } = await getSupabase()
+      .from('surplus_cards')
+      .select('card_key, name, quantity, updated_at')
+      .eq('user_id', history.accountId)
+      .gt('card_key', rows.at(-1)?.card_key ?? '')
+      .order('card_key')
+      .limit(SURPLUS_BATCH);
+    if (error) throw error;
+    page = data;
+    rows.push(...page);
+  } while (page.length > 0);
+  if (!isSyncCurrent(history)) return;
+  for (const row of rows) row.updatedAt = new Date(row.updated_at).toISOString();
+  cloudSurplus = { accountId: history.accountId, times: new Map(rows.map((row) => [row.card_key, row.updatedAt])) };
+  try {
+    if (mergeSurplus(history.accountId, rows.map(({ name, quantity, updatedAt }) => ({ name, quantity, updatedAt })))) surplusChanged();
+  } catch (error) {
+    logSurplusFailure(error); // storage is full; what this browser holds can still go up
+  }
+  await uploadSurplus(history);
+}
+
+async function uploadSurplus(history) {
+  const { times } = cloudSurplus;
+  const rows = surplusToSync(history.accountId, times);
+  while (rows.length > 0 && !cloudWritesPaused && isSyncCurrent(history)) {
+    const batch = rows.splice(0, SURPLUS_BATCH);
+    const { error } = await getSupabase()
+      .from('surplus_cards')
+      .upsert(batch.map(({ key, name, quantity, updatedAt }) => ({ user_id: history.accountId, card_key: key, name, quantity, updated_at: updatedAt })),
+        { onConflict: 'user_id,card_key' });
+    if (error) throw error;
+    for (const { key, updatedAt } of batch) times.set(key, updatedAt);
+  }
+}
+
+async function sendSurplus() {
+  if (!(await canWriteToSupabase())) return;
+  const history = claimSyncHistory();
+  if (!history) return;
+  if (cloudSurplus?.accountId === history.accountId) await uploadSurplus(history);
+  else await syncSurplus(history);
+}
+
+/** The surplus list changed: upload it with the next debounced sync. */
+export function queueSurplusSync() {
+  if (!shouldWriteToSupabase()) return;
+  surplusQueued = true;
+  queueSync();
+}
+
 /**
  * Sync localStorage with Supabase (called on login)
  */
@@ -1651,6 +1726,7 @@ export async function syncWithSupabase() {
 
   const history = claimSyncHistory();
   if (!history) return;
+  if (claimSurplus(history.accountId)) surplusChanged();
   const cloudPrisms = await readCloud(history, loadPrismsFromSupabase);
   if (!isSyncCurrent(history)) return;
   cloudLoadFailed = cloudPrisms === null;
@@ -1753,6 +1829,7 @@ export async function syncWithSupabase() {
   }
 
   syncDeckHistory(history).catch(logHistoryFailure);
+  syncSurplus(history).catch(logSurplusFailure);
   debugLog('Synced with Supabase');
 }
 
@@ -1815,8 +1892,21 @@ let syncTimeout = null;
 // All prism IDs with unsynced local saves. A single ID slot would drop prism
 // A's cloud sync whenever prism B is saved inside the debounce window.
 const queuedPrismIds = new Set();
+let surplusQueued = false;
+
+function queueSync() {
+  clearTimeout(syncTimeout);
+  syncTimeout = setTimeout(() => {
+    syncTimeout = null;
+    drainQueuedSyncs();
+  }, 2000);
+}
 
 function drainQueuedSyncs() {
+  if (surplusQueued) {
+    surplusQueued = false;
+    sendSurplus().catch(logSurplusFailure);
+  }
   const prismIds = [...queuedPrismIds];
   queuedPrismIds.clear();
   for (const prismId of prismIds) {
@@ -1898,12 +1988,8 @@ export function savePrism(prism, kind = 'edit') {
 
   // Sync to Supabase if logged in (debounced to avoid race conditions on rapid saves)
   if (shouldWriteToSupabase()) {
-    clearTimeout(syncTimeout);
     queuedPrismIds.add(prism.id);
-    syncTimeout = setTimeout(() => {
-      syncTimeout = null;
-      drainQueuedSyncs();
-    }, 2000);
+    queueSync();
   }
 }
 

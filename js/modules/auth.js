@@ -1,6 +1,7 @@
 // Authentication module for Prism
 import { getSupabase, isConfigured, logToSupabase, loadSupabaseSdk, hasStoredSession, postSignedIn } from './supabase-client.js';
 import { syncWithSupabase, forgetSyncHistory } from './storage.js';
+import { releaseSurplus } from './surplus.js';
 import { clearEntitlementCache } from './billing.js';
 import { debugLog } from '../core/utils.js';
 import { showError } from '../core/notifications.js';
@@ -376,8 +377,9 @@ export async function signOut() {
   if (error) throw error;
 }
 
-// Deletes the signed-in account (/api/account-delete). This browser's PRISMs stay.
+// Deletes the signed-in account (/api/account-delete). This browser's PRISMs and surplus list stay.
 export async function deleteAccount() {
+  const userId = currentUser?.id;
   const response = await postSignedIn('/api/account-delete', { confirm: 'DELETE' }, 30000);
   const supabase = getSupabase();
   if (!response?.ok) {
@@ -390,6 +392,7 @@ export async function deleteAccount() {
     }
   }
   forgetSyncHistory();
+  releaseSurplus(userId);
   // The account is gone, so only the local session is left to drop.
   await supabase.auth.signOut({ scope: 'local' });
 }

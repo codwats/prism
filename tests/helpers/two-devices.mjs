@@ -1,7 +1,7 @@
 // Two devices, one cloud (#416). Each device is its own localStorage; the cloud
 // is an in-memory stand-in for the Supabase tables storage.js reads and writes
 // (prisms, decks, deck_cards via replace_deck_cards and its #513 stamp, planned_swaps,
-// token_choices, deck_history), with the schema's cascades and ownership RLS (each account sees and writes only its
+// token_choices, deck_history, surplus_cards), with the schema's cascades and ownership RLS (each account sees and writes only its
 // own PRISMs) and no updated_at triggers. Each device's clock is the
 // mocked Date, so a scenario sets the time each action happens at, skew included.
 //
@@ -18,16 +18,26 @@ globalThis.localStorage = {
 	clear: () => active.clear(),
 };
 
-const tables = { prisms: new Map(), decks: new Map(), deck_cards: new Map(), planned_swaps: new Map(), token_choices: new Map(), deck_history: new Map() };
-// token_choices and deck_history have a composite primary key; every other table has `id`.
+const tables = { prisms: new Map(), decks: new Map(), deck_cards: new Map(), planned_swaps: new Map(), token_choices: new Map(), deck_history: new Map(), surplus_cards: new Map() };
+// token_choices, deck_history and surplus_cards have a composite primary key; every other table has `id`.
 const keyOf = (table, r) => (table === 'token_choices' ? `${r.prism_id}|${r.kind}|${r.oracle_id}|${r.deck_id}`
-	: table === 'deck_history' ? `${r.deck_id}|${r.id}` : r.id);
+	: table === 'deck_history' ? `${r.deck_id}|${r.id}`
+	: table === 'surplus_cards' ? `${r.user_id}|${r.card_key}` : r.id);
 // deck_history rows as each upload sent them, one array per request.
 export const historyUploads = [];
 // The select of each read of `prisms`.
 export const prismReads = [];
 // deck_history: 'missing' (schema not run), 'hangs' (never answers), or null.
 export const historyTable = { fault: null };
+// The same for surplus_cards, plus 'refuses' (every write fails).
+export const surplusTable = { fault: null };
+// surplus_cards rows as each upload sent them, one array per request.
+export const surplusUploads = [];
+// Async fn run once after the next read of surplus_cards has its rows.
+export const afterSurplusRead = { fn: null };
+const PAGE = 1000; // the most rows PostgREST returns for one read
+// As PostgREST prints a timestamptz.
+const timestamptz = (iso) => new Date(iso).toISOString().replace(/\.?0*Z$/, '+00:00');
 // Deck ids whose next replace_deck_cards call fails, as a dropped request would.
 export const failCardsOnce = new Set();
 // Deck id -> async fn run once just before that deck's next replace_deck_cards
@@ -52,13 +62,14 @@ export const account = { deleted: false, lapsed: false };
 let session = { user: { id: 'u1' } };
 let authChanged;
 const RLS = 'new row violates row-level security policy';
-const visible = (table, r, uid) => (table === 'prisms' ? r
+const visible = (table, r, uid) => (table === 'prisms' || table === 'surplus_cards' ? r
 	: tables.prisms.get(table === 'deck_history' ? tables.decks.get(r.deck_id)?.prism_id : r.prism_id))?.user_id === uid;
 // What Postgres answers an upsert row it refuses: the INSERT policy first, then
 // the UPDATE policy of the row the id already has (tests/prism-cap.sql).
 function refusal(table, r, uid) {
 	const refused = (message) => ({ code: '42501', message: `${message} for table "${table}"` });
 	if (!visible(table, r, uid)) return refused(RLS);
+	if (table === 'surplus_cards' && account.lapsed) return refused(RLS); // its INSERT policy, an upsert's too
 	const existing = tables[table].get(keyOf(table, r));
 	return existing && !visible(table, existing, uid) ? refused(`${RLS} (USING expression)`) : null;
 }
@@ -103,9 +114,14 @@ function from(table) {
 	let ignoreDuplicates = false;
 	let columns = '';
 	let deckId = null;
+	let max = PAGE;
 	const run = (uid) => {
 		if (historyTable.fault === 'missing' && (table === 'deck_history' || columns.includes('deck_history'))) {
 			return { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.deck_history' in the schema cache" } };
+		}
+		if (table === 'surplus_cards') {
+			if (surplusTable.fault === 'missing') return { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.surplus_cards' in the schema cache" } };
+			if (surplusTable.fault === 'refuses' && action !== 'select') return { data: null, error: { code: '23514', message: 'violates check constraint' } };
 		}
 		// deck_cards is kept per deck (as PRISM_SELECT nests it), so the
 		// fallback's DELETE + INSERT go by deck id.
@@ -120,6 +136,11 @@ function from(table) {
 			const error = rows.map((r) => refusal(table, r, uid)).find(Boolean);
 			if (error) return { data: null, error };
 			if (table === 'deck_history') historyUploads.push(structuredClone(rows));
+			if (table === 'surplus_cards') {
+				surplusUploads.push(structuredClone(rows));
+				// The keep_newest trigger (tests/surplus-cards.sql): an older change leaves the row as it is.
+				rows = rows.filter((r) => !(Date.parse(tables[table].get(keyOf(table, r))?.updated_at) > Date.parse(r.updated_at)));
+			}
 			for (const r of rows) if (!ignoreDuplicates || !tables[table].has(keyOf(table, r))) tables[table].set(keyOf(table, r), { ...tables[table].get(keyOf(table, r)), ...structuredClone(r) });
 			return { data: null, error: null };
 		}
@@ -129,6 +150,11 @@ function from(table) {
 		}
 		if (table === 'prisms' && failReads.on) return { data: null, error: { code: '42703', message: 'column prisms.proxy_times does not exist' } };
 		const data = match().map((r) => structuredClone(table === 'prisms' ? nest(r) : r));
+		if (table === 'surplus_cards') {
+			data.sort((a, b) => (a.card_key < b.card_key ? -1 : 1));
+			for (const r of data) r.updated_at = timestamptz(r.updated_at);
+			data.length = Math.min(data.length, max, PAGE);
+		}
 		if (table === 'prisms') {
 			prismReads.push(columns);
 			if (!columns.includes('deck_history')) for (const r of data) for (const d of r.decks) delete d.deck_history;
@@ -138,6 +164,8 @@ function from(table) {
 	const q = {
 		select: (list = '') => { columns = list; return q; },
 		order: () => q,
+		limit: (n) => { max = n; return q; },
+		gt: (col, val) => { filters.push((r) => r[col] > val); return q; },
 		eq: (col, val) => { if (col === 'deck_id') deckId = val; filters.push((r) => r[col] === val); return q; },
 		in: (col, vals) => { filters.push((r) => vals.includes(r[col])); return q; },
 		maybeSingle: () => { one = true; return q; },
@@ -146,6 +174,7 @@ function from(table) {
 		delete: () => { action = 'delete'; return q; },
 		then: (ok, err) => Promise.resolve(session.user.id).then(async (uid) => {
 			if (historyTable.fault === 'hangs' && (table === 'deck_history' || columns.includes('deck_history'))) await new Promise(() => {});
+			if (surplusTable.fault === 'hangs' && table === 'surplus_cards') await new Promise(() => {});
 			if (table === 'decks' && action === 'upsert' && beforeDeckUpsert.fn) {
 				const hook = beforeDeckUpsert.fn;
 				beforeDeckUpsert.fn = null;
@@ -155,6 +184,11 @@ function from(table) {
 			if (table === 'prisms' && action === 'select' && afterPrismsRead.fn) {
 				const hook = afterPrismsRead.fn;
 				afterPrismsRead.fn = null;
+				await hook();
+			}
+			if (table === 'surplus_cards' && action === 'select' && afterSurplusRead.fn) {
+				const hook = afterSurplusRead.fn;
+				afterSurplusRead.fn = null;
 				await hook();
 			}
 			return result;
@@ -265,6 +299,9 @@ export function reset() {
 	historyUploads.length = 0;
 	prismReads.length = 0;
 	historyTable.fault = null;
+	surplusTable.fault = null;
+	surplusUploads.length = 0;
+	afterSurplusRead.fn = null;
 	failReads.on = false;
 	failCardsOnce.clear();
 	beforeCardWrite.clear();
@@ -275,3 +312,6 @@ export function reset() {
 
 /** The cloud's copy of one PRISM row, nested the way PRISM_SELECT reads it. */
 export const cloudRow = (prismId) => (tables.prisms.has(prismId) ? nest(tables.prisms.get(prismId)) : null);
+
+/** The cloud's surplus list of one account, as `quantity name`, removed cards included. */
+export const cloudSurplus = (userId) => [...tables.surplus_cards.values()].filter((r) => r.user_id === userId).map((r) => `${r.quantity} ${r.name}`).sort();

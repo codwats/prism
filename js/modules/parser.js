@@ -81,6 +81,7 @@ export function parseLine(line) {
 export function parseDecklist(decklist, { keepSideboard = false } = {}) {
   const lines = decklist.split('\n');
   const cards = [];
+  const rows = new Map(); // the same cards by row, for lists of thousands (#514)
   const errors = [];
   const excludedLines = [];
 
@@ -157,9 +158,8 @@ export function parseDecklist(decklist, { keepSideboard = false } = {}) {
 
     // Main and sideboard copies of one card stay separate rows (the text and
     // export keep the split); processCards sums them for marking.
-    const normalizedName = result.name.toLowerCase().trim();
-    const existingCard = cards.find(c => c.name.toLowerCase().trim() === normalizedName
-      && !!c.isSideboard === !!result.isSideboard);
+    const rowKey = `${result.name.toLowerCase().trim()}|${!!result.isSideboard}`;
+    const existingCard = rows.get(rowKey);
     if (existingCard) {
       // Same section twice = separate printings (e.g. Archidekt basics per set): sum them.
       // Commander also listed in Deck = one card: flag it, don't double-count.
@@ -172,6 +172,7 @@ export function parseDecklist(decklist, { keepSideboard = false } = {}) {
     }
 
     cards.push(result);
+    rows.set(rowKey, result);
   }
 
   return {

@@ -38,6 +38,9 @@ export function clonePrism(prism) {
   return next;
 }
 
+/** Text as a search compares it: no case, accents or curly quotes. */
+export const foldText = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').toLowerCase();
+
 export function debounce(fn, ms = 150) {
   let t;
   return function(...args) { const ctx = this; clearTimeout(t); t = setTimeout(() => fn.apply(ctx, args), ms); };

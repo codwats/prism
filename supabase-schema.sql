@@ -2739,3 +2739,65 @@ BEGIN;
     ON deck_history FOR DELETE
     USING (deck_id IN (SELECT d.id FROM decks d JOIN prisms p ON d.prism_id = p.id WHERE p.user_id = auth.uid()));
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Surplus list (#514)
+-- ============================================
+-- Cards a player owns outside their decks: one row per card and account, beside
+-- `prisms`, not under one. card_key is the client's normalized card name.
+-- quantity 0 is a removed card, kept so the removal reaches every device, which
+-- is why there is no DELETE policy (rows go with the account). updated_at is
+-- the client's time of the change: surplus_cards_keep_newest runs the client's
+-- merge again, so a device that has not read a newer change can't undo it.
+-- INSERT is gated on is_entitled(), which an upsert's updates pass through too;
+-- reading never is. The client reads it in a query of its own, not in
+-- PRISM_SELECT: without this table PRISMs sync as usual and the list stays on
+-- each device until it exists. The deploy schema check does not cover it.
+-- Tests: tests/surplus-cards.sql.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS surplus_cards (
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+    card_key TEXT NOT NULL CHECK (char_length(card_key) BETWEEN 1 AND 400), -- lowercasing can lengthen a name
+    name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 200),
+    quantity INTEGER NOT NULL CHECK (quantity BETWEEN 0 AND 9999),
+    updated_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (user_id, card_key)
+  );
+
+  ALTER TABLE surplus_cards ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON surplus_cards FROM anon;
+
+  DROP POLICY IF EXISTS "Users can view own surplus list" ON surplus_cards;
+  CREATE POLICY "Users can view own surplus list"
+    ON surplus_cards FOR SELECT
+    USING (user_id = (SELECT auth.uid()));
+
+  DROP POLICY IF EXISTS "Members can add to own surplus list" ON surplus_cards;
+  CREATE POLICY "Members can add to own surplus list"
+    ON surplus_cards FOR INSERT
+    WITH CHECK (user_id = (SELECT auth.uid()) AND (SELECT is_entitled()));
+
+  DROP POLICY IF EXISTS "Users can update own surplus list" ON surplus_cards;
+  CREATE POLICY "Users can update own surplus list"
+    ON surplus_cards FOR UPDATE
+    USING (user_id = (SELECT auth.uid()))
+    WITH CHECK (user_id = (SELECT auth.uid()));
+
+  CREATE OR REPLACE FUNCTION surplus_cards_keep_newest()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    IF NEW.updated_at < OLD.updated_at THEN
+      RETURN NULL; -- leaves the row as it is
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS surplus_cards_keep_newest ON surplus_cards;
+  CREATE TRIGGER surplus_cards_keep_newest
+    BEFORE UPDATE ON surplus_cards
+    FOR EACH ROW EXECUTE FUNCTION surplus_cards_keep_newest();
+COMMIT;

@@ -4,10 +4,11 @@
  */
 
 import { startAuth, onAuthChange, getCurrentUser, signOut, updatePassword, updateEmail, updateAuthUI, ensureAuthReady, canPaintAuthState, connectDiscord, getIdentities, disconnectIdentity, deleteAccount } from './modules/auth.js';
-import { getAllPrisms, setCurrentPrism, deletePrism, savePrism, getCurrentPrism, getLastCloudSyncDate, syncWithSupabase } from './modules/storage.js';
+import { getAllPrisms, setCurrentPrism, deletePrism, savePrism, getCurrentPrism, getLastCloudSyncDate, syncWithSupabase, queueSurplusSync } from './modules/storage.js';
+import { surplusBackup, isSurplusBackup, restoreSurplus } from './modules/surplus.js';
 import { renderCloudLoadNotice } from './layout.js';
 import { createPrism, processCards } from './modules/processor.js';
-import { downloadJSON } from './modules/export.js';
+import { downloadJSON, downloadFile } from './modules/export.js';
 import { buildPrismFromJson } from './modules/prism-import.js';
 import { isMembershipDrawerAvailable, getSubscription, isEntitled, openBillingPortal, redeemCode, isYearCode, getYearMembershipEnd } from './modules/billing.js';
 import { initMembershipDrawer } from './modules/membership.js';
@@ -251,19 +252,22 @@ function setupEventListeners() {
     });
   }
 
-  // Download my data — one .json backup per PRISM (each restorable on its own)
+  // Download my data — one .json backup per PRISM and one for the surplus list
+  // (each restorable on its own)
   if (elements.btnDownloadData) {
     elements.btnDownloadData.addEventListener('click', () => {
       const prisms = getAllPrisms();
-      if (prisms.length === 0) {
-        showError('No PRISMs to download yet.');
+      const surplus = surplusBackup();
+      if (prisms.length === 0 && !surplus) {
+        showError('Nothing to download yet.');
         return;
       }
       prisms.forEach(prism => downloadJSON(prism));
+      if (surplus) downloadFile(surplus, 'prism_surplus_list.json', 'application/json');
     });
   }
 
-  // Restore from backup — imported file becomes a NEW PRISM
+  // Restore from backup — a PRISM's file becomes a NEW PRISM
   if (elements.btnOpenRestoreDialog) {
     elements.btnOpenRestoreDialog.addEventListener('click', () => {
       elements.restoreDialog?.setAttribute('open', '');
@@ -716,7 +720,8 @@ function handleNewPrism() {
 }
 
 /**
- * Restore a backup .json as a NEW PRISM (fresh id, existing PRISMs untouched).
+ * Restore a backup .json as a NEW PRISM (fresh id, existing PRISMs untouched),
+ * or a surplus list backup into the surplus list.
  */
 function handleRestoreBackup(e) {
   const file = e.target.files?.[0];
@@ -726,6 +731,13 @@ function handleRestoreBackup(e) {
   reader.onload = (event) => {
     try {
       const jsonData = JSON.parse(event.target.result);
+      if (isSurplusBackup(jsonData)) {
+        const count = restoreSurplus(jsonData);
+        queueSurplusSync();
+        elements.restoreDialog?.removeAttribute('open');
+        showSuccess(`Restored ${count} card${count === 1 ? '' : 's'} on your surplus list.`);
+        return;
+      }
       const newPrism = buildPrismFromJson(jsonData, { preserveId: false });
       savePrism(newPrism);
       renderPrismsList();
