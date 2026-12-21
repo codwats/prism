@@ -82,6 +82,38 @@ test('the next visit asks only for what is new, and a load cut short goes on whe
 	assert.equal(requests.length, 0);
 });
 
+test('details older than 30 days are asked for again, after the new cards; what is here stays when that fails', async (t) => {
+	t.mock.method(console, 'warn', () => {});
+	const DAY = 24 * 60 * 60 * 1000;
+	const store = memoryStore();
+	const visitWith = async (names) => {
+		const { loadCardDetails, cardDetails } = await page();
+		requests.length = 0;
+		await settle(loadCardDetails(() => names, () => {}, store));
+		return { asked: requests.map((r) => r.names), text: cardDetails('Sol Ring').text };
+	};
+	const printed = CARDS['sol ring'];
+	await visitWith(['Sol Ring', 'Card 1']);
+	CARDS['sol ring'] = { ...printed, oracle_text: 'New wording.' };
+	try {
+		mock.timers.tick(29 * DAY);
+		assert.deepEqual(await visitWith(['Sol Ring', 'Card 1']), { asked: [], text: printed.oracle_text });
+		mock.timers.tick(DAY);
+		failing = true;
+		assert.deepEqual(await visitWith(['Sol Ring', 'Card 1']), { asked: [['sol ring', 'card 1']], text: printed.oracle_text });
+		failing = false;
+		assert.deepEqual(await visitWith(['Sol Ring', 'Card 1', 'Card 2']), { asked: [['card 2'], ['sol ring', 'card 1']], text: 'New wording.' });
+		assert.deepEqual(await visitWith(['Sol Ring', 'Card 1']), { asked: [], text: 'New wording.' });
+		mock.timers.tick(31 * DAY);
+		delete CARDS['sol ring'];
+		assert.deepEqual(await visitWith(['Sol Ring']), { asked: [['sol ring']], text: 'New wording.' }, 'no longer found');
+		assert.deepEqual(await visitWith(['Sol Ring']), { asked: [], text: 'New wording.' });
+	} finally {
+		failing = false;
+		CARDS['sol ring'] = printed;
+	}
+});
+
 test('cards added while a load runs join it', async () => {
 	const { loadCardDetails, cardDetails } = await page();
 	const names = ['Card 1'];

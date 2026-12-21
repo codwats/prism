@@ -1358,8 +1358,26 @@ BEGIN;
   ALTER TABLE founders ENABLE ROW LEVEL SECURITY;
   -- founders: RLS enabled, zero policies — service role and SECURITY DEFINER only.
 
-  -- Redefined by the #574 block below, which adds 1-year codes. Re-run that
-  -- block after this one, or those Members lose their entitlement.
+  -- Printed 1-year codes (#574), here because is_entitled() reads them: its one
+  -- definition is below, so no re-run can take a source of Membership out of it
+  -- (tests/schema-rerun-entitlement.sql). Redeeming is in the #574 block.
+  CREATE TABLE IF NOT EXISTS year_codes (
+    code_hash TEXT PRIMARY KEY,
+    batch TEXT NOT NULL,
+    cancelled_at TIMESTAMPTZ,
+    redeemed_at TIMESTAMPTZ,
+    -- redeemed_at stays when the account is deleted, so a code cannot grant twice.
+    redeemed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    ends_at TIMESTAMPTZ,
+    CHECK ((redeemed_at IS NULL) = (ends_at IS NULL)),
+    CHECK (redeemed_at IS NOT NULL OR redeemed_by IS NULL),
+    CHECK (cancelled_at IS NULL OR redeemed_at IS NULL)
+  );
+  CREATE INDEX IF NOT EXISTS year_codes_redeemed_by ON year_codes (redeemed_by);
+  ALTER TABLE year_codes ENABLE ROW LEVEL SECURITY;
+  -- Zero policies, like backer_codes. The checkout function reads running years.
+  GRANT SELECT ON year_codes TO service_role;
+
   CREATE OR REPLACE FUNCTION is_entitled()
     RETURNS BOOLEAN
     LANGUAGE SQL
@@ -1375,7 +1393,9 @@ BEGIN;
       OR EXISTS (SELECT 1 FROM founders WHERE user_id = auth.uid())
       OR EXISTS (SELECT 1 FROM subscriptions
                   WHERE user_id = auth.uid()
-                    AND status IN ('active', 'trialing', 'past_due', 'unpaid'));
+                    AND status IN ('active', 'trialing', 'past_due', 'unpaid'))
+      OR EXISTS (SELECT 1 FROM year_codes
+                  WHERE redeemed_by = auth.uid() AND ends_at > now());
   $$;
 
   -- Both revokes are needed. Supabase's stock setup grants EXECUTE on public-
@@ -2518,48 +2538,10 @@ COMMIT;
 -- enforcement-cutover.md). Only the SHA-256 of a code is stored, loaded with
 -- scripts/year-codes.mjs. A code has 12 characters after PRISM and a lifetime
 -- code 8, so the two can never be the same.
+-- The year_codes table and is_entitled() are in the "Founders and the
+-- entitlement predicate" block above: run that one first, or this one fails.
 -- Tests: tests/year-codes.sql, tests/year-codes-parallel.sql. Safe to re-run.
 BEGIN;
-  CREATE TABLE IF NOT EXISTS year_codes (
-    code_hash TEXT PRIMARY KEY,
-    batch TEXT NOT NULL,
-    cancelled_at TIMESTAMPTZ,
-    redeemed_at TIMESTAMPTZ,
-    -- redeemed_at stays when the account is deleted, so a code cannot grant twice.
-    redeemed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
-    ends_at TIMESTAMPTZ,
-    CHECK ((redeemed_at IS NULL) = (ends_at IS NULL)),
-    CHECK (redeemed_at IS NOT NULL OR redeemed_by IS NULL),
-    CHECK (cancelled_at IS NULL OR redeemed_at IS NULL)
-  );
-  CREATE INDEX IF NOT EXISTS year_codes_redeemed_by ON year_codes (redeemed_by);
-  ALTER TABLE year_codes ENABLE ROW LEVEL SECURITY;
-  -- Zero policies, like backer_codes. The checkout function reads running years.
-  GRANT SELECT ON year_codes TO service_role;
-
-  -- As above, plus a running 1-year code.
-  CREATE OR REPLACE FUNCTION is_entitled()
-    RETURNS BOOLEAN
-    LANGUAGE SQL
-    STABLE
-    SECURITY DEFINER
-    SET search_path = public, pg_temp
-  AS $$
-    SELECT
-      NOT COALESCE(
-        (SELECT value = 'true'::jsonb FROM app_config WHERE key = 'payment_enforcement'),
-        false)
-      OR EXISTS (SELECT 1 FROM founders WHERE user_id = auth.uid())
-      OR EXISTS (SELECT 1 FROM subscriptions
-                  WHERE user_id = auth.uid()
-                    AND status IN ('active', 'trialing', 'past_due', 'unpaid'))
-      OR EXISTS (SELECT 1 FROM year_codes
-                  WHERE redeemed_by = auth.uid() AND ends_at > now());
-  $$;
-  REVOKE EXECUTE ON FUNCTION is_entitled() FROM public;
-  REVOKE EXECUTE ON FUNCTION is_entitled() FROM anon;
-  GRANT EXECUTE ON FUNCTION is_entitled() TO authenticated;
-
   -- When the caller's running year ends, for the profile. NULL without one, and
   -- for a Founder, whose Membership does not end.
   CREATE OR REPLACE FUNCTION year_membership_ends_at()

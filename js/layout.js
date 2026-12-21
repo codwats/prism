@@ -22,7 +22,7 @@ import {
   getCurrentPrism,
   onSyncStatusChange,
   isCloudLoadFailed,
-  syncWithSupabase,
+  retryCloudLoad,
 } from './modules/storage.js';
 import { applyColorScheme } from './modules/theme.js';
 import { initGlobalErrorReporting } from './core/telemetry.js';
@@ -108,16 +108,14 @@ export function renderCloudLoadNotice() {
   notice.setAttribute('variant', 'warning');
   notice.setAttribute('role', 'alert');
   const text = document.createElement('p');
-  text.textContent = "Sync failed: your PRISMs didn't load from the cloud. Changes stay on this device until they do.";
+  text.textContent = "Sync failed: your PRISMs didn't load from the cloud. Changes stay on this device for now.";
   const retry = document.createElement('wa-button');
   retry.setAttribute('size', 's');
   retry.textContent = 'Retry';
-  // Reload only when the load worked, to show what it pulled
   retry.addEventListener('click', async () => {
     retry.loading = true;
-    await syncWithSupabase().catch(err => console.error('Retry load failed:', err));
+    await retryCloudLoad();
     retry.loading = false;
-    if (!isCloudLoadFailed()) window.location.reload();
   });
   notice.append(text, retry);
   document.querySelector('main')?.prepend(notice);

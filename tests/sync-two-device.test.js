@@ -5,7 +5,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, afterPrismsRead, deleteCloudAccount, account, signInAs, switchedElsewhere, useToken, historyUploads, prismReads, historyTable, failReads } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, afterPrismsRead, deleteCloudAccount, account, signInAs, signOut, switchedElsewhere, useToken, historyUploads, prismReads, historyTable, failReads } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -1746,8 +1746,8 @@ test('switching accounts: every PRISM stays, one of a live account on this devic
 			assert.equal(S.isOtherAccountPrism(id), true, 'the notice names the other account');
 			assert.equal(S.getLastCloudSyncDate(id), null, 'no baseline for a refused upload');
 		}
-		assert.equal(S.isOtherAccountPrism(empty), false);
-		assert.equal(owner(empty), 'u2', 'a PRISM no account has goes to this one');
+		assert.equal(S.isOtherAccountPrism(empty), true, 'made under u1, though never uploaded');
+		assert.equal(owner(empty), undefined);
 		S.setCurrentPrism(edited);
 		addDeck('Added under u2', [card('Forest')]);
 		await sync();
@@ -1766,10 +1766,79 @@ test('switching accounts: every PRISM stays, one of a live account on this devic
 		assert.equal(S.isOtherAccountPrism(edited), false, 'back in its own account, it syncs');
 	});
 	assert.equal(cloudRow(edited).decks.length, 2, 'the edit made under u2 syncs once u1 is back');
+	assert.equal(owner(empty), 'u1', 'and so does the PRISM that had never uploaded');
 	await on('B', T(4), async () => {
 		await load();
-		assert.deepEqual(names(), ['Edited', 'Unchanged']);
+		assert.deepEqual(names(), ['Edited', 'Empty', 'Unchanged']);
 	});
+});
+
+test("a PRISM a free account never uploaded stays on the device under other accounts, and syncs once its own is a Member", async () => {
+	reset();
+	setLapsed(true);
+	const id = await on('A', T(0), async () => {
+		await signInAs('u1');
+		return syncedPrism('Private');
+	});
+	setLapsed(false);
+	for (const [min, user] of [[1, 'u2'], [2, 'u3']]) {
+		await on('A', T(min), async () => {
+			await signInAs(user);
+			assert.equal(S.isOtherAccountPrism(id), true, `the notice under ${user}`);
+			S.setCurrentPrism(id);
+			addDeck(`Added under ${user}`, [card('Forest')]);
+			await sync();
+			await load();
+			assert.equal(S.isOtherAccountPrism(id), true);
+			assert.equal(S.getLastCloudSyncDate(id), null);
+		});
+		assert.equal(cloudRow(id), null, `nothing went up as ${user}`);
+	}
+	await on('A', T(3), async () => {
+		await signInAs('u1');
+		assert.equal(S.isOtherAccountPrism(id), false);
+	});
+	assert.equal(owner(id), 'u1');
+	assert.equal(cloudRow(id).decks.length, 3);
+});
+
+test('a PRISM made signed out goes to the next account to sign in, whoever used the browser before', async () => {
+	reset();
+	await on('A', T(0), async () => {
+		signOut();
+		const first = await syncedPrism('Before any account');
+		await signInAs('u1');
+		assert.equal(owner(first), 'u1');
+		signOut();
+		const next = await syncedPrism('After u1 left');
+		await signInAs('u2');
+		assert.equal(owner(next), 'u2');
+		assert.equal(owner(first), 'u1');
+	});
+});
+
+test("deleting an account frees its PRISMs for the next one, uploaded or not, and no other account's", async () => {
+	reset();
+	const { deleteAccount } = await import('../js/modules/auth.js');
+	setLapsed(true);
+	const [u1s, u2s] = await on('A', T(0), async () => {
+		await signInAs('u1');
+		const held = await syncedPrism('Of u1');
+		await signInAs('u2');
+		return [held, await syncedPrism('Of u2')];
+	});
+	setLapsed(false);
+	account.deleted = true;
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = async () => Response.json({ deleted: true });
+	await on('A', T(1), deleteAccount);
+	globalThis.fetch = realFetch;
+	await on('A', T(2), async () => {
+		await signInAs('u3');
+		assert.deepEqual(names(), ['Of u1', 'Of u2']);
+		assert.equal(S.isOtherAccountPrism(u1s), true);
+	});
+	assert.deepEqual([u1s, u2s].map(owner), [undefined, 'u3']);
 });
 
 test('signing out and back in to the same account keeps its history, so a delete made on B is not undone', async () => {
@@ -1783,6 +1852,7 @@ test('signing out and back in to the same account keeps its history, so a delete
 			// A browser from before the account was recorded: its history is this account's.
 			const data = JSON.parse(localStorage.getItem('prism_data'));
 			delete data.syncState.accountId;
+			for (const baseline of Object.values(data.syncState.prismBaselines)) delete baseline.accountId;
 			localStorage.setItem('prism_data', JSON.stringify(data));
 		});
 		await on('B', T(1), async () => {
@@ -1798,6 +1868,80 @@ test('signing out and back in to the same account keeps its history, so a delete
 			assert.equal(S.isOtherAccountPrism(S.getAllPrisms()[0].id), true);
 		});
 	}
+});
+
+for (const [when, removedBy] of [['before the switch, not yet synced', 'u1'], ['while the other account is signed in', 'u2']]) {
+	test(`a deck, a split group and a Planned swap removed ${when} stay removed, and only from their own account`, async () => {
+		reset();
+		const [id, theirs] = await on('A', T(0), async () => {
+			await signInAs('u2');
+			const theirId = await syncedPrism('Theirs');
+			await signInAs('u1');
+			const mineId = await syncedPrism('Mine');
+			addDeck('Cut', [card('Opt')]);
+			addDeck('Split', [card('Shock')]);
+			S.savePrism(P.splitDeck(prism(), deck(prism(), 'Split').id, 2));
+			S.savePrism(queueSwap(prism(), { incoming: 'Ponder', outgoing: 'Sol Ring', deckId: deck(prism(), 'D').id }));
+			await sync();
+			return [mineId, theirId];
+		});
+		const before = cloudRow(id);
+		assert.deepEqual([before.decks.length, before.split_groups.length, before.planned_swaps.length], [4, 1, 1]);
+		const theirsBefore = cloudRow(theirs);
+
+		const removeAll = () => {
+			S.setCurrentPrism(id);
+			deleteDeck('Cut');
+			S.savePrism(P.unsplitGroup(prism(), prism().splitGroups[0].id));
+			S.savePrism(removeSwap(prism(), prism().plannedSwaps[0].id));
+		};
+		await on('A', T(5), async () => {
+			if (removedBy === 'u1') removeAll();
+			await signInAs('u2');
+			if (removedBy === 'u2') removeAll();
+			await sync();
+			await load();
+		});
+		assert.deepEqual(cloudRow(id), before, "u2's syncs touch nothing of u1's");
+		assert.deepEqual(cloudRow(theirs).decks, theirsBefore.decks);
+
+		await on('A', T(9), async () => {
+			await signInAs('u1');
+			S.setCurrentPrism(id);
+			assert.equal(deck(prism(), 'Cut'), undefined);
+			assert.deepEqual([prism().decks.length, prism().splitGroups.length, prism().plannedSwaps.length], [2, 0, 0]);
+		});
+		assert.deepEqual([cloudRow(id).decks.length, cloudRow(id).split_groups.length, cloudRow(id).planned_swaps.length], [2, 0, 0]);
+		assert.equal(cloudRow(theirs).decks.length, 1);
+	});
+}
+
+test("a deck removed under another account comes back when its own account edited it later", async () => {
+	reset();
+	const id = await on('A', T(0), async () => {
+		await signInAs('u1');
+		const mine = await syncedPrism('Mine');
+		addDeck('Kept', [card('Opt')]);
+		await sync();
+		return mine;
+	});
+	await on('A', T(2), async () => {
+		await signInAs('u2');
+		S.setCurrentPrism(id);
+		deleteDeck('Kept');
+	});
+	useToken('u1');
+	await on('B', T(5), async () => {
+		await signInAs('u1');
+		S.setCurrentPrism(id);
+		editCards('Kept', [card('Ponder')]);
+		await sync();
+	});
+	await on('A', T(9), async () => {
+		await signInAs('u2');
+		await signInAs('u1');
+		assert.deepEqual(cardNames(S.getPrism(id).decks.find((d) => d.name === 'Kept')), ['Ponder']);
+	});
 });
 
 // The first account's PRISM and the second's, both on A, the first signed in.

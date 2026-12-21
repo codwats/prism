@@ -1,8 +1,8 @@
 // #495: each save that changes a deck's cards adds one dated entry to that
 // deck's history, through the real build-page handlers and savePrism.
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, signInAs } from './helpers/two-devices.mjs';
 
 // Permissive DOM fakes for the build-page handlers (as in restore-decklist.test.js).
 function fakeElement() {
@@ -224,7 +224,7 @@ test('a mark reads and writes no history', () => {
 
 // Browsers count UTF-16 code units over every key; most allow about 5 million.
 function limitStorage(limit) {
-	const { setItem } = localStorage;
+	const { setItem, removeItem } = localStorage;
 	const held = new Map([HISTORY_KEY, 'prism_data', 'filler'].map((k) => [k, (localStorage.getItem(k) || '').length]));
 	localStorage.setItem = (k, v) => {
 		const others = [...held].reduce((sum, [key, size]) => sum + (key === k ? 0 : size), 0);
@@ -232,7 +232,8 @@ function limitStorage(limit) {
 		held.set(k, v.length);
 		setItem(k, v);
 	};
-	return () => { localStorage.setItem = setItem; };
+	localStorage.removeItem = (k) => { held.delete(k); removeItem(k); };
+	return () => Object.assign(localStorage, { setItem, removeItem });
 }
 
 test('a full localStorage costs history, never deck data', async () => {
@@ -260,6 +261,38 @@ test('with no history left to give up, a full localStorage still fails the save 
 	} finally {
 		release();
 	}
+});
+
+test('history that cannot be read stops no save, sync, page load, delete or save with storage full', async (t) => {
+	t.mock.method(console, 'error', () => {});
+	start();
+	const { id } = state.currentPrism;
+	const beta = () => S.getPrism(id).decks.find((d) => d.id === 'Beta').cards[0].name;
+	const corrupt = () => localStorage.setItem(HISTORY_KEY, JSON.stringify({ [id]: { Alpha: [null, null], Beta: [null, null] } }));
+	await on('A', T(5), async () => {
+		await signInAs('u1');
+		corrupt();
+		swapFirstCard('Beta', 'Shock');
+		mock.timers.tick(2000); // the debounce
+	});
+	assert.equal(cloudRow(id).decks.find((d) => d.id === 'Beta').deck_cards[0].card_name, 'Shock', 'the save was queued and went up');
+	await on('A', T(6), async () => {
+		corrupt();
+		await S.syncWithSupabase();
+		await S.forceSyncCurrentPrism();
+		assert.equal(S.isCloudLoadFailed(), false);
+	});
+	corrupt();
+	const release = limitStorage(localStorage.getItem('prism_data').length + localStorage.getItem(HISTORY_KEY).length + 50);
+	try {
+		S.savePrism(updateDeckInPrism(S.getPrism(id), 'Beta', { cards: [card('B'.repeat(120))] }));
+		assert.equal(beta(), 'B'.repeat(120), 'it gives way to the deck');
+	} finally {
+		release();
+	}
+	corrupt();
+	S.deletePrism(id);
+	assert.equal(S.getPrism(id), null);
 });
 
 test('a localStorage that refuses every write fails the save instead of hanging', async () => {

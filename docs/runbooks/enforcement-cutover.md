@@ -390,7 +390,9 @@ COMMIT;
 
 Cards in extra Spirit Guides and store kits carry a code for one year of
 Membership (#574): `PRISM-XXXX-XXXX-XXXX`, redeemed at `prismmtg.com/redeem`.
-Apply the **Printed 1-year Membership codes** migration first.
+First apply the **Founders and the entitlement predicate** migration again (it
+holds the `year_codes` table and the one `is_entitled()`), then **Printed 1-year
+Membership codes**.
 
 1. Pick a batch name per print run (`kit-2027-01`). Run, with an output folder
    **outside the repo** and the same secret as the claim codes:

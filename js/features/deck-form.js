@@ -27,7 +27,7 @@ import {
 } from "../modules/processor.js";
 import { savePrism } from "../modules/storage.js";
 import { canonicalizeCards } from "../modules/scryfall.js";
-import { listedRemovals, trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
+import { watchListedRemovals, trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
 import {
   getMarkTallies,
   unmarkCardsWithNewStripes,
@@ -511,7 +511,7 @@ export async function handleDeckSubmit(e) {
     // retires that mark's stale Done keys, even on a card that left the PRISM (#421)
     const beforeTallies = getMarkTallies();
     const beforeCards = processCards(state.currentPrism); // for the Pool mark ticks (#548)
-    const listedBefore = listedRemovals(state.currentPrism).size;
+    const countAutoCleared = watchListedRemovals(state.currentPrism);
 
     // Create deck
     const deck = createDeck({
@@ -533,7 +533,7 @@ export async function handleDeckSubmit(e) {
     trackStalePoolMarks(state.currentPrism, beforeCards);
     trackStaleProxyMarks(state.currentPrism); // copies back may close a proxy mark row (#549)
     // Marks to Clear entries the new deck needs the mark of (#566)
-    const autoClearedCount = listedBefore - listedRemovals(state.currentPrism).size;
+    const autoClearedCount = countAutoCleared(state.currentPrism);
 
     savePrism(state.currentPrism);
 
@@ -553,7 +553,7 @@ export async function handleDeckSubmit(e) {
       message += ` ${unmarkedCount} card${unmarkedCount > 1 ? "s" : ""} unchecked (new stripes added).`;
     }
     if (autoClearedCount > 0) {
-      message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from removed list.`;
+      message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
     }
     showSuccess(message);
   } finally {

@@ -129,7 +129,7 @@ _Avoid_: card type (a card can have several), category
 _In code_: `mainType()` in `comparables.js`, shared with the Swap Planner's comparable search.
 
 **Mark to clear**:
-A mark on a sleeve for a deck that no longer needs the card. Arises when a card leaves a decklist or its quantity drops, or when a split variant's child mark stops being needed while the variant keeps the card (another variant gained it, so the card is shared by every variant). A card leaving a variant whose child mark was never painted leaves nothing to clear. Lowercase in prose; the Mark sleeves view switch reads **Marks to Clear**. Named for the job, not the state: "stale mark" left players and partners asking what it meant.
+A mark on a sleeve for a deck that no longer needs the card. Arises when a card leaves a decklist or its quantity drops, or when a split variant's child mark stops being needed while the variant keeps the card (another variant gained it, so the card is shared by every variant). A card leaving a variant whose child mark was never painted leaves nothing to clear. The list shows only marks no current deck needs: a mark on the slot and in the color of a deck that runs the card is not listed, and is again once that deck stops needing it. Lowercase in prose; the Mark sleeves view switch reads **Marks to Clear**. Named for the job, not the state: "stale mark" left players and partners asking what it meant.
 _Avoid_: stale mark, removed card, pending removal
 _In code_: `removedCards`, and the filter value is `removed`.
 
@@ -186,7 +186,8 @@ _Avoid_: frozen, locked, suspended, sync disabled
 **Failed cloud load**:
 The player's PRISMs did not load from the cloud, so this device writes nothing to
 it until a load works. Every page says so as *Sync failed*, says changes stay on
-this device, and offers **Retry**: build.html in its sync indicator, every other
+this device for now (not until a load works: an account that is not a Member
+uploads nothing after it either), and offers **Retry**: build.html in its sync indicator, every other
 page in one message above the content. Not **Paused sync**, which is a lapse.
 
 **Membership**:

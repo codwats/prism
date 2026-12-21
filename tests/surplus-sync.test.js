@@ -146,6 +146,21 @@ test('another account signing in on this browser neither shows, uploads nor lose
 	assert.deepEqual(cloudSurplus('u1'), ['1 Opt', '2 Sol Ring'], 'the waiting change went up as u1');
 });
 
+test("taking another account's cards leaves that account's changes waiting, and they go up when it is back", async () => {
+	await start('2 Sol Ring', '1 Opt');
+	await on('A', T(10), async () => {
+		L.setSurplus([{ name: 'Opt', quantity: 0 }, { name: 'Shock', quantity: 3 }]); // not synced yet
+		await signInAs('u2');
+		await edit(L.takeOtherSurplus, []);
+		assert.deepEqual([list(), others()], [['2 Sol Ring', '3 Shock'], []]);
+		assert.deepEqual(cloudSurplus('u2'), ['2 Sol Ring', '3 Shock']);
+		assert.deepEqual(cloudSurplus('u1'), ['1 Opt', '2 Sol Ring']);
+		await signInAs('u1');
+		assert.deepEqual([list(), others()], [['2 Sol Ring', '3 Shock'], []]);
+	});
+	assert.deepEqual(cloudSurplus('u1'), ['0 Opt', '2 Sol Ring', '3 Shock']);
+});
+
 test('an account switch while the list is being read or written puts nothing in the wrong account', async () => {
 	for (const switchAccount of [() => switchedElsewhere('u2'), () => useToken('u2')]) {
 		await start('2 Sol Ring');

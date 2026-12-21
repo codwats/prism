@@ -2,10 +2,11 @@
  * Surplus list (#514): cards the player owns that are in none of their decks,
  * with a quantity each. One list per player, outside every PRISM.
  *
- * Its own localStorage key holds `{ owner, lists: { [account id]: rows } }`:
+ * Its own localStorage key holds `{ owner, lists: { [account id]: rows }, taken }`:
  * the list `owner` names is the one shown, and '' is a list no account has used
  * yet. A row is `{ name, quantity, updatedAt }`, one per card. A removed card
- * stays as quantity 0, so a removal syncs like any other change.
+ * stays as quantity 0, so a removal syncs like any other change. `taken` counts
+ * the copies one account took from another's list, per card.
  */
 import { markingCards, normalizeCardName, parseDecklist } from './parser.js';
 import { isObject } from '../core/utils.js';
@@ -125,18 +126,23 @@ export function restoreSurplus({ surplus }) {
 // Accounts (#579): each account's list stays apart on a shared browser
 // ---------------------------------------------------------------------------
 
-const othersIn = ({ owner, lists }) => markingCards(Object.keys(lists).filter((id) => id !== owner)
-  .flatMap((id) => lists[id].filter((row) => row.quantity > 0)))
-  .map(({ name, quantity }) => ({ name, quantity }));
+// A copy taken from another list is on both, so `taken` comes off the count,
+// whichever account is signed in.
+const othersIn = ({ owner, lists, taken = [] }) => {
+  const took = new Map(taken.map(({ name, quantity }) => [normalizeCardName(name), quantity]));
+  return markingCards(Object.keys(lists).filter((id) => id !== owner).flatMap((id) => lists[id].filter((row) => row.quantity > 0)))
+    .map(({ name, quantity }) => ({ name, quantity: quantity - (took.get(normalizeCardName(name)) || 0) }))
+    .filter(({ quantity }) => quantity > 0);
+};
 
-/** The cards on lists other accounts left in this browser. */
+/** The cards on lists other accounts left in this browser, less those already taken. */
 export const otherSurplus = () => othersIn(load());
 
-/** Move those cards onto the list shown. Throws when storage is full. */
+/** Copy those cards onto the list shown; the other lists stay as they are. Throws when storage is full. */
 export const takeOtherSurplus = () => change((list, store) => {
-  const cards = added(list, othersIn(store));
-  store.lists = {};
-  return cards;
+  const cards = othersIn(store);
+  store.taken = markingCards([...(store.taken || []), ...cards]);
+  return added(list, cards);
 });
 
 /**

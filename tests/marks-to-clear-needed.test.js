@@ -25,7 +25,7 @@ Object.assign(globalThis.document, { getElementById: () => fakeElement(), queryS
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
 const { createPrism, createDeck, createSplitGroup, addDeckToPrism, moveStripeToPosition } = await import('../js/modules/processor.js');
-const { applySwap, listedRemovals, removalKey } = await import('../js/modules/swap.js');
+const { applySwap, listedRemovals, watchListedRemovals, removalKey } = await import('../js/modules/swap.js');
 const { planSleeveReuse } = await import('../js/modules/sleeve-reuse.js');
 const { state } = await import('../js/core/state.js');
 const { handleClearRemoved, handleDeleteConfirm, handleEditClick, handleEditConfirm, handleUnsplit } = await import('../js/features/deck-list.js');
@@ -93,6 +93,17 @@ test('a replacement deck running fewer copies leaves only the extra ones to clea
 	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`]);
 	const { freedSleeves, spareSleeves } = planSleeveReuse(state.currentPrism);
 	assert.equal([...freedSleeves, ...spareSleeves].reduce((n, s) => n + s.copies, 0), 2, 'Sleeve reuse agrees');
+});
+
+test('a change is told how many entries it took off the list, not how much shorter the list is', () => {
+	reset();
+	use([deck('Old', 1, RED, [card('Sol Ring'), card('Opt')]), deck('Other', 2, BLUE, [card('Island')])]);
+	del('Old');
+	const countAutoCleared = watchListedRemovals(state.currentPrism);
+	add(deck('New', 1, RED, [card('Sol Ring')]));
+	del('Other');
+	assert.deepEqual(toClear(), [`Island 2 ${BLUE} x1`, `Opt 1 ${RED} x1`]);
+	assert.equal(countAutoCleared(state.currentPrism), 1);
 });
 
 test('a Swap that brings the card to the deck now on the slot closes the entry', () => {

@@ -89,14 +89,49 @@ test('a list made signed out becomes the first account\'s; another account never
 	assert.deepEqual(list(), ['1 Sol Ring'], 'and it is back with its account');
 });
 
-test('another account\'s cards move over only when asked, and once', () => {
+test('another account\'s cards are copied only when asked, and once; its own list stays as it was', () => {
 	start('2 Sol Ring\n1 Opt');
 	L.claimSurplus('u1');
 	L.setSurplus([{ name: 'Opt', quantity: 0 }]);
+	const unsynced = L.surplusToSync('u1', new Map());
 	L.claimSurplus('u2');
 	L.addSurplus([{ name: 'Sol Ring', quantity: 1 }, { name: 'Opt', quantity: 1 }]);
 	L.takeOtherSurplus();
 	assert.deepEqual(list(), ['1 Opt', '3 Sol Ring'], 'a card u1 removed takes nothing off');
+	assert.deepEqual(L.otherSurplus(), []);
+	L.setSurplus([{ name: 'Sol Ring', quantity: 0 }]);
+	assert.deepEqual(L.otherSurplus(), [], 'nor offered again once taken off the list');
+	assert.deepEqual(L.surplusToSync('u1', new Map()), unsynced);
+
+	L.claimSurplus('u1');
+	assert.deepEqual(list(), ['2 Sol Ring']);
+	L.addSurplus([{ name: 'Sol Ring', quantity: 3 }, { name: 'Shock', quantity: 1 }]);
+	assert.deepEqual(L.otherSurplus(), [{ name: 'Opt', quantity: 1 }], 'u1 is offered what u2 has');
+	L.claimSurplus('u2');
+	assert.deepEqual(L.otherSurplus(), [{ name: 'Sol Ring', quantity: 3 }, { name: 'Shock', quantity: 1 }], 'only what u1 added since');
+});
+
+test('copies one account took are not offered back to the account they came from, nor twice to a third', () => {
+	start('2 Sol Ring');
+	L.claimSurplus('u1');
+	L.claimSurplus('u2');
+	L.addSurplus([{ name: 'Sol Ring', quantity: 1 }]);
+	L.takeOtherSurplus();
+	assert.deepEqual(list(), ['3 Sol Ring']);
+	L.claimSurplus('u1');
+	assert.deepEqual(L.otherSurplus(), [{ name: 'Sol Ring', quantity: 1 }], "u2's own copy only");
+	L.claimSurplus('u3');
+	assert.deepEqual(L.otherSurplus(), [{ name: 'Sol Ring', quantity: 3 }]);
+});
+
+test('cards taken while no account is signed in are not offered to the one that signs in', () => {
+	start('1 Sol Ring');
+	L.claimSurplus('u1');
+	L.claimSurplus('u2');
+	L.releaseSurplus('u2');
+	L.takeOtherSurplus();
+	L.claimSurplus('u3');
+	assert.deepEqual(list(), ['1 Sol Ring']);
 	assert.deepEqual(L.otherSurplus(), []);
 });
 

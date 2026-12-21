@@ -8,7 +8,6 @@ import { normalizeCardName } from './parser.js';
 
 // A database of its own: a new store in oracle-tags.js's 'prism' would need a
 // version upgrade, which waits on every other open tab.
-// shortcut: kept forever, so errata don't arrive; store a date and refetch if that matters.
 const idbStore = {
   async run(mode, fn) {
     const db = await new Promise((resolve, reject) => {
@@ -37,34 +36,54 @@ const idbStore = {
   },
 };
 
+const MAX_AGE = 30 * 24 * 60 * 60 * 1000; // then asked for again: rules text gets errata
+
 // Normalized name to details; null is a card Scryfall doesn't know, asked again next visit.
 const known = new Map();
+const loadedAt = new Map(); // by the same name, in ms
 let restored = false;
 
 /** What is known of a card: its details, null when Scryfall has no such card, undefined when not loaded yet. */
 export const cardDetails = (name) => known.get(normalizeCardName(name));
 
+const isOld = (key) => known.get(key) && !(Date.now() - loadedAt.get(key) < MAX_AGE);
+
 /**
  * Load the details of every card `getNames` lists that are not known yet, 75
- * per request. It is asked again before each request, so cards added meanwhile
- * join in. `onLoaded` runs once with what this browser kept from earlier
- * visits, then after each request.
- * @throws when a request fails; what loaded before that stays
+ * per request, then again those loaded over 30 days ago. It is asked again
+ * before each request, so cards added meanwhile join in. `onLoaded` runs once
+ * with what this browser kept from earlier visits, then after each request.
+ * @throws when a request for new cards fails; what loaded before that stays
  */
 export async function loadCardDetails(getNames, onLoaded, store = idbStore) {
   if (!restored) {
     const kept = await store.read().catch((err) => { console.warn('Card details not read:', err.message); return []; });
-    for (const [key, details] of kept) known.set(key, details);
+    for (const [key, { loadedAt: at, ...details }] of kept) {
+      known.set(key, details);
+      loadedAt.set(key, at);
+    }
     restored = true;
   }
   onLoaded();
   for (;;) {
-    const missing = new Set(getNames().map(normalizeCardName).filter((key) => key && !known.has(key))); // an empty name fails the whole request
-    if (missing.size === 0) return;
-    const batch = [...missing].slice(0, COLLECTION_BATCH_SIZE);
-    const found = await getCardDetails(batch);
-    for (const key of batch) known.set(key, found.get(key) || null);
-    await store.write([...found]).catch((err) => console.warn('Card details not kept:', err.message));
+    const keys = [...new Set(getNames().map(normalizeCardName).filter(Boolean))]; // an empty name fails the whole request
+    const missing = keys.filter((key) => !known.has(key));
+    const batch = (missing.length > 0 ? missing : keys.filter(isOld)).slice(0, COLLECTION_BATCH_SIZE);
+    if (batch.length === 0) return;
+    let found;
+    try {
+      found = await getCardDetails(batch);
+    } catch (err) {
+      if (missing.length > 0) throw err;
+      console.warn('Card details not refreshed:', err.message); // the old ones still work
+      return;
+    }
+    for (const key of batch) {
+      known.set(key, found.get(key) || known.get(key) || null);
+      loadedAt.set(key, Date.now());
+    }
+    await store.write(batch.filter((key) => known.get(key)).map((key) => [key, { ...known.get(key), loadedAt: loadedAt.get(key) }]))
+      .catch((err) => console.warn('Card details not kept:', err.message));
     onLoaded();
   }
 }
