@@ -2707,8 +2707,9 @@ COMMIT;
 -- the deck's latest 100. Rows go with their deck. Keyed by deck first, which
 -- also serves the per-deck read. Owner-only through the deck, like deck_cards;
 -- history is free, so INSERT has no is_entitled() gate (the client pauses its
--- writes on a Lapse). Deploy before the client that selects it: PRISM_SELECT
--- embeds deck_history, so a missing table fails every cloud read.
+-- writes on a Lapse). The client reads it in a query of its own, not in
+-- PRISM_SELECT: without this table decks sync as usual and history stays on
+-- each device until it exists. The deploy schema check does not cover it.
 -- Tests: tests/deck-history.sql.
 BEGIN;
   CREATE TABLE IF NOT EXISTS deck_history (

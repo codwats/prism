@@ -5,7 +5,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, afterPrismsRead, deleteCloudAccount, account, signInAs, switchedElsewhere, useToken, historyUploads } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, afterPrismsRead, deleteCloudAccount, account, signInAs, switchedElsewhere, useToken, historyUploads, prismReads, historyTable } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -1727,6 +1727,7 @@ test('edits made offline on two devices both appear in the deck history after a 
 	await on('A', T(20), sync);
 	await on('B', T(21), sync);
 	await on('A', T(30), load);
+	await on('B', T(31), load); // history arrives with a page load, not a save
 	for (const device of ['A', 'B']) {
 		await on(device, T(40), () => assert.deepEqual(historyLog('Alpha'), [
 			'edit +1 B Card -1 Alpha Card', 'edit +1 A Card -1 Alpha Card', 'added',
@@ -1758,6 +1759,50 @@ test('a sync sends only the history entries the cloud lacks', async () => {
 	assert.deepEqual(historyUploads, [], 'a mark sends no history');
 	await on('A', T(12), async () => { editCards('Alpha', [card('Opt')]); await sync(); });
 	assert.deepEqual(historyUploads.map((rows) => rows.map((r) => r.changes)), [[['+1 Opt', '-1 Shock']]]);
+});
+
+test('history is read once per page load, never by a save', async () => {
+	await seed();
+	const historyReads = () => prismReads.filter((columns) => columns.includes('deck_history')).length;
+	prismReads.length = 0;
+	await on('A', T(10), load);
+	assert.deepEqual([prismReads.length, historyReads()], [2, 1], 'in a query of its own');
+	await on('A', T(11), async () => { editCards('Alpha', [card('Shock')]); await sync(); });
+	await on('A', T(12), async () => { editCards('Alpha', [card('Opt')]); await sync(); });
+	assert.deepEqual([prismReads.length, historyReads()], [4, 1]);
+	assert.equal(historyUploads.at(-1).length, 1);
+});
+
+for (const fault of ['missing', 'hangs']) {
+	test(`with deck_history ${fault === 'missing' ? 'missing' : 'not answering'}, decks sync, history stays here, and it goes up once the table works`, async () => {
+		const id = await seed();
+		historyTable.fault = fault;
+		const statuses = [];
+		const stop = S.onSyncStatusChange((status) => statuses.push(status));
+		await on('A', T(10), load);
+		await on('A', T(11), async () => { editCards('Alpha', [card('Shock')]); await sync(); });
+		await on('B', T(12), load);
+		stop?.();
+		assert.deepEqual(statuses, ['syncing', 'synced']);
+		assert.equal(S.isCloudLoadFailed(), false);
+		await on('B', T(13), () => assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Shock'], 'the deck change arrived'));
+		await on('A', T(13), () => assert.deepEqual(historyLog('Alpha'), ['edit +1 Shock -1 Sol Ring -1 Alpha Card', 'added']));
+		historyTable.fault = null;
+		await on('A', T(20), load);
+		await on('B', T(21), load);
+		await on('B', T(22), () => assert.equal(historyLog('Alpha')[0], 'edit +1 Shock -1 Sol Ring -1 Alpha Card'));
+		assert.equal(cloudHistory(id, 'Alpha').length, 2);
+	});
+}
+
+test('an entry whose upload failed goes up with the next save', async () => {
+	const id = await seed();
+	await on('A', T(10), load);
+	historyTable.fault = 'missing';
+	await on('A', T(11), async () => { editCards('Alpha', [card('Shock')]); await sync(); });
+	historyTable.fault = null;
+	await on('A', T(12), async () => { setMarked(['Shock'], true); await sync(); });
+	assert.equal(cloudHistory(id, 'Alpha').length, 2);
 });
 
 test('a page open since before a sync neither loses nor repeats history entries', async () => {
@@ -1831,6 +1876,15 @@ test('a deck deleted on A and edited later on B comes back with the history B ho
 	await on('A', T(12), load);
 	await on('A', T(13), () => assert.deepEqual(historyLog('Alpha'), ['edit +1 Shock -1 Sol Ring -1 Alpha Card', 'added']));
 	assert.equal(cloudHistory(id, 'Alpha').length, 2);
+});
+
+test('a PRISM deleted on B and saved again by a page open on A goes back up with its history', async () => {
+	const id = await seed();
+	await on('A', T(5), load);
+	await on('B', T(10), () => { S.deletePrism(id); });
+	assert.equal(cloudRow(id), null);
+	await on('A', T(11), async () => { editCards('Alpha', [card('Shock')]); await sync(); });
+	assert.deepEqual([cloudHistory(id, 'Alpha').length, cloudHistory(id, 'Beta').length], [2, 1]);
 });
 
 test('a Lapse keeps history readable and recording here, and uploads it on rejoining', async () => {

@@ -60,12 +60,6 @@ export const PRISM_SELECT = `
       is_basic_land,
       sleeve,
       is_sideboard
-    ),
-    deck_history (
-      id,
-      changed_at,
-      kind,
-      changes
     )
   )
 `;

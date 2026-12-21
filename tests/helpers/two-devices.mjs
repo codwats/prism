@@ -24,6 +24,10 @@ const keyOf = (table, r) => (table === 'token_choices' ? `${r.prism_id}|${r.kind
 	: table === 'deck_history' ? `${r.deck_id}|${r.id}` : r.id);
 // deck_history rows as each upload sent them, one array per request.
 export const historyUploads = [];
+// The select of each read of `prisms`.
+export const prismReads = [];
+// deck_history: 'missing' (schema not run), 'hangs' (never answers), or null.
+export const historyTable = { fault: null };
 // Deck ids whose next replace_deck_cards call fails, as a dropped request would.
 export const failCardsOnce = new Set();
 // Deck id -> async fn run once just before that deck's next replace_deck_cards
@@ -97,8 +101,12 @@ function from(table) {
 	let rows = [];
 	let one = false;
 	let ignoreDuplicates = false;
+	let columns = '';
 	let deckId = null;
 	const run = (uid) => {
+		if (historyTable.fault === 'missing' && (table === 'deck_history' || columns.includes('deck_history'))) {
+			return { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.deck_history' in the schema cache" } };
+		}
 		// deck_cards is kept per deck (as PRISM_SELECT nests it), so the
 		// fallback's DELETE + INSERT go by deck id.
 		if (table === 'app_logs') return { data: null, error: null };
@@ -121,10 +129,14 @@ function from(table) {
 		}
 		if (table === 'prisms' && failReads.on) return { data: null, error: { code: '42703', message: 'column prisms.proxy_times does not exist' } };
 		const data = match().map((r) => structuredClone(table === 'prisms' ? nest(r) : r));
+		if (table === 'prisms') {
+			prismReads.push(columns);
+			if (!columns.includes('deck_history')) for (const r of data) for (const d of r.decks) delete d.deck_history;
+		}
 		return { data: one ? (data[0] ?? null) : data, error: null };
 	};
 	const q = {
-		select: () => q,
+		select: (list = '') => { columns = list; return q; },
 		order: () => q,
 		eq: (col, val) => { if (col === 'deck_id') deckId = val; filters.push((r) => r[col] === val); return q; },
 		in: (col, vals) => { filters.push((r) => vals.includes(r[col])); return q; },
@@ -133,6 +145,7 @@ function from(table) {
 		insert: (r) => { action = 'insert'; rows = [].concat(r); return q; },
 		delete: () => { action = 'delete'; return q; },
 		then: (ok, err) => Promise.resolve(session.user.id).then(async (uid) => {
+			if (historyTable.fault === 'hangs' && (table === 'deck_history' || columns.includes('deck_history'))) await new Promise(() => {});
 			if (table === 'decks' && action === 'upsert' && beforeDeckUpsert.fn) {
 				const hook = beforeDeckUpsert.fn;
 				beforeDeckUpsert.fn = null;
@@ -201,11 +214,16 @@ globalThis.document = { head: { querySelector: () => null }, querySelector: () =
 // Debounced syncs never fire on their own; a scenario syncs explicitly.
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-11-01T10:00:00.000Z') });
 
-/** Run `fn` on device `name` with its clock reading `iso`. */
+/**
+ * Run `fn` on device `name` with its clock reading `iso`, and what it left
+ * going in the background (the deck history sync) before the next device's turn.
+ */
 export async function on(name, iso, fn) {
 	active = stores[name];
 	mock.timers.setTime(Date.parse(iso));
-	return fn();
+	const result = await fn();
+	await new Promise((resolve) => setImmediate(resolve));
+	return result;
 }
 
 /** Sign out, then in to an account, through auth.js: resolves once its sync is done and the page would reload. */
@@ -245,6 +263,8 @@ export function reset() {
 	account.deleted = false;
 	account.lapsed = false;
 	historyUploads.length = 0;
+	prismReads.length = 0;
+	historyTable.fault = null;
 	failReads.on = false;
 	failCardsOnce.clear();
 	beforeCardWrite.clear();

@@ -17,8 +17,8 @@ export const HISTORY_LIMIT = 100; // entries per deck
 // whichever deck they are on; a Member's cloud copy still keeps them.
 const MAX_CHARS = 1_000_000;
 
-// Where a PRISM just read from the cloud or a backup carries its history until
-// it is stored: { [deckId]: entries }. A Symbol, so it never reaches prism_data.
+// Where a PRISM just read from a backup carries its history until it is stored:
+// { [deckId]: entries }. A Symbol, so it never reaches prism_data.
 export const HISTORY = Symbol('prismDeckHistory');
 
 const KINDS = ['added', 'edit', 'import', 'swap'];
@@ -105,10 +105,10 @@ function cardChanges(oldCards = [], newCards = []) {
 const sameRows = (a = [], b = []) => a.length === b.length && a.every((card, i) => card.name === b[i].name
   && (card.quantity || 1) === (b[i].quantity || 1) && !card.isSideboard === !b[i].isSideboard);
 
-// Per deck the PRISM still holds, the newest entries of every source, one per id.
-function mergeSources(prism, ...sources) {
-  return Object.fromEntries((prism.decks || [])
-    .map(({ id }) => {
+// Per deck, the newest entries of every source, one per id.
+function mergeSources(deckIds, ...sources) {
+  return Object.fromEntries(deckIds
+    .map((id) => {
       const byId = new Map(sources.flatMap((source) => source?.[id] || []).map((entry) => [entry.id, entry]));
       return [id, [...byId.values()].sort(newestFirst).slice(0, HISTORY_LIMIT)];
     })
@@ -123,7 +123,7 @@ function mergeSources(prism, ...sources) {
 export function updateDeckHistory(prisms, incoming = {}) {
   const stored = load();
   save(Object.fromEntries(Object.entries(prisms)
-    .map(([id, prism]) => [id, mergeSources(prism, stored[id], incoming[id])])));
+    .map(([id, prism]) => [id, mergeSources((prism.decks || []).map((deck) => deck.id), stored[id], incoming[id])])));
 }
 
 /**
@@ -153,13 +153,14 @@ export function recordDeckHistory(prisms, prism, decksBefore, kind) {
 }
 
 /**
- * What a sync writes for one PRISM: the entries the cloud lacks, and the ids
+ * What a sync writes for one PRISM, given the history of every deck of it the
+ * cloud has ({ [deckId]: entries }): the entries the cloud lacks, and the ids
  * past the limit it still holds. An entry never changes, so nothing else goes up.
  */
-export function historyToSync(prism, cloudHistory = {}) {
-  const merged = mergeSources(prism, prismHistory(prism.id), cloudHistory);
+export function historyToSync(prismId, cloudHistory) {
+  const deckIds = Object.keys(cloudHistory);
+  const merged = mergeSources(deckIds, prismHistory(prismId), cloudHistory);
   const missing = (entries = [], from = []) => entries.filter(({ id }) => !from.some((entry) => entry.id === id));
-  const deckIds = (prism.decks || []).map((deck) => deck.id);
   return {
     added: deckIds.flatMap((deckId) => missing(merged[deckId], cloudHistory[deckId]).map((entry) => ({ deckId, ...entry }))),
     dropped: deckIds.flatMap((deckId) => missing(cloudHistory[deckId], merged[deckId]).map((entry) => entry.id)),
