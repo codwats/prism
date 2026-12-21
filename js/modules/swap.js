@@ -148,6 +148,19 @@ export function listedRemovals(prism) {
   return new Map(rows.map((rc) => [rc, unneededCopies(rc, needing(rc))]).filter(([, copies]) => copies > 0));
 }
 
+/**
+ * Note the rows Marks to Clear lists now, before a change. The function it
+ * returns takes the PRISM after it, and counts the ones no longer listed.
+ */
+export function watchListedRemovals(prism) {
+  const listedKeys = (p) => [...listedRemovals(p).keys()].map(removalKey);
+  const before = listedKeys(prism);
+  return (changed) => {
+    const after = new Set(listedKeys(changed));
+    return before.filter((key) => !after.has(key)).length;
+  };
+}
+
 // Copies stop needing a mark because they left (a new row lists them, or a
 // Sleeve swap took their sleeve): as many of a row's copies that were unlisted
 // while they needed it close, or one sleeve would be listed twice (#566).

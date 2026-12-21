@@ -5,7 +5,7 @@
 import { state } from '../core/state.js';
 import { getLogicalDeckCount, debugLog, pausedSyncDetail } from '../core/utils.js';
 import { createPrism, getUsedPositions, MAX_STRIPE_SLOTS, applyCommanderFallback } from '../modules/processor.js';
-import { getCurrentPrism, savePrism, setCurrentPrism, getPreferences, onSyncStatusChange, forceSyncCurrentPrism, getAllPrisms, isCloudWritePaused, getLastCloudSyncDate, isPrismLocalOnly, isOtherAccountPrism, isCloudLoadFailed, syncWithSupabase } from '../modules/storage.js';
+import { getCurrentPrism, savePrism, setCurrentPrism, getPreferences, onSyncStatusChange, forceSyncCurrentPrism, getAllPrisms, isCloudWritePaused, getLastCloudSyncDate, isPrismLocalOnly, isOtherAccountPrism, isCloudLoadFailed, retryCloudLoad } from '../modules/storage.js';
 import { startAuth, getCurrentUser, onAuthChange } from '../modules/auth.js';
 import { logToSupabase } from '../modules/supabase-client.js';
 import { initColorSwatches, placeDeckForm } from './deck-form.js';
@@ -491,15 +491,11 @@ function setupSyncStatus() {
   // The cloud load ran before this page listened (#563).
   if (isCloudLoadFailed()) showStatus('failed');
 
-  // A failed load is retried by loading again, in place: only a load that
-  // worked reloads, to show what it pulled, so a retry during an outage keeps
-  // what is typed on the page.
   async function retry() {
     if (!isCloudLoadFailed()) return forceSyncCurrentPrism();
     showStatus('syncing');
-    await syncWithSupabase().catch(err => console.error('Retry load failed:', err));
+    await retryCloudLoad();
     if (isCloudLoadFailed()) showStatus('failed');
-    else window.location.reload();
   }
 
   syncStatus.addEventListener('click', () => {

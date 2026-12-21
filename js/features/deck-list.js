@@ -37,6 +37,7 @@ import {
   unsplitWithRemovals,
   keepSeparateSleeves,
   listedRemovals,
+  watchListedRemovals,
   clearRemoval,
   removalKey,
 } from "../modules/swap.js";
@@ -202,7 +203,7 @@ export function handleClearRemoved(cardName, key) {
 
   updateRemovedFilterBadge();
   renderResults({ preserveRows: true });
-  showSuccess(`Cleared "${cardName}" from removed list.`);
+  showSuccess(`Cleared "${cardName}" from Marks to Clear.`);
 }
 
 /**
@@ -358,7 +359,7 @@ export async function handleEditConfirm() {
   const oldCards = beforeEdit.cards;
   const beforeTallies = getMarkTallies();
   const beforeCards = processCards(state.currentPrism);
-  const listedBefore = [...listedRemovals(state.currentPrism).keys()].map(removalKey);
+  const countAutoCleared = watchListedRemovals(state.currentPrism);
   const removedFromDeck = calculateRemovedCards(oldCards, parseResult.cards);
 
   if (!state.currentPrism.removedCards) state.currentPrism.removedCards = [];
@@ -398,8 +399,7 @@ export async function handleEditConfirm() {
   // its done state (#307).
   const stillPainted = clearReturnedRemovals(state.currentPrism, deck, now);
   const stalePainted = trackStaleMarks(state.currentPrism, beforeCards, now);
-  const listedAfter = new Set([...listedRemovals(state.currentPrism).keys()].map(removalKey));
-  const autoClearedCount = listedBefore.filter((key) => !listedAfter.has(key)).length;
+  const autoClearedCount = countAutoCleared(state.currentPrism);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
   const unmarkedCount = unmarkedKeys.length;
 
@@ -419,7 +419,7 @@ export async function handleEditConfirm() {
   if (removedCount > 0)
     message += ` ${removedCount} card${removedCount > 1 ? "s" : ""} marked for removal.`;
   if (autoClearedCount > 0)
-    message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from removed list.`;
+    message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
   showSuccess(message);
 }
 

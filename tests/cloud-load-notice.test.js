@@ -52,7 +52,7 @@ test('a failed load shows one message; Retry keeps it until a load works, then r
 	await S.syncWithSupabase();
 	assert.equal(main.children.length, 1);
 	const [text, retry] = main.children[0].children;
-	assert.match(text.textContent, /stay on this device/);
+	assert.match(text.textContent, /Changes stay on this device for now\./, "true for an account that is not a Member too");
 
 	await retry.listeners.click();
 	assert.equal(main.children.length, 1);

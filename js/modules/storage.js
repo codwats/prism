@@ -536,7 +536,7 @@ export function forgetSyncHistory() {
 // account's cloud and drop the PRISMs (#579), so its history starts over first.
 // History with no account recorded (older browsers) is taken as this account's,
 // and so is a PRISM no account was signed in for.
-// Returns what identifies the history, or null when signed out.
+// Returns the claim, which identifies the history, or null when signed out.
 function claimSyncHistory() {
   const accountId = getCurrentUser()?.id;
   if (!accountId) return null;
@@ -555,15 +555,15 @@ function claimSyncHistory() {
 
 // Whether storage still holds the history a sync claimed: not once any tab
 // reset it or signed in to another account.
-function isHistoryClaimed(history, storage) {
+function isHistoryClaimed(claim, storage) {
   const { accountId, resetAt } = ensureSyncState(storage);
-  return accountId === history.accountId && resetAt === history.resetAt;
+  return accountId === claim.accountId && resetAt === claim.resetAt;
 }
 
 // Whether a sync may go on after an await. If not, it stops: what it read or
 // was about to write is the previous account's, and the new one syncs itself.
-function isSyncCurrent(history) {
-  return getCurrentUser()?.id === history.accountId && isHistoryClaimed(history, loadStorage());
+function isSyncCurrent(claim) {
+  return getCurrentUser()?.id === claim.accountId && isHistoryClaimed(claim, loadStorage());
 }
 
 // Records what the cloud now holds, into a FRESH read of storage: a sync awaits
@@ -571,9 +571,9 @@ function isSyncCurrent(history) {
 // only touches syncState, so this write-back cannot clobber their prism data.
 // Skipped when the history is no longer the one the sync claimed: another
 // account's baseline would make the next sign-in drop the PRISM.
-function commitPrismBaseline(prism, history) {
+function commitPrismBaseline(prism, claim) {
   const storage = loadStorage();
-  if (!isHistoryClaimed(history, storage)) return;
+  if (!isHistoryClaimed(claim, storage)) return;
   recordPrismBaseline(storage, prism);
   saveStorage(storage);
 }
@@ -1589,14 +1589,14 @@ export function mergeRemovedCards(localArr, cloudArr) {
 // Reads the cloud, and again when a baseline changed meanwhile (another tab's
 // sync, or a save's here): the upload it stands for may be newer than the read,
 // and the merge would take what the read lacks as deleted elsewhere (#579).
-async function readCloud(history, read) {
+async function readCloud(claim, read) {
   const baselines = () => stable(ensureSyncState(loadStorage()).prismBaselines);
   let before;
   let cloud;
   do {
     before = baselines();
     cloud = await read();
-  } while (isSyncCurrent(history) && baselines() !== before);
+  } while (isSyncCurrent(claim) && baselines() !== before);
   return cloud;
 }
 
@@ -1614,33 +1614,33 @@ let cloudHistory = null;
 const logHistoryFailure = (error) => console.error('Deck history did not sync:', error);
 
 // Page load, once the decks are up: the only read.
-async function syncDeckHistory(history) {
+async function syncDeckHistory(claim) {
   const { data, error } = await getSupabase()
     .from('prisms')
     .select('id, decks ( id, deck_history ( id, changed_at, kind, changes ) )')
-    .eq('user_id', history.accountId);
+    .eq('user_id', claim.accountId);
   if (error) throw error;
-  if (!isSyncCurrent(history)) return;
+  if (!isSyncCurrent(claim)) return;
   cloudHistory = Object.fromEntries(data.map(({ id, decks }) => [id, Object.fromEntries(decks.map((deck) => [deck.id,
     cleanHistory(deck.deck_history.map(({ changed_at: at, ...entry }) => ({ ...entry, at })))]))]));
   updateDeckHistory(loadStorage().prisms, cloudHistory);
-  for (const prismId of Object.keys(cloudHistory)) await uploadDeckHistory(prismId, history);
+  for (const prismId of Object.keys(cloudHistory)) await uploadDeckHistory(prismId, claim);
 }
 
 // A save, once its decks are up.
-async function sendDeckHistory(prism, cloudPrism, history) {
+async function sendDeckHistory(prism, cloudPrism, claim) {
   if (!cloudHistory) return;
   // A deck the cloud did not hold before this save has no history there, even
   // one it held at page load: deleting it elsewhere deleted that too.
   const held = new Set(cloudPrism?.decks.map(({ id }) => id));
   const known = cloudHistory[prism.id];
   cloudHistory[prism.id] = Object.fromEntries(prism.decks.map(({ id }) => [id, (held.has(id) && known?.[id]) || []]));
-  await uploadDeckHistory(prism.id, history);
+  await uploadDeckHistory(prism.id, claim);
 }
 
 // Adds the entries the cloud lacks and deletes the ones past the limit.
-async function uploadDeckHistory(prismId, history) {
-  if (cloudWritesPaused || !isSyncCurrent(history)) return;
+async function uploadDeckHistory(prismId, claim) {
+  if (cloudWritesPaused || !isSyncCurrent(claim)) return;
   const supabase = getSupabase();
   const cloudDecks = cloudHistory[prismId];
   const { added, dropped } = historyToSync(prismId, cloudDecks);
@@ -1683,14 +1683,14 @@ const surplusChanged = () => window.dispatchEvent?.(new Event('prism:surplus'));
 
 // Reads the account's whole list, merges it into this browser's, and uploads
 // what is newer here.
-async function syncSurplus(history) {
+async function syncSurplus(claim) {
   const rows = [];
   let page;
   do {
     const { data, error } = await getSupabase()
       .from('surplus_cards')
       .select('card_key, name, quantity, updated_at')
-      .eq('user_id', history.accountId)
+      .eq('user_id', claim.accountId)
       .gt('card_key', rows.at(-1)?.card_key ?? '')
       .order('card_key')
       .limit(SURPLUS_BATCH);
@@ -1698,25 +1698,25 @@ async function syncSurplus(history) {
     page = data;
     rows.push(...page);
   } while (page.length > 0);
-  if (!isSyncCurrent(history)) return;
+  if (!isSyncCurrent(claim)) return;
   for (const row of rows) row.updatedAt = new Date(row.updated_at).toISOString();
-  cloudSurplus = { accountId: history.accountId, times: new Map(rows.map((row) => [row.card_key, row.updatedAt])) };
+  cloudSurplus = { accountId: claim.accountId, times: new Map(rows.map((row) => [row.card_key, row.updatedAt])) };
   try {
-    if (mergeSurplus(history.accountId, rows.map(({ name, quantity, updatedAt }) => ({ name, quantity, updatedAt })))) surplusChanged();
+    if (mergeSurplus(claim.accountId, rows.map(({ name, quantity, updatedAt }) => ({ name, quantity, updatedAt })))) surplusChanged();
   } catch (error) {
     logSurplusFailure(error); // storage is full; what this browser holds can still go up
   }
-  await uploadSurplus(history);
+  await uploadSurplus(claim);
 }
 
-async function uploadSurplus(history) {
+async function uploadSurplus(claim) {
   const { times } = cloudSurplus;
-  const rows = surplusToSync(history.accountId, times);
-  while (rows.length > 0 && !cloudWritesPaused && isSyncCurrent(history)) {
+  const rows = surplusToSync(claim.accountId, times);
+  while (rows.length > 0 && !cloudWritesPaused && isSyncCurrent(claim)) {
     const batch = rows.splice(0, SURPLUS_BATCH);
     const { error } = await getSupabase()
       .from('surplus_cards')
-      .upsert(batch.map(({ key, name, quantity, updatedAt }) => ({ user_id: history.accountId, card_key: key, name, quantity, updated_at: updatedAt })),
+      .upsert(batch.map(({ key, name, quantity, updatedAt }) => ({ user_id: claim.accountId, card_key: key, name, quantity, updated_at: updatedAt })),
         { onConflict: 'user_id,card_key' });
     if (error) throw error;
     for (const { key, updatedAt } of batch) times.set(key, updatedAt);
@@ -1725,10 +1725,10 @@ async function uploadSurplus(history) {
 
 async function sendSurplus() {
   if (!(await canWriteToSupabase())) return;
-  const history = claimSyncHistory();
-  if (!history) return;
-  if (cloudSurplus?.accountId === history.accountId) await uploadSurplus(history);
-  else await syncSurplus(history);
+  const claim = claimSyncHistory();
+  if (!claim) return;
+  if (cloudSurplus?.accountId === claim.accountId) await uploadSurplus(claim);
+  else await syncSurplus(claim);
 }
 
 /** The surplus list changed: upload it with the next debounced sync. */
@@ -1748,11 +1748,11 @@ export async function syncWithSupabase() {
   // lapsed member still gets their cloud copy on a new device.
   await refreshCloudWritePause();
 
-  const history = claimSyncHistory();
-  if (!history) return;
-  if (claimSurplus(history.accountId)) surplusChanged();
-  const cloudPrisms = await readCloud(history, loadPrismsFromSupabase);
-  if (!isSyncCurrent(history)) return;
+  const claim = claimSyncHistory();
+  if (!claim) return;
+  if (claimSurplus(claim.accountId)) surplusChanged();
+  const cloudPrisms = await readCloud(claim, loadPrismsFromSupabase);
+  if (!isSyncCurrent(claim)) return;
   cloudLoadFailed = cloudPrisms === null;
   if (cloudLoadFailed) {
     emitSyncStatus('failed');
@@ -1833,13 +1833,13 @@ export async function syncWithSupabase() {
       // writes are paused the upload is skipped AND so is the baseline, which
       // must keep describing what the cloud really holds: it is both the merge
       // reference and the date the paused notice shows.
-      if (cloudWritesPaused || !isSyncCurrent(history)) continue;
+      if (cloudWritesPaused || !isSyncCurrent(claim)) continue;
       const saved = await savePrismToSupabase(prism, !!cloudPrisms[prismId]);
       if (!saved) continue;
     }
     // Cloud-only prisms get a baseline too, so future debounced syncs have
     // correct reference timestamps.
-    commitPrismBaseline(prism, history);
+    commitPrismBaseline(prism, claim);
   }
 
   // A local delete never reaches the cloud while paused — the cloud copy is
@@ -1852,9 +1852,18 @@ export async function syncWithSupabase() {
     }
   }
 
-  syncDeckHistory(history).catch(logHistoryFailure);
-  syncSurplus(history).catch(logSurplusFailure);
+  syncDeckHistory(claim).catch(logHistoryFailure);
+  syncSurplus(claim).catch(logSurplusFailure);
   debugLog('Synced with Supabase');
+}
+
+/**
+ * Retry a failed cloud load, in place: only a load that worked reloads the page,
+ * to show what it pulled, so a retry during an outage keeps what is typed on it.
+ */
+export async function retryCloudLoad() {
+  await syncWithSupabase().catch(err => console.error('Retry load failed:', err));
+  if (!cloudLoadFailed) window.location.reload();
 }
 
 async function syncPrismToSupabase(prismId) {
@@ -1862,15 +1871,15 @@ async function syncPrismToSupabase(prismId) {
 
   emitSyncStatus('syncing');
 
-  const history = claimSyncHistory();
-  if (!history || !loadStorage().prisms[prismId]) {
+  const claim = claimSyncHistory();
+  if (!claim || !loadStorage().prisms[prismId]) {
     emitSyncStatus('failed');
     return;
   }
 
   let cloudPrism;
   try {
-    cloudPrism = await readCloud(history, () => loadPrismFromSupabase(prismId));
+    cloudPrism = await readCloud(claim, () => loadPrismFromSupabase(prismId));
   } catch (err) {
     // Nothing goes up: storage keeps the edit and its baseline, so the next sync merges it.
     console.error('Error loading prism from Supabase:', err);
@@ -1883,7 +1892,7 @@ async function syncPrismToSupabase(prismId) {
   // back a pre-await snapshot would silently erase those edits.
   const storage = loadStorage();
   const localPrism = storage.prisms[prismId];
-  if (!localPrism || !isSyncCurrent(history)) {
+  if (!localPrism || !isSyncCurrent(claim)) {
     emitSyncStatus('failed');
     return;
   }
@@ -1900,9 +1909,9 @@ async function syncPrismToSupabase(prismId) {
   const saved = await savePrismToSupabase(mergedPrism, !!cloudPrism);
   if (saved) {
     // An edit saved during the upload survives this and syncs on the next debounce.
-    commitPrismBaseline(mergedPrism, history);
+    commitPrismBaseline(mergedPrism, claim);
     emitSyncStatus('synced');
-    sendDeckHistory(mergedPrism, cloudPrism, history).catch(logHistoryFailure);
+    sendDeckHistory(mergedPrism, cloudPrism, claim).catch(logHistoryFailure);
   } else {
     emitSyncStatus(localOnlyPrisms.has(prismId) ? 'local-only' : 'failed');
   }

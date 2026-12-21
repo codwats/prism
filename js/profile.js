@@ -565,13 +565,18 @@ const CLAIM_CODE_KEY = 'prism_claim_code';
 // Subscription statuses Stripe still charges, so a claim should prompt a cancel.
 const BILLING_STATUSES = ['active', 'trialing', 'past_due'];
 
+// What redeemCode answers, for either kind of code.
 const REDEEM_MESSAGES = {
-  claimed: ['success', 'Your lifetime Membership is on this account now.'],
-  yours: ['success', 'This code is already on this account: your lifetime Membership is active.'],
   already_founder: ['neutral', 'This account is already a Founder, so the code was not used. You can give it to someone else.'],
-  used: ['danger', 'That code has already been redeemed. If that was not you, email prismmtg@gmail.com with your backer number.'],
   invalid: ['danger', 'That code does not match. Check it against your email or card and try again.'],
   rate_limited: ['danger', 'Too many tries. Wait an hour, then try again.'],
+};
+
+const LIFETIME_CODE_MESSAGES = {
+  ...REDEEM_MESSAGES,
+  claimed: ['success', 'Your lifetime Membership is on this account now.'],
+  yours: ['success', 'This code is already on this account: your lifetime Membership is active.'],
+  used: ['danger', 'That code has already been redeemed. If that was not you, email prismmtg@gmail.com with your backer number.'],
 };
 
 const YEAR_CODE_MESSAGES = {
@@ -590,7 +595,8 @@ function enteredCode() {
 }
 
 async function handleRedeemCode(code) {
-  const messages = isYearCode(code) ? YEAR_CODE_MESSAGES : REDEEM_MESSAGES;
+  const isYear = isYearCode(code);
+  const messages = isYear ? YEAR_CODE_MESSAGES : LIFETIME_CODE_MESSAGES;
   try { sessionStorage.removeItem(CLAIM_CODE_KEY); } catch { /* nothing to clear */ }
   const message = elements.backerCodeMessage;
   if (message) message.hidden = true;
@@ -600,7 +606,7 @@ async function handleRedeemCode(code) {
     [tone, text] = messages[await redeemCode(code)] ?? messages.invalid;
     if (tone === 'success') {
       const sub = await getSubscription();
-      if (messages === REDEEM_MESSAGES && BILLING_STATUSES.includes(sub?.status) && !sub.cancel_at_period_end) {
+      if (!isYear && BILLING_STATUSES.includes(sub?.status) && !sub.cancel_at_period_end) {
         text += ' Cancel your paid Membership in Manage billing so you are not charged again.';
       }
       if (elements.backerCode) elements.backerCode.value = '';
