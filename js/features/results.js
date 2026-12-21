@@ -8,7 +8,7 @@ import { markingPrereqVisible, retireMarkingPrereq } from '../core/marking-prere
 import { getStripeNumbersMode, savePrism } from '../modules/storage.js';
 import { processCards, formatSlotLabel } from '../modules/processor.js';
 import { normalizeCardName } from '../modules/parser.js';
-import { removalOpenCopies, openRemovals, removalKey, trackStaleProxyMarks } from '../modules/swap.js';
+import { listedRemovals, openRemovals, removalKey, trackStaleProxyMarks } from '../modules/swap.js';
 import { planSleeveReuse } from '../modules/sleeve-reuse.js';
 import { prefetchCards, getCardAttributes } from '../modules/scryfall.js';
 import { savedCopiesByCard, savedDollars, formatUsd } from '../modules/savings.js';
@@ -256,7 +256,7 @@ export function updateRemovedFilterBadge() {
   const removedBtn = document.getElementById('removed-filter-btn');
   if (!removedBtn) return;
 
-  const count = openRemovals(state.currentPrism).length;
+  const count = listedRemovals(state.currentPrism).size;
 
   if (count > 0) {
     removedBtn.textContent = `Marks to Clear (${count})`;
@@ -466,7 +466,6 @@ export function renderResults({ preserveRows = false } = {}) {
   } else if (filter === 'removed') {
     // Show cards that have been removed from decks and need marks cleared
     displayCards = [];
-    const removedCards = openRemovals(state.currentPrism);
     // Free Sleeve reuse hint (#376): each row a match's Freed sleeve covers.
     const reuseHints = new Map();
     for (const match of planSleeveReuse(state.currentPrism).matches) {
@@ -478,10 +477,10 @@ export function renderResults({ preserveRows = false } = {}) {
       }
     }
 
-    for (const removed of removedCards) {
+    for (const [removed, copies] of listedRemovals(state.currentPrism)) {
       displayCards.push({
         reuseHints: reuseHints.get(`${normalizeCardName(removed.cardName)}|${removed.deckId}`) || [],
-        removedOpenCopies: removalOpenCopies(removed),
+        removedOpenCopies: copies,
         name: removed.cardName,
         isRemoved: true,
         removedDeckId: removed.deckId,
