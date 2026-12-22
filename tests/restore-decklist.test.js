@@ -111,6 +111,19 @@ test('a cleared row and a later removal that differ in color case both survive a
 	assert.deepEqual(toClear({ removedCards: merged }), ['Opt/Alpha 1']);
 });
 
+test('a card another tab added to a deck meanwhile stays not Done', async () => {
+	reset();
+	start();
+	await paste('1 Opt\n1 Ponder\n10 Island\n1 Sol Ring'); // un-ticks Sol Ring
+	const stored = JSON.parse(localStorage.getItem('prism_data'));
+	stored.prisms[state.currentPrism.id].decks.push(deck('Gamma', 3, '#00FF00', [card('Sol Ring')]));
+	localStorage.setItem('prism_data', JSON.stringify(stored)); // this page never sees it
+	await paste(RIGHT);
+	const saved = S.getPrism(state.currentPrism.id);
+	assert.equal(saved.decks.length, 3);
+	assert.deepEqual(done(saved), ['Island', 'Opt', 'Ponder'], 'Gamma still needs its mark on Sol Ring');
+});
+
 test('a page reload and a second wrong list in between change nothing', async () => {
 	reset();
 	start();

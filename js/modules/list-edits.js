@@ -67,7 +67,7 @@ export function startListEdit(prism, deck) {
       const names = new Set(cards.map(([name]) => name));
       return [...deck.cards.filter((c) => !names.has(normalizeCardName(c.name))), ...cards.flatMap(([, c]) => c.rows)];
     };
-    const paintState = paintStates({ ...prism, decks: prism.decks.map((d) => (d.id === deck.id ? { ...d, cards: rewound(untouched) } : d)) });
+    const paintState = paintStates({ ...stored, decks: stored.decks.map((d) => (d.id === deck.id ? { ...d, cards: rewound(untouched) } : d)) });
     const back = untouched.filter(([name, c]) => paintState(name) === c.paintState);
     deck.cards = rewound(back);
     prism.markedCards = [...new Set([...(prism.markedCards || []), ...back.flatMap(([, c]) => c.lostKeys)])];
