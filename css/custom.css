@@ -499,6 +499,8 @@ wa-page[view='desktop'] [data-toggle-nav] {
 #stat-saved-wrap[hidden],
 #tokens-toolbar[hidden],
 #artist-page-section[hidden],
+#subscription-section[hidden],
+#profile-logged-in[hidden],
 #stats-grid[hidden] {
   display: none; /* wa-cluster/wa-stack's display: flex beats [hidden]; a failed fetch must show nothing */
 }
