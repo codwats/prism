@@ -66,6 +66,12 @@ export function surplusCards() {
   return (store.lists[store.owner] || []).filter((row) => row.quantity > 0);
 }
 
+/** The account the list shown belongs to, '' for none. */
+export const surplusOwner = () => load().owner;
+
+/** The list as text, one card a line: parseSurplus reads it back. */
+export const surplusText = () => surplusCards().map(({ name, quantity }) => `${quantity} ${name}`).join('\n');
+
 // Every edit: `quantitiesFor` gets the list as stored now, not as a page last
 // showed it, and returns the cards to change with their new quantities.
 function change(quantitiesFor) {

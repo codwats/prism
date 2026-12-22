@@ -180,3 +180,10 @@ test('only a surplus list backup is taken for one: PRISM backups, old and new, s
 	assert.equal(L.isSurplusBackup({ surplus: [] }), true);
 	for (const json of [{ prism: { name: 'P', decks: [] } }, { version: 2, prisms: {} }, [], null, 'x']) assert.equal(L.isSurplusBackup(json), false);
 });
+
+test('the list as text reads back as the same list', () => {
+	localStorage.removeItem('prism_surplus');
+	const cards = [{ name: 'Fire // Ice', quantity: 2 }, { name: "Urza's Saga", quantity: 1 }, { name: 'Borrowing 100,000 Arrows', quantity: 3 }];
+	L.addSurplus(cards);
+	assert.deepEqual(L.parseSurplus(L.surplusText()), { cards, unread: [] });
+});

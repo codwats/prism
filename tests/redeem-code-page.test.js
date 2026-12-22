@@ -76,8 +76,8 @@ const { clearEntitlementCache } = await import('../js/modules/billing.js');
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 30));
 let boots = 0;
-/** Load profile.html. Auth is shared between loads: signed out until the first test signs USER in. */
-async function open({ search = '', ...rest } = {}) {
+/** Load profile.html, signed in as USER unless `user` is null. */
+async function open({ search = '', user = USER, ...rest } = {}) {
   server = { entitled: false, subscription: null, rpcs: {}, redeems: [], ...rest };
   store.clear();
   freshPage();
@@ -85,6 +85,8 @@ async function open({ search = '', ...rest } = {}) {
   globalThis.location = window.location = { hash: '', search, pathname: '/profile.html', origin: 'https://prism.example', reload() {} };
   await import(`../js/profile.js?boot=${++boots}`);
   await new Promise(resolve => setTimeout(resolve, 130)); // init waits 100 ms for Web Awesome
+  await settle();
+  authCallback(user ? 'SIGNED_IN' : 'SIGNED_OUT', user && { user });
   await settle();
 }
 const USER = { id: 'u1', email: 'player@example.invalid' };
@@ -102,7 +104,7 @@ const LIFETIME = 'PRISM-AAAA-BBBB';
 const IN_A_YEAR = '2027-12-21T12:00:00+00:00';
 
 test('/redeem signed out asks for a sign-in, then shows the box', async () => {
-  await open({ search: '?redeem=1' });
+  await open({ search: '?redeem=1', user: null });
   assert.equal($('profile-logged-out').style.display, '');
   assert.match($('profile-logged-out-text').textContent, /Sign in or create a free account to redeem your code/);
   authCallback('SIGNED_IN', { user: USER });
@@ -128,6 +130,17 @@ test('a 1-year code is redeemed only after the page has said it lasts one year a
   assert.match($('backer-code-message').textContent, /one year/);
   assert.match($('subscription-caption').textContent, /Membership ends Dec 21, 2027\./);
   assert.equal($('backer-code-card').hidden, false, 'a lifetime code can still be entered during the year');
+});
+
+test('an account change while the 1-year question is open spends nothing', async () => {
+  await open({ rpcs: { redeem_year_code: 'claimed' } });
+  await submit(YEAR);
+  authCallback('SIGNED_IN', { user: { id: 'u2', email: 'other@example.invalid' } });
+  await settle();
+  await confirmYear();
+  assert.deepEqual(server.redeems, []);
+  assert.ok(!('open' in $('year-code-dialog').attrs));
+  assert.match($('backer-code-message').textContent, /account changed.*not used/i);
 });
 
 test('a lifetime code redeems with no 1-year question, also before the new SQL is applied', async () => {

@@ -3,10 +3,11 @@
 
 import { initLayout } from './layout.js';
 import { getAllPrisms, queueSurplusSync } from './modules/storage.js';
-import { parseSurplus, surplusCards, setSurplus, addSurplus, replaceSurplus, otherSurplus, takeOtherSurplus } from './modules/surplus.js';
+import { parseSurplus, surplusCards, setSurplus, addSurplus, replaceSurplus, otherSurplus, takeOtherSurplus, surplusOwner, surplusText } from './modules/surplus.js';
 import { ownedCards, searchOwned } from './modules/owned-cards.js';
 import { cardDetails, loadCardDetails } from './modules/card-details.js';
 import { wireCardPreview } from './modules/card-preview.js';
+import { downloadFile } from './modules/export.js';
 import { debounce } from './core/utils.js';
 import { showError, showSuccess } from './core/notifications.js';
 
@@ -19,6 +20,7 @@ const cardOf = (el) => owned.find((card) => card.key === el.closest('li').datase
 const copiesOf = (cards) => cards.reduce((sum, card) => sum + card.quantity, 0);
 
 let owned = [];
+let replacing = ''; // whose list the open Replace question is about
 let limit = ROWS;
 let loading = false;
 let failed = false;
@@ -31,6 +33,7 @@ $('surplus-file-btn').addEventListener('click', () => $('surplus-file').click())
 $('surplus-file').addEventListener('change', onFile);
 $('surplus-replace-btn').addEventListener('click', onReplace);
 $('surplus-replace-confirm').addEventListener('click', onReplaceConfirm);
+$('surplus-download').addEventListener('click', () => downloadFile(surplusText(), 'prism_surplus_list.txt', 'text/plain'));
 $('surplus-other-take').addEventListener('click', () => {
   const cards = otherSurplus();
   if (edit(takeOtherSurplus)) showSuccess(`Added ${count(copiesOf(cards))} to your surplus list.`);
@@ -129,11 +132,14 @@ function onReplace() {
   $('surplus-replace-text').textContent = `The ${count(copiesOf(surplusCards()))} on your surplus list will be replaced by the ${count(copiesOf(cards))} in the box.`
     + (unread.length ? ` ${unread.length === 1 ? '1 line' : `${unread.length.toLocaleString()} lines`} could not be read and will be left out.` : '')
     + ' Your decks do not change.';
+  replacing = surplusOwner();
   $('surplus-replace').setAttribute('open', '');
 }
 
 function onReplaceConfirm() {
   $('surplus-replace').removeAttribute('open');
+  // Another tab can switch accounts, and so lists, while the question is open.
+  if (surplusOwner() !== replacing) return showError('The signed-in account changed, so nothing was replaced. Check the list, then try again.');
   const { cards, unread } = parseSurplus($('surplus-text').value || '');
   if (!edit(() => replaceSurplus(cards))) return;
   $('surplus-text').value = unread.join('\n');
@@ -169,6 +175,7 @@ function render() {
 
   const summary = searching ? `${count(cards.length)} found` : `${count(copies)} on your surplus list`;
   if ($('surplus-summary').textContent !== summary) $('surplus-summary').textContent = summary;
+  $('surplus-download').hidden = surplusCards().length === 0;
   $('surplus-empty').hidden = cards.length > 0;
   $('surplus-empty').textContent = searching
     ? 'No card on your surplus list or in your decks matches this search.'

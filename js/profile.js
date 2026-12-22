@@ -9,7 +9,7 @@ import { surplusBackup, isSurplusBackup, restoreSurplus } from './modules/surplu
 import { renderCloudLoadNotice } from './layout.js';
 import { createPrism, processCards } from './modules/processor.js';
 import { downloadJSON, downloadFile } from './modules/export.js';
-import { buildPrismFromJson } from './modules/prism-import.js';
+import { buildPrismFromJson, unreadableDecks } from './modules/prism-import.js';
 import { isMembershipDrawerAvailable, getSubscription, isEntitled, openBillingPortal, redeemCode, isYearCode, getYearMembershipEnd } from './modules/billing.js';
 import { initMembershipDrawer } from './modules/membership.js';
 import { showError, showSuccess } from './core/notifications.js';
@@ -324,11 +324,20 @@ function setupEventListeners() {
       const code = enteredCode();
       if (!code) return;
       // The year starts at once, so its terms come first (#574).
-      if (isYearCode(code)) elements.yearCodeDialog.setAttribute('open', '');
-      else handleRedeemCode(code);
+      if (isYearCode(code)) {
+        yearCodeAccount = getCurrentUser()?.id;
+        elements.yearCodeDialog.setAttribute('open', '');
+      } else handleRedeemCode(code);
     });
     elements.btnConfirmYearCode.addEventListener('click', () => {
       elements.yearCodeDialog.removeAttribute('open');
+      // Another tab can switch accounts while the question is open, and a code spends once.
+      if (getCurrentUser()?.id !== yearCodeAccount) {
+        elements.backerCodeMessage.style.color = 'var(--wa-color-danger-text)';
+        elements.backerCodeMessage.textContent = 'The signed-in account changed, so the code was not used. Check the account above, then redeem it again.';
+        elements.backerCodeMessage.hidden = false;
+        return;
+      }
       handleRedeemCode(enteredCode());
     });
   }
@@ -369,6 +378,9 @@ function setupEventListeners() {
     });
   }
 }
+
+// The account the 1-year question was opened for.
+let yearCodeAccount;
 
 function handleAuthChange(user) {
   // Update nav auth UI
@@ -745,10 +757,11 @@ function handleRestoreBackup(e) {
         return;
       }
       const newPrism = buildPrismFromJson(jsonData, { preserveId: false });
+      const unread = unreadableDecks(jsonData);
       savePrism(newPrism);
       renderPrismsList();
       elements.restoreDialog?.removeAttribute('open');
-      showSuccess(`Imported "${newPrism.name}" as a new PRISM with ${newPrism.decks.length} deck${newPrism.decks.length === 1 ? '' : 's'}.`);
+      showSuccess(`Imported "${newPrism.name}" as a new PRISM with ${newPrism.decks.length} deck${newPrism.decks.length === 1 ? '' : 's'}.${unread ? ` ${unread} could not be read.` : ''}`);
     } catch (err) {
       console.error('Backup restore error:', err);
       showError(err.message || 'Failed to parse JSON file. Please check the format.');

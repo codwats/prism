@@ -14,6 +14,9 @@ import { getAllPrisms } from './storage.js';
 // The deckId of a Marks to Clear row no deck owns: a Pool mark's (#548) or a proxy mark's (#549).
 const NO_DECK = ['pool', 'proxy'];
 
+/** How many deck rows of a PRISM file are damaged: buildPrismFromJson leaves them out. */
+export const unreadableDecks = (jsonData) => (jsonData.prism?.decks || jsonData.decks).filter((deck) => !isObject(deck)).length;
+
 /**
  * Validate and construct a PRISM object from parsed backup JSON.
  * @param {Object} jsonData - Parsed JSON (either `{ prism: {...} }` or the prism itself)

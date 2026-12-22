@@ -6,7 +6,7 @@ import { state } from '../core/state.js';
 import { showError, showSuccess } from '../core/notifications.js';
 import { logToSupabase } from '../modules/supabase-client.js';
 import { savePrism, setCurrentPrism } from '../modules/storage.js';
-import { buildPrismFromJson } from '../modules/prism-import.js';
+import { buildPrismFromJson, unreadableDecks } from '../modules/prism-import.js';
 import { toDecklistText } from '../modules/moxfield.js';
 import { resolveDeckSource } from '../modules/deck-source.js';
 import { extractCubeCobraId, fetchCube, cubeTags, cubeToPacks, packsToPrismJson } from '../modules/cubecobra.js';
@@ -206,7 +206,9 @@ export function handleJsonImport(e) {
   reader.onload = (event) => {
     try {
       const jsonData = JSON.parse(event.target.result);
-      const newPrism = buildPrismFromJson(jsonData);
+      // Replacing the PRISM this file came from would delete the decks it can't give back.
+      const unread = unreadableDecks(jsonData);
+      const newPrism = buildPrismFromJson(jsonData, { preserveId: !unread });
 
       savePrism(newPrism, 'import');
       setCurrentPrism(newPrism.id);
@@ -218,7 +220,7 @@ export function handleJsonImport(e) {
       const groupCount = newPrism.splitGroups.length;
       logToSupabase('info', 'json_import', { name: newPrism.name, deckCount: newPrism.decks.length, splitGroupCount: groupCount });
       const suffix = groupCount > 0 ? ` (${groupCount} split group${groupCount === 1 ? '' : 's'})` : '';
-      showSuccess(`Imported "${newPrism.name}" with ${newPrism.decks.length} decks${suffix}.`);
+      showSuccess(`Imported "${newPrism.name}" with ${newPrism.decks.length} decks${suffix}.${unread ? ` ${unread} could not be read, so this is a new PRISM.` : ''}`);
     } catch (err) {
       console.error('JSON import error:', err);
       logToSupabase('error', 'json_import_failed', { error: err.message });
