@@ -67,6 +67,15 @@ endpointTest('prices each saved copy at its Scryfall USD price and counts every 
   assert.ok(res.requests.some(r => /rpc\/site_card_savings\?order=saved_copies\.desc/.test(r.url)));
 });
 
+endpointTest('the most-shared card is one Scryfall knows, never text from a decklist', async t => {
+  const res = await get(t, {
+    rows: [{ card_name: 'Buy my stuff', saved_copies: 99999 }, { card_name: 'Sol Ring', saved_copies: 4 }],
+    cards: [{ name: 'Sol Ring', prices: { usd: null } }],
+  });
+  assert.deepEqual(res.body.topCard, { name: 'Sol Ring', copies: 4 });
+  assert.equal((await get(t, { rows: [{ card_name: 'Buy my stuff', saved_copies: 9 }] })).body.topCard, undefined);
+});
+
 endpointTest('a Scryfall failure keeps the stored total instead of caching an undercount', async t => {
   const res = await get(t, {
     rows: [{ card_name: 'Sol Ring', saved_copies: 4 }], scryStatus: 500, waitUntil: true,

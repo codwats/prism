@@ -130,7 +130,9 @@ async function computeTotals(supabaseUrl: string, service: Record<string, string
   }
   const stats: Stats = {};
   if (rows.length) { // rows arrive most-saved first
-    stats.topCard = { name: rows[0].card_name, copies: Number(rows[0].saved_copies) };
+    // Public page: only a name Scryfall knows, since a decklist can hold any text.
+    const top = rows.find(r => prices.has(r.card_name.toLowerCase()));
+    if (top) stats.topCard = { name: top.card_name, copies: Number(top.saved_copies) };
     stats.solRings = Number(rows.find(r => r.card_name === 'Sol Ring')?.saved_copies ?? 0);
   }
   if (deckRow) {
