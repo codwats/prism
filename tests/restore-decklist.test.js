@@ -96,6 +96,21 @@ test('a save that only puts the deck color in lowercase changes no mark', async 
 	assert.deepEqual(toClear(), []);
 });
 
+test('a cleared row and a later removal that differ in color case both survive a sync', async () => {
+	reset();
+	start();
+	await paste('1 Ponder\n10 Island'); // the row says #FF0000, the deck is #ff0000 from here on
+	handleClearRemoved('Opt', removalKey(openRemovals(state.currentPrism)[0]));
+	await paste(RIGHT);
+	setCardMarked('Opt', true);
+	await paste('1 Ponder\n10 Island');
+	assert.deepEqual(toClear(), ['Opt/Alpha 1']);
+	const { removedCards } = state.currentPrism;
+	assert.deepEqual(removedCards.map((r) => r.deckColor), ['#FF0000', '#ff0000']);
+	const merged = S.mergeRemovedCards(removedCards, structuredClone(removedCards));
+	assert.deepEqual(toClear({ removedCards: merged }), ['Opt/Alpha 1']);
+});
+
 test('a page reload and a second wrong list in between change nothing', async () => {
 	reset();
 	start();

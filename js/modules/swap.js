@@ -28,9 +28,11 @@ const colorKey = (color) => String(color ?? '').toUpperCase();
 // After Unsplit the kept deck's stale child mark and a later removal at its
 // new slot are two marks on one deck, so two rows; inside a split group a
 // stillInDeck row and a plain row share the mark and stay one row.
-// mergeRemovedCards and the Clear button key on it too.
+// mergeRemovedCards and the Clear button key on it too. Exact letter case, not
+// colorKey: saved PRISMs hold a cleared row and an open one that differ only in
+// it, and one key would let a merge clear the open one.
 export const removalKey = (row) =>
-  `${normalizeCardName(row.cardName)}|${row.deckId}|${row.stripePosition ?? ''}|${colorKey(row.deckColor)}`;
+  `${normalizeCardName(row.cardName)}|${row.deckId}|${row.stripePosition ?? ''}|${row.deckColor ?? ''}`;
 
 // Upsert a removedCards row by removalKey: successive quantity edits
 // merge instead of duplicating — previousQuantity keeps its max (5→4→3 must
@@ -208,7 +210,7 @@ function childMarkCopies(card, deckId) {
 // row per mark (#510).
 const removalRowFor = (prism, cardName, deckId, mark) =>
   (prism.removedCards || []).find((rc) => sameName(rc.cardName, cardName) && rc.deckId === deckId
-    && (!mark || (rc.stripePosition === mark.position && colorKey(rc.deckColor) === colorKey(mark.color))));
+    && (!mark || (rc.stripePosition === mark.position && rc.deckColor === mark.color)));
 
 /**
  * The mark a removedCards row for `cardName` leaving `deck` points at, as
