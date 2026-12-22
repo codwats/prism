@@ -63,6 +63,8 @@ async function paste(list, deckId = 'Alpha') {
 	localStorage.setItem('scryfall_canonical_cache', JSON.stringify(Object.fromEntries(NAMES.map((n) => [n.toLowerCase(), n]))));
 	handleEditClick(deckId);
 	state.elements.deckList.value = list;
+	// wa-color-picker gives its value back in lowercase.
+	state.elements.deckColor.value = state.elements.deckColor.value.toLowerCase();
 	await handleEditConfirm();
 	state.processedCards = processCards(state.currentPrism);
 }
@@ -81,6 +83,16 @@ test('replace then restore: the same cards are Done and nothing is left to clear
 	await paste(RIGHT);
 	assert.deepEqual([...state.currentPrism.markedCards].sort(), marks);
 	assert.deepEqual(done(), ['Island', 'Opt', 'Ponder', 'Sol Ring']);
+	assert.deepEqual(toClear(), []);
+});
+
+test('a save that only puts the deck color in lowercase changes no mark', async () => {
+	reset();
+	start();
+	const marks = [...state.currentPrism.markedCards].sort();
+	await paste(RIGHT);
+	assert.equal(state.currentPrism.decks[0].color, '#ff0000');
+	assert.deepEqual([...state.currentPrism.markedCards].sort(), marks);
 	assert.deepEqual(toClear(), []);
 });
 

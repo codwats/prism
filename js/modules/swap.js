@@ -20,13 +20,17 @@ const stampPast = (now, floor) => {
 };
 const findCard = (processed, name) => processed.find((c) => sameName(c.name, name));
 
+// A color as part of a mark's identity: the color picker gives lowercase hex,
+// the default colors are uppercase, and both are the same paint.
+const colorKey = (color) => String(color ?? '').toUpperCase();
+
 // A removedCards row's identity: card, deck and the mark as painted (#510).
 // After Unsplit the kept deck's stale child mark and a later removal at its
 // new slot are two marks on one deck, so two rows; inside a split group a
 // stillInDeck row and a plain row share the mark and stay one row.
 // mergeRemovedCards and the Clear button key on it too.
 export const removalKey = (row) =>
-  `${normalizeCardName(row.cardName)}|${row.deckId}|${row.stripePosition ?? ''}|${row.deckColor ?? ''}`;
+  `${normalizeCardName(row.cardName)}|${row.deckId}|${row.stripePosition ?? ''}|${colorKey(row.deckColor)}`;
 
 // Upsert a removedCards row by removalKey: successive quantity edits
 // merge instead of duplicating — previousQuantity keeps its max (5→4→3 must
@@ -106,7 +110,7 @@ function closeCopies(row, copies) {
 // variant's stripe and a standalone deck's on one slot are the same paint. A
 // dot shares its group stripe's slot, and often its color, so kind matters.
 const neededKey = (cardName, kind, position, color) =>
-  `${normalizeCardName(cardName)}|${kind}|${position}|${String(color).toUpperCase()}`;
+  `${normalizeCardName(cardName)}|${kind}|${position}|${colorKey(color)}`;
 function rowNeededKey(row) {
   // An Unsplit row from before markType was recorded: dot or stripe, no way to tell.
   if (row.stillInDeck && !row.splitGroup && !row.markType) return null;
@@ -204,7 +208,7 @@ function childMarkCopies(card, deckId) {
 // row per mark (#510).
 const removalRowFor = (prism, cardName, deckId, mark) =>
   (prism.removedCards || []).find((rc) => sameName(rc.cardName, cardName) && rc.deckId === deckId
-    && (!mark || (rc.stripePosition === mark.position && rc.deckColor === mark.color)));
+    && (!mark || (rc.stripePosition === mark.position && colorKey(rc.deckColor) === colorKey(mark.color))));
 
 /**
  * The mark a removedCards row for `cardName` leaving `deck` points at, as
@@ -336,7 +340,7 @@ export function trackStaleMarks(prism, before, now) {
   for (const rc of prism.removedCards) {
     if (!rc.stillInDeck || removalOpenCopies(rc) === 0) continue;
     const deck = prism.decks.find((d) => d.id === rc.deckId);
-    if (!deck || rc.stripePosition !== getRemovalStripePosition(prism, deck) || rc.deckColor !== deck.color) continue;
+    if (!deck || rc.stripePosition !== getRemovalStripePosition(prism, deck) || colorKey(rc.deckColor) !== colorKey(deck.color)) continue;
     // Without splitGroup, unmarkCardsWithNewStripes reads the row as the deck's
     // own mark only: it says nothing about the parent stripe.
     painted.push({ ...rc, splitGroup: undefined });
@@ -555,7 +559,7 @@ export function clearReturnedRemovals(prism, deck, now = new Date().toISOString(
       && !rc.sleeveSwappedQuantity
       && quantity > (rc.newQuantity ?? 0)
       && rc.stripePosition === position
-      && rc.deckColor === deck.color;
+      && colorKey(rc.deckColor) === colorKey(deck.color);
     if (!back) continue;
     const returnedCopies = Math.min(quantity, rc.previousQuantity ?? 1) - (rc.newQuantity ?? 0);
     if (quantity >= (rc.previousQuantity ?? 1)) closeRemoval(rc);
@@ -592,7 +596,7 @@ function gainedMarks(card, painted, stillPainted) {
       ? r.deckId === stripe.deckId
       : r.splitGroup?.id === stripe.groupId
         && r.splitGroup.sideAPosition === stripe.position
-        && r.splitGroup.sideAColor === stripe.color));
+        && colorKey(r.splitGroup.sideAColor) === colorKey(stripe.color)));
     const short = copies - Math.max(painted?.get(id) || 0, ...rows.map((r) => r.previousQuantity || 1));
     if (short > 0) gained.push({ stripe, copies: short });
   }
@@ -648,7 +652,7 @@ export function canSleeveSwap(prism, batch, { outgoing, incoming }) {
 
 // A physical mark's identity: side, slot, mark type, color. Sleeve reuse
 // matches sleeves by it too.
-export const markId = (s) => `${s.side}|${s.position}|${s.markType || 'stripe'}|${s.color}`;
+export const markId = (s) => `${s.side}|${s.position}|${s.markType || 'stripe'}|${colorKey(s.color)}`;
 
 // Copies per physical mark on a card: { markId: copies }.
 function tallyMarks(cards, tally = new Map()) {
