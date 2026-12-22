@@ -65,6 +65,7 @@ test('a failed load shows one message; Retry keeps it until a load works, then r
 
 test('a load that works from elsewhere on the page (a redeemed code) clears the message', async () => {
 	reset();
+	initCloudLoadNotice();
 	failReads.on = true;
 	await S.syncWithSupabase();
 	assert.equal(main.children.length, 1);

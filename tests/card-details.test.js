@@ -10,6 +10,7 @@ mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1 });
 // without accents, on a face name; the answer carries the printed name.
 const CARDS = {
 	'sol ring': { name: 'Sol Ring', type_line: 'Artifact', mana_cost: '{1}', cmc: 1, color_identity: [], oracle_text: '{T}: Add {C}{C}.' },
+	ice: { name: 'Fire // Ice', type_line: 'Instant // Instant', mana_cost: '{1}{R} // {1}{U}', cmc: 4, color_identity: ['R', 'U'], card_faces: [{ mana_cost: '{1}{R}', oracle_text: 'Fire deals 2 damage.' }, { mana_cost: '{1}{U}', oracle_text: 'Tap target permanent.\nDraw a card.' }] },
 	fire: { name: 'Fire // Ice', type_line: 'Instant // Instant', mana_cost: '{1}{R} // {1}{U}', cmc: 4, color_identity: ['R', 'U'], card_faces: [{ mana_cost: '{1}{R}', oracle_text: 'Fire deals 2 damage.' }, { mana_cost: '{1}{U}', oracle_text: 'Tap target permanent.\nDraw a card.' }] },
 	'jotun grunt': { name: 'Jötun Grunt', type_line: 'Creature — Giant Soldier', mana_cost: '{1}{W}', cmc: 2, color_identity: ['W'], oracle_text: 'Cumulative upkeep' },
 };
@@ -45,9 +46,10 @@ async function settle(promise) {
 
 test('details come back under the name a deck or list has, however it is written', async () => {
 	const { loadCardDetails, cardDetails } = await page();
-	await settle(loadCardDetails(() => ['Sol Ring (C21) 263', 'fire // ice', 'Jotun Grunt', 'No Such Card'], () => {}, memoryStore()));
+	await settle(loadCardDetails(() => ['Sol Ring (C21) 263', 'fire // ice', 'Jotun Grunt', 'Ice', 'No Such Card'], () => {}, memoryStore()));
 	assert.deepEqual(cardDetails('sol ring'), { name: 'Sol Ring', text: '{T}: Add {C}{C}.', colorIdentity: [], typeLine: 'Artifact', manaCost: '{1}', cmc: 1 });
 	assert.equal(cardDetails('Fire // Ice').text, 'Fire deals 2 damage.\nTap target permanent.\nDraw a card.');
+	assert.equal(cardDetails('Ice')?.name, 'Fire // Ice', 'a back face alone');
 	assert.equal(cardDetails('Jotun Grunt').name, 'Jötun Grunt');
 	assert.equal(cardDetails('No Such Card'), null, 'asked and unknown');
 	assert.equal(cardDetails('Opt'), undefined, 'never asked');

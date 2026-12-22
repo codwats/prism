@@ -462,11 +462,18 @@ export async function getCardAttributes(names) {
  */
 export async function getCardDetails(names) {
   // Scryfall matches a name typed without its accents, so the way back does too.
-  const found = new Map((await fetchCollection(names.map((name) => ({ name })))).map((card) => [foldText(card.name.split(' // ')[0]), {
-    name: card.name,
-    text: (card.card_faces || [card]).map((face) => face.oracle_text || '').join('\n'),
-    ...cardFacts(card),
-  }]));
+  const found = new Map();
+  for (const card of await fetchCollection(names.map((name) => ({ name })))) {
+    const details = {
+      name: card.name,
+      text: (card.card_faces || [card]).map((face) => face.oracle_text || '').join('\n'),
+      ...cardFacts(card),
+    };
+    // It also matches a back face alone, which never displaces a card of that name.
+    card.name.split(' // ').forEach((face, i) => {
+      if (i === 0 || !found.has(foldText(face))) found.set(foldText(face), details);
+    });
+  }
   return new Map(names.map((name) => [name, found.get(foldText(name))]).filter(([, details]) => details));
 }
 

@@ -24,6 +24,9 @@ export const HISTORY = Symbol('prismDeckHistory');
 const KINDS = ['added', 'edit', 'import', 'swap'];
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+// One change: sign, copies, Sideboard, card name.
+export const HISTORY_LINE = /^([+-])(\d+) (SB: )?(\S.*)$/;
+
 /** Entries from outside (a backup file, the cloud): only well-formed ones, dates in one format. */
 export function cleanHistory(rows) {
   return (Array.isArray(rows) ? rows : [])
@@ -31,7 +34,7 @@ export function cleanHistory(rows) {
       && /^\d{4}-/.test(row.at) && !Number.isNaN(Date.parse(row.at)))
     .map(({ id, at, kind, changes }) => ({
       id, at: new Date(at).toISOString(), kind,
-      changes: changes.filter((line) => typeof line === 'string' && /^[+-]\d+ \S/.test(line)),
+      changes: changes.filter((line) => typeof line === 'string' && HISTORY_LINE.test(line)),
     }));
 }
 
