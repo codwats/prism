@@ -5,17 +5,26 @@
  */
 
 import { createPrism, createDeck, applyCommanderFallback, generateId } from './processor.js';
-import { clampHex } from '../core/utils.js';
+import { clampHex, isObject, isRemovedCardRow } from '../core/utils.js';
 import { cardRowKey } from './parser.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
+import { HISTORY, cleanHistory } from './deck-history.js';
+import { getAllPrisms } from './storage.js';
+
+// The deckId of a Marks to Clear row no deck owns: a Pool mark's (#548) or a proxy mark's (#549).
+const NO_DECK = ['pool', 'proxy'];
+
+/** How many decks of a PRISM file are damaged: no deck row, or no card list. Never throws on a wrong file; buildPrismFromJson does. */
+export const unreadableDecks = (jsonData) => [jsonData.prism?.decks || jsonData.decks].flat().filter((deck) => !Array.isArray(deck?.cards)).length;
 
 /**
  * Validate and construct a PRISM object from parsed backup JSON.
  * @param {Object} jsonData - Parsed JSON (either `{ prism: {...} }` or the prism itself)
  * @param {Object} [options]
  * @param {boolean} [options.preserveId=true] - Keep the backup's prism id
- *   (overwrites any existing PRISM with that id). Pass false to always create
- *   a new PRISM alongside existing ones.
+ *   (overwrites any existing PRISM with that id) and the ids inside it, except
+ *   one another PRISM on this device holds. Pass false to always create a new
+ *   PRISM alongside existing ones, with new ids for everything inside it.
  * @returns {Object} A saveable PRISM
  * @throws on invalid format or empty deck list
  */
@@ -29,29 +38,36 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
     throw new Error('Invalid PRISM JSON format. Expected decks array.');
   }
 
-  if (!prismData.decks || prismData.decks.length === 0) {
+  // A damaged file can hold null rows; drop them so the rest imports.
+  const decks = (prismData.decks || []).filter(isObject);
+  if (decks.length === 0) {
     throw new Error('No decks found in the imported file.');
   }
 
   // Untrusted file: clamp colors to strict hex before they reach
   // style="background-color: ${color}" in render code. Invalid → grey fallback.
   // Untrusted file (#435): ids reach data-* attributes, slots reach markup.
-  // Valid ids stay exactly (markedCards batch keys embed deck ids); any other
+  // A kept id stays exactly (markedCards batch keys embed deck ids); any other
   // id gets one fresh id per original value, so every reference follows it.
   const remapped = new Map();
+  const keepsId = (id) => typeof id === 'string' && /^[\w-]+$/.test(id);
   const safeId = (id) => {
-    if (typeof id === 'string' && /^[\w-]+$/.test(id)) return id;
     if (id == null || id === '') return id;
+    if (preserveId && keepsId(id) && !taken.has(id)) return id;
     if (!remapped.has(id)) remapped.set(id, generateId());
     return remapped.get(id);
   };
   const validSlot = (n) => (Number.isInteger(n) && n >= 1 && n <= 48 ? n : undefined);
 
   const newPrism = createPrism(prismData.name || 'Imported PRISM');
-  if (preserveId) newPrism.id = safeId(prismData.id) || newPrism.id;
+  if (preserveId && keepsId(prismData.id)) newPrism.id = prismData.id;
+  // Deck and Planned swap ids are primary keys over every PRISM in the cloud: a
+  // kept id that another PRISM holds would move its row to this one (#595).
+  const taken = new Set(!preserveId ? [] : getAllPrisms().filter(p => p.id !== newPrism.id)
+    .flatMap(p => [...(p.decks || []), ...(p.plannedSwaps || [])]).map(row => row?.id));
   newPrism.createdAt = prismData.createdAt || newPrism.createdAt;
   newPrism.updatedAt = new Date().toISOString();
-  newPrism.markedCards = prismData.markedCards || [];
+  newPrism.markedCards = Array.isArray(prismData.markedCards) ? prismData.markedCards : [];
   // Timestamp stays createPrism()'s `now`: restore is a user act happening
   // now, so the restored value wins the next cloud merge (#145).
   newPrism.useDedicatedCommanderCopies = prismData.useDedicatedCommanderCopies || false;
@@ -61,9 +77,9 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
   // Untrusted file: card name -> whole positive copies (an array or string yields none).
   newPrism.proxies = Object.fromEntries(Object.entries(prismData.proxies || {})
     .filter(([, copies]) => Number.isInteger(copies) && copies > 0));
-  newPrism.removedCards = (prismData.removedCards || []).map(removed => ({
+  newPrism.removedCards = (prismData.removedCards || []).filter(isRemovedCardRow).map(removed => ({
     ...removed,
-    deckId: safeId(removed.deckId),
+    deckId: NO_DECK.includes(removed.deckId) ? removed.deckId : safeId(removed.deckId),
     deckColor: clampHex(removed.deckColor),
     ...(removed.splitGroup ? { splitGroup: {
       ...removed.splitGroup,
@@ -97,7 +113,8 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
     return [...byName.values()];
   };
 
-  for (const deck of prismData.decks) {
+  newPrism[HISTORY] = {}; // savePrism stores it (#495)
+  for (const deck of decks) {
     const deckCards = normalizeCards(deck.cards);
     const newDeck = createDeck({
       id: safeId(deck.id),
@@ -115,6 +132,8 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
     // Backup flags win; a pre-#147 backup's commander scalar is the fallback
     applyCommanderFallback(newDeck, deck.commander);
     newPrism.decks.push(newDeck);
+    const history = cleanHistory(deck.history);
+    if (history.length) newPrism[HISTORY][newDeck.id] = history;
   }
 
   // Batch keys embed sorted participant deck ids (processCards); follow replaced ids and re-sort.
@@ -124,14 +143,16 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
       const at = key.indexOf('|#b|');
       const end = key.lastIndexOf('|');
       if (at < 0 || end <= at + 4) return key;
-      let ids = key.slice(at + 4, end);
-      for (const [from, to] of remapped) if (typeof from === 'string') ids = ids.split(from).join(to);
-      return `${key.slice(0, at + 4)}${ids.split(',').sort().join(',')}${key.slice(end)}`;
+      // Whole ids only: a short id ("a") can be part of another one.
+      let ids = `,${key.slice(at + 4, end)},`;
+      for (const [from, to] of remapped) ids = ids.split(`,${from},`).join(`,${to},`);
+      return `${key.slice(0, at + 4)}${ids.slice(1, -1).split(',').sort().join(',')}${key.slice(end)}`;
     });
   }
 
   const deckIds = new Set(newPrism.decks.map(d => d.id));
   newPrism.splitGroups = (prismData.splitGroups || [])
+    .filter(isObject)
     .map(group => {
       const groupId = safeId(group.id);
       const explicit = (group.childDeckIds || []).map(safeId).filter(id => deckIds.has(id));

@@ -38,6 +38,9 @@ export function clonePrism(prism) {
   return next;
 }
 
+/** Text as a search compares it: no case, accents or curly quotes. */
+export const foldText = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').toLowerCase();
+
 export function debounce(fn, ms = 150) {
   let t;
   return function(...args) { const ctx = this; clearTimeout(t); t = setTimeout(() => fn.apply(ctx, args), ms); };
@@ -263,3 +266,9 @@ export function pausedSyncDetail(isoDate) {
 export function clampHex(c) {
   return typeof c === 'string' && /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888';
 }
+
+/** A null or non-object entry in a saved or imported list is dropped, not read (#587). */
+export const isObject = (row) => typeof row === 'object' && row !== null;
+
+/** A removedCards row without a card name is malformed: merge and import skip it. */
+export const isRemovedCardRow = (row) => typeof row?.cardName === 'string' && row.cardName !== '';

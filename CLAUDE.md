@@ -4,9 +4,9 @@ Helps MTG players who share cards across decks mark sleeves with colored stripes
 
 ## Read before touching
 
-- **Storage, cloud sync, auth init** (`storage.js`, `auth.js`, `syncState`, build.html sync UI) → `docs/agents/sync.md`
-- **Marks, batches, split groups, decklist parsing, Swap** (`processor.js`, `parser.js`, `swap.js`, `sleeve-reuse.js`, `results.js`, `deck-form.js`, `deck-list.js`, `markedCards`/`removedCards`) → `docs/agents/marking.md`
-- **Billing, Membership, entitlement** (`billing.js`, `stripe-*-edge.ts`, `founders`/`subscriptions`/`app_config`, `isEntitled()`) → `docs/agents/billing.md`
+- **Storage, cloud sync, auth init, deck history, Surplus list** (`storage.js`, `deck-history.js`, `surplus.js`, `card-details.js`, `auth.js`, `syncState`, build.html sync UI) → `docs/agents/sync.md`
+- **Marks, batches, split groups, decklist parsing, Swap** (`processor.js`, `parser.js`, `swap.js`, `sleeve-reuse.js`, `results.js`, `deck-form.js`, `deck-list.js`, `list-edits.js`, `markedCards`/`removedCards`) → `docs/agents/marking.md`
+- **Billing, Membership, entitlement, stats page** (`billing.js`, `stripe-*-edge.ts`, `founders`/`subscriptions`/`year_codes`/`app_config`, `isEntitled()`, `/redeem`, `stats.html`) → `docs/agents/billing.md`
 - **Deck export / `sourceUrl`** (`deck-export.js`, Copy for Moxfield/Archidekt) → `docs/agents/deck-export.md`
 - **Gallery** (`gallery.html`, `js/gallery.js`, `gallery_*` tables/RPCs, `gallery-artist`/`gallery-notify`/`commission` edge functions) → `docs/agents/gallery.md`
 - **Team ops** (`ops.html`, `js/ops.js`, `team_members`/`is_team()`, `ops_items`/`ops_comments`/`contacts`/`contact_notes`, Discord app `discord-interactions-edge.ts`/`netlify/functions/ops-digest.mts`/`founder-roles.mts`) → `docs/agents/ops.md`
@@ -33,6 +33,9 @@ New domain facts go in the matching `docs/agents/*.md`, not here.
 - `mpc-stripes.html`, `swap-planner.html`, `compare-prisms.html` (#446) — paid Extras, Members-only via `initExtraGate()` in membership.js (soft gate, ADR 0003). Swap Planner's `initExtraGate(onTool)` starts Scryfall/tag fetches for Members only.
 - `swap-planner.js`: search → `rankComparables` → rows; "Other swaps" costs fill in after render (`applySwap` per deck); confirm dialog previews and applies through same `applySwap` call, then `savePrism`. `oracle-tags.js` builds the pinned Tagger jobs (`JOBS`) + land families from Oracle Tags bulk file, IndexedDB, daily.
 - `card-preview.js`: `wireCardPreview(root, stripesFor)` wires hover tooltip / mobile tap-to-open on any page.
+- `surplus.html` (#514) — Surplus list, and a search over every card the player owns. Free, works signed out. `js/surplus.js` is the page, `js/modules/surplus.js` the list.
+- `stats.html` (#515) — public PRISM stats from `/api/prism-savings`, linked from the home savings counter.
+- `/redeem` (#574) — no page of its own: `netlify.toml` redirects to `profile.html?redeem=1`, which opens at the code box.
 - `links.html` (#243) — standalone: no layout.js, no nav, own inlined tokens, so it moves domains unchanged.
 
 ## Key Architecture Patterns
@@ -78,7 +81,7 @@ Marks, batches, split groups and decklist parsing are covered in `docs/agents/ma
 
 ### Scryfall Rate Limiting
 
-`scryfall.js`: 500ms between requests (every chained request is `/cards/named` or `/cards/collection`, limited 2/s — #279), localStorage cache 24h TTL, request queue. Spacing enforced by **one shared promise chain** (`rateLimit()`) every path awaits — single-name GET queue, fuzzy fallback (on 404), batched `/cards/collection` POSTs of `canonicalizeCards` and `getCardAttributes`. All go through `scryfallFetch`, which owns 429 lockout. Shared mutable timestamp not enough: two loops read it, sleep to same deadline, fire same tick (#194). `/cards/collection` is batched POST, deliberately not in `requestQueue` (single-name GETs) — gate it, don't queue it. `canonicalizeCards()` fixes name spelling/capitalization. 429 never retried (#280): Scryfall locks client out 30 s, so `scryfallFetch` fails that request and every request in next 30 s without fetching; `canonicalizeCards` leaves names as-is, `getCardAttributes` and `fetchCard` throw. Null `image_uri` entries not cached (prevents 24h cache poisoning). `card-preview.js` strips DFC back-face names before lookup, dual-caches under front-face and full Oracle name.
+`scryfall.js`: 500ms between requests (every chained request is `/cards/named` or `/cards/collection`, limited 2/s — #279), localStorage cache 24h TTL, request queue. Spacing enforced by **one shared promise chain** (`rateLimit()`) every path awaits — single-name GET queue, fuzzy fallback (on 404), batched `/cards/collection` POSTs of `canonicalizeCards`, `getCardAttributes` and `getCardDetails` (Surplus search; `card-details.js` keeps the answers in IndexedDB and asks again after 30 days). All go through `scryfallFetch`, which owns 429 lockout. Shared mutable timestamp not enough: two loops read it, sleep to same deadline, fire same tick (#194). `/cards/collection` is batched POST, deliberately not in `requestQueue` (single-name GETs) — gate it, don't queue it. `canonicalizeCards()` fixes name spelling/capitalization. 429 never retried (#280): Scryfall locks client out 30 s, so `scryfallFetch` fails that request and every request in next 30 s without fetching; `canonicalizeCards` leaves names as-is, `getCardAttributes`, `getCardDetails` and `fetchCard` throw. Null `image_uri` entries not cached (prevents 24h cache poisoning). `card-preview.js` strips DFC back-face names before lookup, dual-caches under front-face and full Oracle name.
 
 ### Edge Function Proxies
 

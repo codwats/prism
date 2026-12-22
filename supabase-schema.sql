@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS decks (
 -- (distinct from updated_at, which bumps on any deck edit). Nullable; client supplies it.
 ALTER TABLE decks ADD COLUMN IF NOT EXISTS cards_updated_at TIMESTAMPTZ;
 
+-- #594: a save sends an existing deck's row without updated_at. If another device
+-- deleted the deck just before, that upsert inserts it: dated now() it would be
+-- newer than the delete and come back, with no cards, on every device. The epoch
+-- is what the client gives a deck whose cards are not saved yet.
+ALTER TABLE decks ALTER COLUMN updated_at SET DEFAULT 'epoch';
+
 -- ============================================
 -- DECK_CARDS TABLE
 -- ============================================
@@ -1352,6 +1358,26 @@ BEGIN;
   ALTER TABLE founders ENABLE ROW LEVEL SECURITY;
   -- founders: RLS enabled, zero policies — service role and SECURITY DEFINER only.
 
+  -- Printed 1-year codes (#574), here because is_entitled() reads them: its one
+  -- definition is below, so no re-run can take a source of Membership out of it
+  -- (tests/schema-rerun-entitlement.sql). Redeeming is in the #574 block.
+  CREATE TABLE IF NOT EXISTS year_codes (
+    code_hash TEXT PRIMARY KEY,
+    batch TEXT NOT NULL,
+    cancelled_at TIMESTAMPTZ,
+    redeemed_at TIMESTAMPTZ,
+    -- redeemed_at stays when the account is deleted, so a code cannot grant twice.
+    redeemed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    ends_at TIMESTAMPTZ,
+    CHECK ((redeemed_at IS NULL) = (ends_at IS NULL)),
+    CHECK (redeemed_at IS NOT NULL OR redeemed_by IS NULL),
+    CHECK (cancelled_at IS NULL OR redeemed_at IS NULL)
+  );
+  CREATE INDEX IF NOT EXISTS year_codes_redeemed_by ON year_codes (redeemed_by);
+  ALTER TABLE year_codes ENABLE ROW LEVEL SECURITY;
+  -- Zero policies, like backer_codes. The checkout function reads running years.
+  GRANT SELECT ON year_codes TO service_role;
+
   CREATE OR REPLACE FUNCTION is_entitled()
     RETURNS BOOLEAN
     LANGUAGE SQL
@@ -1367,7 +1393,9 @@ BEGIN;
       OR EXISTS (SELECT 1 FROM founders WHERE user_id = auth.uid())
       OR EXISTS (SELECT 1 FROM subscriptions
                   WHERE user_id = auth.uid()
-                    AND status IN ('active', 'trialing', 'past_due', 'unpaid'));
+                    AND status IN ('active', 'trialing', 'past_due', 'unpaid'))
+      OR EXISTS (SELECT 1 FROM year_codes
+                  WHERE redeemed_by = auth.uid() AND ends_at > now());
   $$;
 
   -- Both revokes are needed. Supabase's stock setup grants EXECUTE on public-
@@ -1696,6 +1724,35 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION site_card_savings() FROM anon;
   REVOKE EXECUTE ON FUNCTION site_card_savings() FROM authenticated;
   GRANT EXECUTE ON FUNCTION site_card_savings() TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: deck counts for the public stats page (#515)
+-- ============================================
+-- One row of totals across every synced PRISM. A split group is one logical
+-- deck. The multi_deck_* pair covers only PRISMs with two or more logical
+-- decks: the page's averages skip the rest. Service role only.
+-- Tests: tests/site-card-savings.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION site_deck_stats()
+    RETURNS TABLE (total_decks BIGINT, multi_deck_prisms BIGINT, multi_deck_decks BIGINT)
+    LANGUAGE sql
+    STABLE
+    SET search_path = public, pg_temp
+  AS $$
+    WITH per_prism AS (
+      SELECT count(DISTINCT coalesce(split_group_id, id)) AS n FROM decks GROUP BY prism_id
+    )
+    SELECT coalesce(sum(n), 0)::bigint,
+           count(*) FILTER (WHERE n >= 2),
+           coalesce(sum(n) FILTER (WHERE n >= 2), 0)::bigint
+    FROM per_prism
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION site_deck_stats() FROM public;
+  REVOKE EXECUTE ON FUNCTION site_deck_stats() FROM anon;
+  REVOKE EXECUTE ON FUNCTION site_deck_stats() FROM authenticated;
+  GRANT EXECUTE ON FUNCTION site_deck_stats() TO service_role;
 COMMIT;
 
 -- ============================================
@@ -2438,65 +2495,10 @@ COMMIT;
 -- written by the webhook, so the panel can split monthly from yearly: the
 -- price ids live only in Netlify env. Rows written before this column fill in
 -- at their next subscription event, or by hand from the two price ids.
--- ops_membership_counts() returns counts only, never an email or a per-account
--- row, and raises unless is_team(). founders, subscriptions and backer_* keep
--- their RLS as is. Tests: tests/ops.sql. Safe to re-run.
+-- The panel's counts, ops_membership_counts(), are in the #574 block below.
+-- Safe to re-run.
 BEGIN;
   ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS billing_interval TEXT;
-
-  CREATE OR REPLACE FUNCTION ops_membership_counts()
-  RETURNS JSONB
-  LANGUAGE plpgsql
-  STABLE
-  SECURITY DEFINER
-  SET search_path = public, pg_temp
-  AS $$
-  DECLARE
-    result JSONB;
-  BEGIN
-    IF NOT is_team() THEN
-      RAISE EXCEPTION 'team only' USING ERRCODE = 'insufficient_privilege';
-    END IF;
-
-    -- The entitled statuses are is_entitled()'s list; keep the two in step.
-    WITH entitled AS (
-      SELECT user_id, cancel_at_period_end, current_period_end FROM subscriptions
-      WHERE status IN ('active', 'trialing', 'past_due', 'unpaid')
-    ), members AS (
-      SELECT f.user_id IS NOT NULL AS founder, e.user_id IS NOT NULL AS subscribed
-      FROM founders f FULL JOIN entitled e ON e.user_id = f.user_id
-    ), by_status AS (
-      SELECT status,
-             count(*) FILTER (WHERE billing_interval = 'month') AS monthly,
-             count(*) FILTER (WHERE billing_interval = 'year') AS yearly,
-             count(*) FILTER (WHERE billing_interval IS DISTINCT FROM 'month'
-                                AND billing_interval IS DISTINCT FROM 'year') AS other
-      FROM subscriptions GROUP BY status
-    )
-    SELECT jsonb_build_object(
-      'members', (SELECT jsonb_build_object(
-          'founders_only', count(*) FILTER (WHERE founder AND NOT subscribed),
-          'subscription_only', count(*) FILTER (WHERE subscribed AND NOT founder),
-          'both', count(*) FILTER (WHERE founder AND subscribed),
-          'total', count(*)) FROM members),
-      'subscriptions', COALESCE((SELECT jsonb_agg(jsonb_build_object(
-          'status', status, 'monthly', monthly, 'yearly', yearly, 'other', other) ORDER BY status)
-        FROM by_status), '[]'::jsonb),
-      'backer_seats', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_codes),
-      'backer_emails', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_allowlist),
-      'attention', jsonb_build_object(
-        -- A Founder already has Membership for life, so a renewing subscription charges them for nothing.
-        'founders_renewing', (SELECT count(*) FROM entitled e JOIN founders f USING (user_id)
-                              WHERE NOT e.cancel_at_period_end),
-        -- Past its period end yet still entitled: the webhook may have missed an event.
-        'stale_periods', (SELECT count(*) FROM entitled WHERE current_period_end < now()))
-    ) INTO result;
-    RETURN result;
-  END;
-  $$;
-  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM public;
-  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM anon;
-  GRANT EXECUTE ON FUNCTION ops_membership_counts() TO authenticated;
 COMMIT;
 
 -- ============================================
@@ -2523,4 +2525,267 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION founder_discord_ids() FROM anon;
   REVOKE EXECUTE ON FUNCTION founder_discord_ids() FROM authenticated;
   GRANT EXECUTE ON FUNCTION founder_discord_ids() TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Printed 1-year Membership codes (#574)
+-- ============================================
+-- One year of Membership from redemption, on any signed-in account. Nothing is
+-- billed, so Stripe has no part in it and subscriptions, which the webhook owns,
+-- is never written here. The grant is the code's own row: redeemed_by and
+-- ends_at. When it ends, is_entitled() turns false: an ordinary Lapse. Unused
+-- codes never expire; a batch's unused codes are cancelled by hand (runbook:
+-- enforcement-cutover.md). Only the SHA-256 of a code is stored, loaded with
+-- scripts/year-codes.mjs. A code has 12 characters after PRISM and a lifetime
+-- code 8, so the two can never be the same.
+-- The year_codes table and is_entitled() are in the "Founders and the
+-- entitlement predicate" block above: run that one first, or this one fails.
+-- Tests: tests/year-codes.sql, tests/year-codes-parallel.sql. Safe to re-run.
+BEGIN;
+  -- When the caller's running year ends, for the profile. NULL without one, and
+  -- for a Founder, whose Membership does not end.
+  CREATE OR REPLACE FUNCTION year_membership_ends_at()
+    RETURNS TIMESTAMPTZ
+    LANGUAGE sql
+    STABLE
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+    SELECT max(ends_at) FROM year_codes
+    WHERE redeemed_by = auth.uid() AND ends_at > now()
+      AND NOT EXISTS (SELECT 1 FROM founders WHERE user_id = auth.uid());
+  $$;
+  REVOKE EXECUTE ON FUNCTION year_membership_ends_at() FROM public;
+  REVOKE EXECUTE ON FUNCTION year_membership_ends_at() FROM anon;
+  GRANT EXECUTE ON FUNCTION year_membership_ends_at() TO authenticated;
+
+  -- Returns 'claimed', 'yours' (this account redeemed it before), 'used',
+  -- 'cancelled', 'invalid', 'rate_limited', or a refusal that leaves the code
+  -- unused: 'already_founder', 'already_member' (paying) or 'already_running'
+  -- (another 1-year code). Reads a code, locks the account and limits wrong
+  -- tries exactly as redeem_backer_code does; the two share the lock and the
+  -- attempts, so change them together.
+  CREATE OR REPLACE FUNCTION redeem_year_code(p_code TEXT)
+    RETURNS TEXT
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    caller_id UUID := auth.uid();
+    body TEXT := regexp_replace(upper(coalesce(p_code, '')), '[^0-9A-Z]', '', 'g');
+    code year_codes%ROWTYPE;
+  BEGIN
+    IF caller_id IS NULL THEN RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501'; END IF;
+    IF body LIKE 'PRISM%' THEN body := substr(body, 6); END IF;
+    body := translate(body, 'OIL', '011');
+
+    PERFORM pg_advisory_xact_lock(hashtextextended('backer_claim:' || caller_id::text, 0));
+    IF (SELECT count(*) FROM backer_code_attempts
+        WHERE user_id = caller_id AND attempted_at > now() - interval '1 hour') >= 10 THEN
+      RETURN 'rate_limited';
+    END IF;
+
+    -- The row lock makes a second account, or a batch being cancelled, wait and
+    -- then see what this call wrote.
+    SELECT * INTO code FROM year_codes
+    WHERE code_hash = encode(sha256(convert_to(body, 'UTF8')), 'hex') FOR UPDATE;
+    IF NOT FOUND THEN
+      DELETE FROM backer_code_attempts
+      WHERE user_id = caller_id AND attempted_at < now() - interval '1 day';
+      INSERT INTO backer_code_attempts (user_id) VALUES (caller_id);
+      RETURN 'invalid';
+    END IF;
+
+    -- Spent and cancelled first, so a refusal only ever names a code that can be given away.
+    IF code.redeemed_at IS NOT NULL THEN
+      RETURN CASE WHEN code.redeemed_by = caller_id THEN 'yours' ELSE 'used' END;
+    END IF;
+    IF code.cancelled_at IS NOT NULL THEN RETURN 'cancelled'; END IF;
+    IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN
+      RETURN 'already_founder';
+    END IF;
+    IF EXISTS (SELECT 1 FROM subscriptions WHERE user_id = caller_id
+                AND status IN ('active', 'trialing', 'past_due', 'unpaid')) THEN
+      RETURN 'already_member';
+    END IF;
+    IF EXISTS (SELECT 1 FROM year_codes WHERE redeemed_by = caller_id AND ends_at > now()) THEN
+      RETURN 'already_running';
+    END IF;
+
+    UPDATE year_codes
+    SET redeemed_at = now(), redeemed_by = caller_id, ends_at = now() + interval '1 year'
+    WHERE code_hash = code.code_hash;
+    RETURN 'claimed';
+  END;
+  $$;
+  REVOKE EXECUTE ON FUNCTION redeem_year_code(TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION redeem_year_code(TEXT) FROM anon;
+  GRANT EXECUTE ON FUNCTION redeem_year_code(TEXT) TO authenticated;
+
+  -- The ops page's Membership panel (#580): counts only, never an email or a
+  -- per-account row, and raises unless is_team(). Tests: tests/ops.sql.
+  CREATE OR REPLACE FUNCTION ops_membership_counts()
+  RETURNS JSONB
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    result JSONB;
+  BEGIN
+    IF NOT is_team() THEN
+      RAISE EXCEPTION 'team only' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    -- The entitled statuses, and what counts as a running year, are
+    -- is_entitled()'s; keep them in step.
+    WITH entitled AS (
+      SELECT user_id, cancel_at_period_end, current_period_end FROM subscriptions
+      WHERE status IN ('active', 'trialing', 'past_due', 'unpaid')
+    ), years AS (
+      SELECT DISTINCT redeemed_by AS user_id FROM year_codes
+      WHERE redeemed_by IS NOT NULL AND ends_at > now()
+    ), members AS (
+      SELECT f.user_id IS NOT NULL AS founder, e.user_id IS NOT NULL AS subscribed
+      FROM founders f FULL JOIN entitled e USING (user_id) FULL JOIN years y USING (user_id)
+    ), by_status AS (
+      SELECT status,
+             count(*) FILTER (WHERE billing_interval = 'month') AS monthly,
+             count(*) FILTER (WHERE billing_interval = 'year') AS yearly,
+             count(*) FILTER (WHERE billing_interval IS DISTINCT FROM 'month'
+                                AND billing_interval IS DISTINCT FROM 'year') AS other
+      FROM subscriptions GROUP BY status
+    )
+    SELECT jsonb_build_object(
+      'members', (SELECT jsonb_build_object(
+          'founders_only', count(*) FILTER (WHERE founder AND NOT subscribed),
+          'subscription_only', count(*) FILTER (WHERE subscribed AND NOT founder),
+          'both', count(*) FILTER (WHERE founder AND subscribed),
+          'year_code_only', count(*) FILTER (WHERE NOT founder AND NOT subscribed),
+          'total', count(*)) FROM members),
+      'subscriptions', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+          'status', status, 'monthly', monthly, 'yearly', yearly, 'other', other) ORDER BY status)
+        FROM by_status), '[]'::jsonb),
+      'backer_seats', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_codes),
+      'backer_emails', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_allowlist),
+      'attention', jsonb_build_object(
+        -- A Founder already has Membership for life, so a renewing subscription charges them for nothing.
+        'founders_renewing', (SELECT count(*) FROM entitled e JOIN founders f USING (user_id)
+                              WHERE NOT e.cancel_at_period_end),
+        -- Past its period end yet still entitled: the webhook may have missed an event.
+        'stale_periods', (SELECT count(*) FROM entitled WHERE current_period_end < now()))
+    ) INTO result;
+    RETURN result;
+  END;
+  $$;
+  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM public;
+  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM anon;
+  GRANT EXECUTE ON FUNCTION ops_membership_counts() TO authenticated;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Deck history (#495)
+-- ============================================
+-- One row per save that changed a deck's cards: changes is a list of lines
+-- like "+1 Sol Ring", kind says what the save was. id and changed_at are the
+-- client's. A row never changes, so there is no UPDATE policy: the client adds
+-- the rows the cloud lacks (ON CONFLICT DO NOTHING) and deletes the ones past
+-- the deck's latest 100. Rows go with their deck. Keyed by deck first, which
+-- also serves the per-deck read. Owner-only through the deck, like deck_cards;
+-- history is free, so INSERT has no is_entitled() gate (the client pauses its
+-- writes on a Lapse). The client reads it in a query of its own, not in
+-- PRISM_SELECT: without this table decks sync as usual and history stays on
+-- each device until it exists. The deploy schema check does not cover it.
+-- Tests: tests/deck-history.sql.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS deck_history (
+    deck_id UUID REFERENCES decks(id) ON DELETE CASCADE NOT NULL,
+    id UUID NOT NULL,
+    changed_at TIMESTAMPTZ NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('added', 'edit', 'import', 'swap')),
+    changes JSONB NOT NULL CHECK (jsonb_typeof(changes) = 'array'),
+    PRIMARY KEY (deck_id, id)
+  );
+
+  ALTER TABLE deck_history ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON deck_history FROM anon;
+
+  DROP POLICY IF EXISTS "Users can view history of own decks" ON deck_history;
+  CREATE POLICY "Users can view history of own decks"
+    ON deck_history FOR SELECT
+    USING (deck_id IN (SELECT d.id FROM decks d JOIN prisms p ON d.prism_id = p.id WHERE p.user_id = auth.uid()));
+
+  DROP POLICY IF EXISTS "Users can add history to own decks" ON deck_history;
+  CREATE POLICY "Users can add history to own decks"
+    ON deck_history FOR INSERT
+    WITH CHECK (deck_id IN (SELECT d.id FROM decks d JOIN prisms p ON d.prism_id = p.id WHERE p.user_id = auth.uid()));
+
+  DROP POLICY IF EXISTS "Users can delete history of own decks" ON deck_history;
+  CREATE POLICY "Users can delete history of own decks"
+    ON deck_history FOR DELETE
+    USING (deck_id IN (SELECT d.id FROM decks d JOIN prisms p ON d.prism_id = p.id WHERE p.user_id = auth.uid()));
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Surplus list (#514)
+-- ============================================
+-- Cards a player owns outside their decks: one row per card and account, beside
+-- `prisms`, not under one. card_key is the client's normalized card name.
+-- quantity 0 is a removed card, kept so the removal reaches every device, which
+-- is why there is no DELETE policy (rows go with the account). updated_at is
+-- the client's time of the change: surplus_cards_keep_newest runs the client's
+-- merge again, so a device that has not read a newer change can't undo it.
+-- INSERT is gated on is_entitled(), which an upsert's updates pass through too;
+-- reading never is. The client reads it in a query of its own, not in
+-- PRISM_SELECT: without this table PRISMs sync as usual and the list stays on
+-- each device until it exists. The deploy schema check does not cover it.
+-- Tests: tests/surplus-cards.sql.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS surplus_cards (
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+    card_key TEXT NOT NULL CHECK (char_length(card_key) BETWEEN 1 AND 400), -- lowercasing can lengthen a name
+    name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 200),
+    quantity INTEGER NOT NULL CHECK (quantity BETWEEN 0 AND 9999),
+    updated_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (user_id, card_key)
+  );
+
+  ALTER TABLE surplus_cards ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON surplus_cards FROM anon;
+
+  DROP POLICY IF EXISTS "Users can view own surplus list" ON surplus_cards;
+  CREATE POLICY "Users can view own surplus list"
+    ON surplus_cards FOR SELECT
+    USING (user_id = (SELECT auth.uid()));
+
+  DROP POLICY IF EXISTS "Members can add to own surplus list" ON surplus_cards;
+  CREATE POLICY "Members can add to own surplus list"
+    ON surplus_cards FOR INSERT
+    WITH CHECK (user_id = (SELECT auth.uid()) AND (SELECT is_entitled()));
+
+  DROP POLICY IF EXISTS "Users can update own surplus list" ON surplus_cards;
+  CREATE POLICY "Users can update own surplus list"
+    ON surplus_cards FOR UPDATE
+    USING (user_id = (SELECT auth.uid()))
+    WITH CHECK (user_id = (SELECT auth.uid()));
+
+  CREATE OR REPLACE FUNCTION surplus_cards_keep_newest()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    IF NEW.updated_at < OLD.updated_at THEN
+      RETURN NULL; -- leaves the row as it is
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS surplus_cards_keep_newest ON surplus_cards;
+  CREATE TRIGGER surplus_cards_keep_newest
+    BEFORE UPDATE ON surplus_cards
+    FOR EACH ROW EXECUTE FUNCTION surplus_cards_keep_newest();
 COMMIT;

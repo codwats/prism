@@ -27,11 +27,10 @@ import {
 } from "../modules/processor.js";
 import { savePrism } from "../modules/storage.js";
 import { canonicalizeCards } from "../modules/scryfall.js";
-import { trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
+import { watchListedRemovals, trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
 import {
   getMarkTallies,
   unmarkCardsWithNewStripes,
-  autoClearRemovedCards,
   handleEditConfirm,
 } from "./deck-list.js";
 import { resetFileInput, cancelDeckUrlImport, hideImportMessages } from "./deck-import.js";
@@ -60,6 +59,7 @@ export function endDeckFormSession() {
   state.deckToEdit = null;
   state.addSourceUrl = null;
   state.editSourceUrl = null;
+  state.editImported = false;
 }
 
 /** Start a session in `mode` ('add' | 'edit'; edit needs deckId) and relabel the form. */
@@ -511,6 +511,7 @@ export async function handleDeckSubmit(e) {
     // retires that mark's stale Done keys, even on a card that left the PRISM (#421)
     const beforeTallies = getMarkTallies();
     const beforeCards = processCards(state.currentPrism); // for the Pool mark ticks (#548)
+    const countAutoCleared = watchListedRemovals(state.currentPrism);
 
     // Create deck
     const deck = createDeck({
@@ -528,11 +529,11 @@ export async function handleDeckSubmit(e) {
     const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies);
     const unmarkedCount = unmarkedKeys.length;
 
-    // Auto-clear any removed cards that are now back
-    const autoClearedCount = autoClearRemovedCards(deck);
     // A deck only adds copies: a stale Pool mark may be needed again, a ticked one on more copies (#548)
     trackStalePoolMarks(state.currentPrism, beforeCards);
     trackStaleProxyMarks(state.currentPrism); // copies back may close a proxy mark row (#549)
+    // Marks to Clear entries the new deck needs the mark of (#566)
+    const autoClearedCount = countAutoCleared(state.currentPrism);
 
     savePrism(state.currentPrism);
 
@@ -552,7 +553,7 @@ export async function handleDeckSubmit(e) {
       message += ` ${unmarkedCount} card${unmarkedCount > 1 ? "s" : ""} unchecked (new stripes added).`;
     }
     if (autoClearedCount > 0) {
-      message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from removed list.`;
+      message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
     }
     showSuccess(message);
   } finally {

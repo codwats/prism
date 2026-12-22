@@ -18,8 +18,9 @@ INSERT INTO public.prisms (id, user_id, name)
 SELECT ('29000000-0000-0000-0001-' || lpad(n::text, 12, '0'))::uuid,
        '29000000-0000-0000-0000-000000000001', 'PRISM ' || n
 FROM generate_series(1, 24) n;
-INSERT INTO public.prisms (user_id, name)
-SELECT '29000000-0000-0000-0000-000000000002', 'Other ' || n
+INSERT INTO public.prisms (id, user_id, name)
+SELECT ('29000000-0000-0000-0002-' || lpad(n::text, 12, '0'))::uuid,
+       '29000000-0000-0000-0000-000000000002', 'Other ' || n
 FROM generate_series(1, 25) n;
 
 SET LOCAL ROLE authenticated;
@@ -28,13 +29,25 @@ DO $$
 BEGIN
   ASSERT public.is_entitled(), 'fixture member must be entitled';
 
+  -- Another account's PRISM (#579): refused, and the message names the USING
+  -- expression. savePrismToSupabase tells it from the cap by that wording.
+  BEGIN
+    INSERT INTO public.prisms (id, user_id, name) VALUES
+      ('29000000-0000-0000-0002-000000000001', '29000000-0000-0000-0000-000000000001', 'Taken over')
+    ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id, name = EXCLUDED.name;
+    RAISE EXCEPTION 'another account''s PRISM was written over';
+  EXCEPTION WHEN insufficient_privilege THEN
+    ASSERT SQLERRM LIKE '%USING expression%', 'refusal wording changed: ' || SQLERRM;
+  END;
+
   INSERT INTO public.prisms (id, user_id, name) VALUES
     ('29000000-0000-0000-0001-000000000025', '29000000-0000-0000-0000-000000000001', 'PRISM 25');
 
   BEGIN
     INSERT INTO public.prisms (user_id, name) VALUES ('29000000-0000-0000-0000-000000000001', 'PRISM 26');
     RAISE EXCEPTION 'the 26th cloud PRISM was created';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  EXCEPTION WHEN insufficient_privilege THEN
+    ASSERT SQLERRM NOT LIKE '%USING expression%', 'the cap must not read as another account''s PRISM: ' || SQLERRM;
   END;
 
   -- The client saves with an upsert, which is checked against the INSERT

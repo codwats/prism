@@ -386,6 +386,38 @@ BEGIN;
 COMMIT;
 ```
 
+### Printed 1-year codes
+
+Cards in extra Spirit Guides and store kits carry a code for one year of
+Membership (#574): `PRISM-XXXX-XXXX-XXXX`, redeemed at `prismmtg.com/redeem`.
+First apply the **Founders and the entitlement predicate** migration again (it
+holds the `year_codes` table and the one `is_entitled()`), then **Printed 1-year
+Membership codes**.
+
+1. Pick a batch name per print run (`kit-2027-01`). Run, with an output folder
+   **outside the repo** and the same secret as the claim codes:
+
+   ```sh
+   BACKER_CODE_SECRET=... node scripts/year-codes.mjs kit-2027-01 500 ~/prism-codes
+   ```
+
+2. Paste `year-codes-kit-2027-01.sql` into the SQL editor and run it. Check
+   that `codes` matches the count. Re-running is safe, and a higher count only
+   adds codes.
+3. Redeem one code of the batch on the live site before the CSV goes to the
+   printer, and leave that code off the cards.
+
+Unused codes never expire. To cancel a batch's unused codes (lost or stolen
+stock), run this; redeemed ones keep their year, and the table refuses to
+cancel them:
+
+```sql
+UPDATE public.year_codes SET cancelled_at = now()
+WHERE batch = 'kit-2027-01' AND redeemed_at IS NULL AND cancelled_at IS NULL;
+```
+
+To end one redeemed year by hand, set its `ends_at` to `now()`.
+
 ## Before the flip — any order
 
 1. Create `founders` and `is_entitled()`.

@@ -55,6 +55,14 @@
   path = "/api/discord-interactions"
   function = "discord-interactions-edge"
 
+# The address on the printed 1-year cards (#574). 302, so the cards outlive a
+# change of page. No fragment in `to`: the browser then keeps the visitor's own,
+# so /redeem#claim=CODE fills the code in like the emailed link.
+[[redirects]]
+  from = "/redeem"
+  to = "/profile.html?redeem=1"
+  status = 302
+
 # ============================================================
 # Stop serving repo internals
 # ============================================================

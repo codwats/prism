@@ -20,6 +20,9 @@ import {
   STRIPE_NUMBERS_MODES,
   getAllPrisms,
   getCurrentPrism,
+  onSyncStatusChange,
+  isCloudLoadFailed,
+  retryCloudLoad,
 } from './modules/storage.js';
 import { applyColorScheme } from './modules/theme.js';
 import { initGlobalErrorReporting } from './core/telemetry.js';
@@ -34,6 +37,7 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
 const NAV_LINKS = [
   { href: 'index.html', label: 'Home', page: 'home' },
   { href: 'build.html', label: 'My PRISM', page: 'build' },
+  { href: 'surplus.html', label: 'Surplus list', page: 'surplus' },
   { href: 'guide.html', label: 'Guide', page: 'guide' },
   { href: 'tools.html', label: 'Supplies', page: 'tools' },
   { href: 'calendar.html', label: 'Calendar', page: 'calendar' },
@@ -50,7 +54,7 @@ const EXTRAS_LINKS = [
 /**
  * Initialize shared layout components.
  * @param {Object} options
- * @param {string} options.activePage - Which nav link to highlight ('home'|'guide'|'tools'|'calendar'|'build'|'profile'|'privacy'|'terms')
+ * @param {string} options.activePage - Which nav link to highlight ('home'|'guide'|'tools'|'calendar'|'build'|'surplus'|'profile'|'privacy'|'terms')
  * @param {Object|null} [options.headerCta] - Header CTA button config. Pass
  *   null to render no CTA; omit for the default "Build PRISM" link.
  * @param {string} [options.headerCta.id] - Button id (e.g. 'btn-new-prism')
@@ -75,12 +79,46 @@ export function initLayout(options = {}) {
   if (accountMenu) clickItemsOnKeyboardSelect(accountMenu);
   // Nothing here waits on Web Awesome: startAuth only sets style.display on
   // plain elements and attaches listeners, and both work before an upgrade.
+  // Before startAuth, so the session-restore load can't fail unheard
+  initCloudLoadNotice();
   startAuth();
   onAuthChange(updateNavExtras);
   onAuthChange(updateAccountMembership);
   updateNavExtras();
   // Debounced: a mark toggle saves too, and the count runs processCards
   window.addEventListener('prism:saved', debounce(updateNavExtras, 300));
+}
+
+// A failed cloud load stops cloud writes on every page (#563), so say so.
+export function initCloudLoadNotice() {
+  // build.html says it with its own indicator
+  if (document.getElementById('sync-status')) return;
+  onSyncStatusChange(renderCloudLoadNotice);
+  onAuthChange(renderCloudLoadNotice);
+}
+
+// A load that works emits no status: call this after running one in place.
+export function renderCloudLoadNotice() {
+  const shown = document.getElementById('cloud-load-notice');
+  if (!getCurrentUser() || !isCloudLoadFailed()) return shown?.remove();
+  if (shown) return;
+
+  const notice = document.createElement('wa-callout');
+  notice.id = 'cloud-load-notice';
+  notice.setAttribute('variant', 'warning');
+  notice.setAttribute('role', 'alert');
+  const text = document.createElement('p');
+  text.textContent = "Sync failed: your PRISMs didn't load from the cloud. Changes stay on this device for now.";
+  const retry = document.createElement('wa-button');
+  retry.setAttribute('size', 's');
+  retry.textContent = 'Retry';
+  retry.addEventListener('click', async () => {
+    retry.loading = true;
+    await retryCloudLoad();
+    retry.loading = false;
+  });
+  notice.append(text, retry);
+  document.querySelector('main')?.prepend(notice);
 }
 
 // Extras follow entitlement, not the enforcement flag: with the flag off every

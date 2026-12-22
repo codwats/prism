@@ -169,6 +169,7 @@ function renderMembership() {
     ['m-founders-only', members.founders_only],
     ['m-subscription-only', members.subscription_only],
     ['m-both', members.both],
+    ['m-year-code-only', members.year_code_only ?? 0],
     ['m-total', members.total],
     ['m-founders-renewing', attention.founders_renewing],
     ['m-stale', attention.stale_periods],

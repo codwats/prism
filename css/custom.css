@@ -497,7 +497,11 @@ wa-page[view='desktop'] [data-toggle-nav] {
 /* Home page site-wide savings counter. Tabular numerals keep the width still while it counts. */
 #site-savings[hidden],
 #stat-saved-wrap[hidden],
-#tokens-toolbar[hidden] {
+#tokens-toolbar[hidden],
+#artist-page-section[hidden],
+#subscription-section[hidden],
+#profile-logged-in[hidden],
+#stats-grid[hidden] {
   display: none; /* wa-cluster/wa-stack's display: flex beats [hidden]; a failed fetch must show nothing */
 }
 
@@ -509,6 +513,13 @@ wa-page[view='desktop'] [data-toggle-nav] {
   color: var(--wa-color-brand-text);
   font-variant-numeric: tabular-nums;
   position: relative; /* anchors .savings-sparkle */
+}
+
+/* stats.html figures */
+.stat-value {
+  margin: 0;
+  color: var(--wa-color-brand-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .savings-sparkle {
@@ -2341,6 +2352,25 @@ wa-page[view='desktop'] [data-toggle-nav] {
 
 .queue-swap-fields [data-copies] {
   inline-size: 6rem;
+}
+
+/* Surplus list (surplus.html, #514) */
+.surplus-mana wa-number-input {
+  inline-size: 9rem;
+}
+
+/* Four digits between the stepper buttons */
+.surplus-copies {
+  inline-size: 11rem;
+}
+
+/* The row shows the name already; the label is for screen readers */
+.surplus-copies::part(form-control-label) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 @media (max-width: 768px) {

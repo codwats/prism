@@ -5,7 +5,7 @@
 import { state } from "../core/state.js";
 import { showError, showSuccess } from "../core/notifications.js";
 import { escapeHtml, debugLog, markSingleBatchDone, clickItemsOnKeyboardSelect } from "../core/utils.js";
-import { parseDecklist, validateDecklist, cardsToDecklistText, normalizeCardName, markingCards, cardRowKey } from "../modules/parser.js";
+import { parseDecklist, validateDecklist, cardsToDecklistText, markingCards, cardRowKey } from "../modules/parser.js";
 import {
   processCards,
   commanderNames,
@@ -36,17 +36,17 @@ import {
   trackDeckRemoval,
   unsplitWithRemovals,
   keepSeparateSleeves,
-  openRemovals,
-  removalOpenCopies,
-  closeRemoval,
+  listedRemovals,
+  watchListedRemovals,
   clearRemoval,
   removalKey,
-  getRemovalStripePosition,
 } from "../modules/swap.js";
 import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
+import { startListEdit, finishListEdit } from "../modules/list-edits.js";
 import { trackEvent } from "../modules/supabase-client.js";
 import { openMembershipDrawer } from "../modules/membership.js";
 import { openDeckExportDialog } from "../modules/deck-export-panel.js";
+import { openDeckHistoryDialog } from "./deck-history-dialog.js";
 import { deckSourceSite } from "../modules/deck-source.js";
 import { canonicalizeCards, fetchCard } from "../modules/scryfall.js";
 import {
@@ -96,42 +96,6 @@ function cardListChanged(oldCards, newCards) {
 
 export function unmarkCardsWithNewStripes(before, stillPainted) {
   return unmarkCardsWithNewStripesIn(state.currentPrism, before, stillPainted);
-}
-
-// Closes open rows of the saved deck whose card is back (#545: never another
-// deck's), plus rows of a deleted deck whose slot and color this deck now paints.
-export function autoClearRemovedCards(deck) {
-  const prism = state.currentPrism;
-  const newCards = deck?.cards;
-  if (!prism?.removedCards?.length || !newCards?.length) return 0;
-  const liveIds = new Set(prism.decks.map((d) => d.id));
-  const position = getRemovalStripePosition(prism, deck);
-  const ownsRow = (rc) => rc.deckId === deck.id
-    || (!liveIds.has(rc.deckId) && rc.stripePosition === position && rc.deckColor === deck.color);
-
-  // normalizeCardName (not bare toLowerCase) so printing suffixes, back faces
-  // and stray whitespace match the same way processCards dedups cards.
-  const newByName = new Map(
-    markingCards(newCards).map((c) => [normalizeCardName(c.name), c]),
-  );
-
-  let cleared = 0;
-  for (const rc of openRemovals(prism)) {
-    if (!ownsRow(rc)) continue;
-    const newCard = newByName.get(normalizeCardName(rc.cardName));
-    if (!newCard) continue; // still absent — keep the row
-    // Never left (#423) or a group's parent stripe (#509): trackStaleMarks closes it;
-    // a Pool mark (#548) or proxy mark (#549): trackStalePoolMarks, trackStaleProxyMarks
-    if (rc.stillInDeck || rc.parentStripe || rc.poolMark || rc.proxyMark) continue;
-    // Quantity-decrease rows (#151) only clear once the quantity is fully
-    // restored — otherwise the very save that created the row would clear it.
-    // Legacy rows without quantity fields keep the present-in-list rule.
-    if (rc.previousQuantity != null && (newCard.quantity || 1) < rc.previousQuantity) continue;
-    closeRemoval(rc); // close, never drop (#501)
-    cleared++;
-  }
-
-  return cleared;
 }
 
 // ============================================================================
@@ -230,16 +194,16 @@ export function handleMarkToggle(event) {
 export function handleClearRemoved(cardName, key) {
   if (!state.currentPrism || !state.currentPrism.removedCards) return;
 
-  openRemovals(state.currentPrism)
-    .filter((rc) => removalKey(rc) === key)
-    .forEach((rc) => clearRemoval(state.currentPrism, rc)); // close, never drop (#501)
+  for (const [rc, copies] of listedRemovals(state.currentPrism)) {
+    if (removalKey(rc) === key) clearRemoval(state.currentPrism, rc, copies); // close, never drop (#501)
+  }
 
   state.currentPrism.updatedAt = new Date().toISOString();
   savePrism(state.currentPrism);
 
   updateRemovedFilterBadge();
   renderResults({ preserveRows: true });
-  showSuccess(`Cleared "${cardName}" from removed list.`);
+  showSuccess(`Cleared "${cardName}" from Marks to Clear.`);
 }
 
 /**
@@ -248,9 +212,9 @@ export function handleClearRemoved(cardName, key) {
  * path is gated the same way deck deletion is.
  */
 export function handleClearAllRemovedClick() {
-  if (!openRemovals(state.currentPrism).length) return;
+  const count = listedRemovals(state.currentPrism).size;
+  if (!count) return;
 
-  const count = openRemovals(state.currentPrism).length;
   const { clearAllRemovedDialog, clearAllRemovedCount } = state.elements;
   if (!clearAllRemovedDialog) {
     // No dialog on this page — fall back to acting directly rather than
@@ -265,11 +229,11 @@ export function handleClearAllRemovedClick() {
 }
 
 export function handleClearAllRemoved() {
-  if (!openRemovals(state.currentPrism).length) return;
+  const listed = listedRemovals(state.currentPrism);
+  const count = listed.size;
+  if (!count) return;
 
-  const open = openRemovals(state.currentPrism);
-  const count = open.length;
-  open.forEach((rc) => clearRemoval(state.currentPrism, rc)); // close, never drop (#501)
+  listed.forEach((copies, rc) => clearRemoval(state.currentPrism, rc, copies)); // close, never drop (#501)
   state.currentPrism.updatedAt = new Date().toISOString();
   savePrism(state.currentPrism);
 
@@ -334,10 +298,6 @@ export async function handleEditConfirm() {
   const deck = state.currentPrism.decks.find((d) => d.id === state.deckToEdit);
   if (!deck) return;
 
-  const beforeTallies = getMarkTallies();
-  const beforeCards = processCards(state.currentPrism);
-  const oldCards = [...deck.cards];
-
   // Fields → text once at save entry (idempotent) — see handleDeckSubmit
   applyCommanderFieldsToText(commanderRefs());
 
@@ -371,6 +331,7 @@ export async function handleEditConfirm() {
   // the next form session (its source URL or its open dialog).
   const session = currentFormSession();
   const editSourceUrl = state.editSourceUrl;
+  const editKind = state.editImported ? 'import' : 'edit';
 
   // Spinner for the Scryfall round-trip — the only network-bound wait here.
   const saveBtn = state.elements.btnSubmitDeck;
@@ -392,6 +353,13 @@ export async function handleEditConfirm() {
     return;
   }
 
+  const cardsChanged = cardListChanged(deck.cards, parseResult.cards);
+  // Cards an earlier edit changed and nobody touched since count from before it (#565)
+  const beforeEdit = startListEdit(state.currentPrism, deck);
+  const oldCards = beforeEdit.cards;
+  const beforeTallies = getMarkTallies();
+  const beforeCards = processCards(state.currentPrism);
+  const countAutoCleared = watchListedRemovals(state.currentPrism);
   const removedFromDeck = calculateRemovedCards(oldCards, parseResult.cards);
 
   if (!state.currentPrism.removedCards) state.currentPrism.removedCards = [];
@@ -410,12 +378,11 @@ export async function handleEditConfirm() {
       previousQuantity: removedCard.previousQuantity,
       isCommander: removedCard.isCommander,
       newQuantity: removedCard.newQuantity,
-    });
+    }, beforeCards);
     if (isNew) removedCount++;
   }
 
   keepSeparateSleeves(oldCards, parseResult.cards);
-  const cardsChanged = cardListChanged(oldCards, parseResult.cards);
 
   deck.name = name;
   deck.bracket = parseInt(bracket, 10);
@@ -429,18 +396,16 @@ export async function handleEditConfirm() {
   if (cardsChanged) deck.cardsUpdatedAt = now;
 
   // A card back in this deck whose stale mark is still on the sleeve keeps
-  // its done state (#307); the auto-clear takes this deck's rest.
+  // its done state (#307).
   const stillPainted = clearReturnedRemovals(state.currentPrism, deck, now);
-  // A partial return (#511) keeps its row open: not cleared.
-  const autoClearedCount = stillPainted.filter((r) => removalOpenCopies(r) === 0).length
-    + autoClearRemovedCards(deck);
-
   const stalePainted = trackStaleMarks(state.currentPrism, beforeCards, now);
+  const autoClearedCount = countAutoCleared(state.currentPrism);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
   const unmarkedCount = unmarkedKeys.length;
 
   state.currentPrism.updatedAt = now;
-  savePrism(state.currentPrism);
+  savePrism(state.currentPrism, editKind);
+  finishListEdit(state.currentPrism, deck, beforeEdit);
   if (current) {
     state.deckToEdit = null;
     closeDeckDialog();
@@ -454,7 +419,7 @@ export async function handleEditConfirm() {
   if (removedCount > 0)
     message += ` ${removedCount} card${removedCount > 1 ? "s" : ""} marked for removal.`;
   if (autoClearedCount > 0)
-    message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from removed list.`;
+    message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
   showSuccess(message);
 }
 
@@ -747,6 +712,7 @@ function getDeckActionsKebabHtml(deck, isInGroup) {
         ? item("btn-export-deck", "file-export", "Copy for Moxfield or Archidekt")
         : `${item("btn-export-deck", "file-export", "Copy for Moxfield", "moxfield")}
            ${item("btn-export-deck", "file-export", "Copy for Archidekt", "archidekt")}`}
+      ${item("btn-deck-history", "clock-rotate-left", "Deck history")}
       <wa-divider></wa-divider>
       ${item("btn-delete-deck", "trash", "Delete deck", null, "danger")}
     </wa-dropdown>
@@ -947,6 +913,12 @@ export function renderDecksList() {
     btn.addEventListener("click", () => {
       const deck = state.currentPrism.decks.find((d) => d.id === btn.dataset.deckId);
       if (deck) openDeckExportDialog(deck, btn.dataset.site);
+    });
+  });
+  state.elements.decksList.querySelectorAll(".btn-deck-history").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const deck = state.currentPrism.decks.find((d) => d.id === btn.dataset.deckId);
+      if (deck) openDeckHistoryDialog(deck);
     });
   });
   state.elements.decksList.querySelectorAll(".btn-edit-deck").forEach((btn) => {

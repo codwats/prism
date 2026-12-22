@@ -10,7 +10,7 @@
  */
 
 import { processCards, formatSlotLabel, getColorName } from './processor.js';
-import { markId, openRemovals, removalOpenCopies } from './swap.js';
+import { markId, listedRemovals } from './swap.js';
 import { isCardDone, markSingleBatchDone } from '../core/utils.js';
 
 const markOf = (s) => ({ position: s.position, side: s.side, color: s.color.toUpperCase(), markType: s.markType || 'stripe' });
@@ -96,8 +96,7 @@ export function comparePrisms(fromPrism, toPrism) {
     if (remarkCopies) result.remark.push({ name, copies: remarkCopies, from: [...f.values()], to: [...t.values()] });
   }
 
-  for (const row of openRemovals(fromPrism)) {
-    const copies = removalOpenCopies(row);
+  for (const [row, copies] of listedRemovals(fromPrism)) {
     const marks = row.stripePosition == null ? [] : [rowMark(row)];
     result.remove.push({ name: row.cardName, copies, batches: [{ copies, marks }], stillPainted: true, deckName: row.deckName });
   }

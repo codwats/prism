@@ -19,6 +19,7 @@ globalThis.localStorage = {
 };
 
 const { importAllData } = await import('../js/modules/storage.js');
+const { buildPrismFromJson } = await import('../js/modules/prism-import.js');
 
 function card(name, quantity = 1, isBasicLand = false) {
 	return { name, quantity, isCommander: false, isBasicLand };
@@ -165,4 +166,31 @@ test('importAllData clamps non-hex colors from a restored backup', () => {
 	// removedCards[].deckColor renders unescaped in the Results "removed" tab
 	// (style="background-color: ${removed.deckColor}") — must be clamped too.
 	assert.equal(prism.removedCards[0].deckColor, '#888888');
+});
+
+// ---------------------------------------------------------------------------
+// #587: a null or non-object row is dropped; the rest of the file imports.
+// ---------------------------------------------------------------------------
+
+const damagedPrism = () => ({
+	id: 'p1', name: 'Damaged', markedCards: [],
+	removedCards: [null, 'junk', { deckId: 'd1' }, { cardName: 'Sol Ring', deckId: 'd1', deckColor: '#00FF00' }],
+	decks: [null, { id: 'd1', name: 'Deck', color: '#00FF00', stripePosition: 1, cards: [] }],
+	splitGroups: [null, { id: 'g1', name: 'G', sideAColor: '#00FF00', childDeckIds: ['d1'] }],
+});
+
+function assertOnlyValidRows(prism) {
+	assert.deepEqual(prism.removedCards.map((r) => r.cardName), ['Sol Ring']);
+	assert.deepEqual(prism.decks.map((d) => d.id), ['d1']);
+	assert.deepEqual(prism.splitGroups.map((g) => g.id), ['g1']);
+}
+
+test('importAllData drops malformed rows from a damaged backup', () => {
+	store.clear();
+	assert.equal(importAllData(JSON.stringify({ version: 3, prisms: { p1: damagedPrism() } })), true);
+	assertOnlyValidRows(JSON.parse(store.get('prism_data')).prisms.p1);
+});
+
+test('buildPrismFromJson drops malformed rows from a damaged file', () => {
+	assertOnlyValidRows(buildPrismFromJson({ prism: damagedPrism() }));
 });

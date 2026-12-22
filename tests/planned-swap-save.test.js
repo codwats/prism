@@ -41,7 +41,7 @@ const fakeClient = {
   },
   auth: {
     getSession: async () => ({ data: { session: { user: { id: 'u1' } } } }),
-    getUser: async () => ({ error: null }),
+    getUser: async () => ({ data: { user: { id: 'u1' } }, error: null }),
     onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } })
   }
 };

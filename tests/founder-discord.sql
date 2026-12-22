@@ -15,6 +15,9 @@ INSERT INTO founders (user_id) VALUES
   ('20700000-0000-0000-0000-000000000001'),
   ('20700000-0000-0000-0000-000000000002'),
   ('20700000-0000-0000-0000-000000000004');
+-- A 1-year code makes a Member, not a Founder (#574).
+INSERT INTO year_codes (code_hash, batch, redeemed_at, redeemed_by, ends_at) VALUES
+  ('sample-year', 'kit', now(), '20700000-0000-0000-0000-000000000003', now() + interval '1 year');
 INSERT INTO auth.identities (provider_id, user_id, identity_data, provider) VALUES
   ('207000000000000001', '20700000-0000-0000-0000-000000000001', '{"sub": "207000000000000001"}', 'discord'),
   ('20700000-0000-0000-0000-000000000002', '20700000-0000-0000-0000-000000000002',

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en" class="wa-cloak">
+  <head>
+    <!-- Cookieless analytics (docs/adr/0006). data-exclude-hash keeps login tokens and claim codes out. -->
+    <script defer src="https://cloud.umami.is/script.js" data-website-id="04a6739f-fbf6-4601-ab8b-a8e385e2502c" data-exclude-hash="true" data-domains="prismmtg.com,www.prismmtg.com"></script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Surplus list - PRISM</title>
+    <meta name="description" content="List the cards you own outside your decks, then search them and every deck by name, rules text, color and mana value." />
+    <!-- Share cards (#243 follow-up). Absolute URLs on purpose: og:image and
+         og:url are fetched by a scraper that has no page context, so a relative
+         path resolves against the scraper, not the site. They therefore resolve
+         only once prismmtg.com serves the site; until the domain points here a
+         shared link previews as it does today, with no card. One card serves
+         every page: assets/og-card.png (1200x630), made by hand. -->
+    <link rel="canonical" href="https://prismmtg.com/surplus.html" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PRISM" />
+    <meta property="og:title" content="Surplus list - PRISM" />
+    <meta property="og:description" content="List the cards you own outside your decks, then search them and every deck by name, rules text, color and mana value." />
+    <meta property="og:url" content="https://prismmtg.com/surplus.html" />
+    <meta property="og:image" content="https://prismmtg.com/assets/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The PRISM wordmark under the tagline “One Card. Every Deck.”, above five colored stripes" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Surplus list - PRISM" />
+    <meta name="twitter:description" content="List the cards you own outside your decks, then search them and every deck by name, rules text, color and mana value." />
+    <meta name="twitter:image" content="https://prismmtg.com/assets/og-card.png" />
+    <style>.wa-cloak { visibility: hidden; }</style>
+    <style>wa-page:not(:defined) { visibility: hidden; }</style>
+    <!-- CDN resilience. Both rules above hide the page until Web Awesome loads, and
+         nothing removes them if it never does, so a blocked or stalled kit leaves a
+         blank white document. Reveal at 5s regardless: unstyled but readable beats
+         invisible. WA removes the class itself on a normal load, well before this. -->
+    <style>
+      @keyframes prism-uncloak { to { visibility: visible; } }
+      .wa-cloak,
+      wa-page:not(:defined) { animation: prism-uncloak 0s linear 5s forwards; }
+    </style>
+    <!-- iOS Home Screen icon (layout.js injects these as a fallback) -->
+    <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+    <link rel="manifest" href="./assets/site.webmanifest" />
+    <meta name="theme-color" content="#281645" />
+    <meta name="apple-mobile-web-app-title" content="PRISM" />
+    <!-- Preconnect to CDNs (Supabase SDK on cdn.jsdelivr.net is lazy-loaded for logged-in users) -->
+    <link rel="preconnect" href="https://ka-p.webawesome.com" />
+    <link rel="preconnect" href="https://ka-p.webawesome.com" crossorigin />
+    <link rel="preconnect" href="https://fonts.bunny.net" />
+    <link rel="preconnect" href="https://fonts.bunny.net" crossorigin />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+    <link rel="preconnect" href="https://use.typekit.net" />
+    <link rel="preconnect" href="https://use.typekit.net" crossorigin />
+    <!-- Web Awesome, fonts, and app CSS as static tags so the browser preload scanner
+         starts them immediately; layout.js injectHeadResources skips tags already present -->
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/themes/default.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/native.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/utilities.css" />
+    <script type="module" src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/webawesome.loader.js"></script>
+    <link rel="stylesheet" href="https://fonts.bunny.net/css2?family=Geist+Mono:wght@100..900&display=swap" />
+    <link rel="stylesheet" href="https://use.typekit.net/gbw6ibc.css" />
+    <link rel="stylesheet" href="css/custom.css" />
+  </head>
+  <body>
+    <wa-page mobile-breakpoint="768">
+      <main class="swap-planner">
+        <div class="wa-stack wa-gap-xl">
+          <div class="wa-stack wa-gap-s">
+            <div>
+              <wa-button href="build.html" appearance="plain" size="s">
+                <wa-icon slot="start" name="arrow-left"></wa-icon>
+                Back to My PRISM
+              </wa-button>
+            </div>
+            <h1 class="wa-heading-xl">Surplus list</h1>
+            <p class="wa-color-text-quiet" style="max-width: 70ch;">
+              Keep a list of the cards you own outside your decks. When you build a deck, search it
+              together with the cards in every PRISM to see what you already have and where it is.
+              Editing a deck does not change this list.
+            </p>
+          </div>
+
+          <!-- hidden on plain wrappers: wa-stack's display overrides [hidden] -->
+          <div id="surplus-other" hidden>
+            <wa-callout variant="neutral">
+              <wa-icon slot="icon" name="circle-info"></wa-icon>
+              <div class="wa-stack wa-gap-s">
+                <p>
+                  This browser also holds <span id="surplus-other-count"></span> from another account.
+                  They are not on this list and do not sync to this account.
+                </p>
+                <div>
+                  <wa-button id="surplus-other-take" size="s" appearance="outlined">Add them to this list</wa-button>
+                </div>
+              </div>
+            </wa-callout>
+          </div>
+
+          <wa-details id="surplus-add" summary="Add cards">
+            <div class="wa-stack wa-gap-m">
+              <wa-textarea
+                id="surplus-text"
+                label="Cards to add"
+                hint="One card per line, starting with how many you have, as in a decklist."
+                placeholder="2 Sol Ring&#10;1 Lightning Greaves"
+                rows="8"
+              ></wa-textarea>
+              <div id="surplus-unread" hidden>
+                <wa-callout variant="warning">
+                  <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+                  <span id="surplus-unread-text" role="status"></span>
+                </wa-callout>
+              </div>
+              <div class="wa-cluster wa-gap-s">
+                <wa-button id="surplus-add-btn" variant="brand">Add to list</wa-button>
+                <wa-button id="surplus-file-btn" appearance="outlined">
+                  <wa-icon slot="start" name="file-import"></wa-icon>
+                  Upload a file
+                </wa-button>
+                <wa-button id="surplus-replace-btn" appearance="plain">Replace the whole list</wa-button>
+              </div>
+              <input type="file" id="surplus-file" accept=".txt,.dec,.dek,.mwDeck" style="display: none;" aria-hidden="true" tabindex="-1" />
+            </div>
+          </wa-details>
+
+          <section class="wa-stack wa-gap-m" aria-labelledby="surplus-search-heading">
+            <h2 id="surplus-search-heading" class="wa-heading-l">Find a card you own</h2>
+            <div class="wa-grid wa-gap-m" style="--min-column-size: 16rem;">
+              <wa-input id="surplus-name" label="Name" autocomplete="off" with-clear></wa-input>
+              <wa-input id="surplus-rules" label="Rules text" placeholder="draw a card" autocomplete="off" with-clear></wa-input>
+            </div>
+            <div class="wa-cluster wa-gap-l wa-align-items-start">
+              <wa-checkbox-group id="surplus-colors" label="Color" hint="Finds what fits a deck of these colors." orientation="horizontal">
+                <wa-checkbox value="W">White</wa-checkbox>
+                <wa-checkbox value="U">Blue</wa-checkbox>
+                <wa-checkbox value="B">Black</wa-checkbox>
+                <wa-checkbox value="R">Red</wa-checkbox>
+                <wa-checkbox value="G">Green</wa-checkbox>
+                <wa-checkbox value="C">Colorless</wa-checkbox>
+              </wa-checkbox-group>
+              <div class="wa-cluster wa-gap-s surplus-mana">
+                <wa-number-input id="surplus-from" label="Mana value from" min="0" without-steppers></wa-number-input>
+                <wa-number-input id="surplus-to" label="Mana value to" min="0" without-steppers></wa-number-input>
+              </div>
+            </div>
+            <div>
+              <wa-button id="surplus-reset" size="s" appearance="plain">
+                <wa-icon slot="start" name="rotate-left"></wa-icon>
+                Reset search
+              </wa-button>
+            </div>
+            <div id="surplus-loading" hidden>
+              <div class="wa-stack wa-gap-xs">
+                <wa-progress-bar id="surplus-progress" label="Card data loaded"></wa-progress-bar>
+                <p id="surplus-loading-text" class="wa-caption-s wa-color-text-quiet"></p>
+              </div>
+            </div>
+            <div id="surplus-failed" hidden>
+              <wa-callout variant="warning">
+                <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+                <div class="wa-stack wa-gap-s">
+                  <p id="surplus-failed-text" role="status"></p>
+                  <div><wa-button id="surplus-retry" size="s" appearance="outlined">Load the rest</wa-button></div>
+                </div>
+              </wa-callout>
+            </div>
+          </section>
+
+          <section class="wa-stack wa-gap-s" aria-labelledby="surplus-summary">
+            <h2 id="surplus-summary" class="wa-heading-m" tabindex="-1" aria-live="polite"></h2>
+            <p id="surplus-empty" class="wa-color-text-quiet" hidden></p>
+            <ul id="surplus-rows" class="swap-rows"></ul>
+            <div id="surplus-more" hidden>
+              <wa-button id="surplus-more-btn" appearance="outlined">Show more</wa-button>
+            </div>
+            <div>
+              <wa-button id="surplus-download" appearance="outlined" size="s" hidden>
+                <wa-icon slot="start" name="download"></wa-icon>
+                Download your surplus list
+              </wa-button>
+            </div>
+          </section>
+        </div>
+      </main>
+    </wa-page>
+
+    <wa-dialog id="surplus-replace" label="Replace your surplus list?">
+      <p id="surplus-replace-text"></p>
+      <wa-button slot="footer" appearance="plain" data-dialog="close">Cancel</wa-button>
+      <wa-button slot="footer" variant="danger" id="surplus-replace-confirm">Replace list</wa-button>
+    </wa-dialog>
+
+    <div id="card-preview-tooltip" class="card-preview-tooltip" hidden></div>
+
+    <!-- Toast notification container -->
+    <wa-toast placement="bottom-end" id="toast-container"></wa-toast>
+
+    <script type="module" src="js/surplus.js"></script>
+  </body>
+</html>

@@ -29,6 +29,14 @@ _Avoid_: token box, token list
 **Decklist**:
 The user-supplied list of cards and quantities for a deck. PRISM treats it as authoritative and does not adjudicate legality: deck size, format or Commander rules.
 
+**Deck history**:
+The dated card changes made to one deck, newest first, as `+` and `−` lines with quantities. Each save that changes its cards adds one entry, labelled Edit, Import or Swap; a new deck starts with one "Deck added" entry. Read-only, latest 100 entries per deck, free for everyone, synced for Members, deleted with the deck. It says nothing about marks, colors or slots, and it is not Compare PRISMs, which sets two PRISMs side by side.
+_Avoid_: changelog, version history, undo
+
+**Surplus list**:
+The cards a player owns outside their decks, with how many of each. One list per player, beside their PRISMs and shared across them. The player keeps it by hand, by pasting or uploading a list; editing a deck never moves cards on or off it. Its search also covers the cards in every deck and says where each one is. Free for everyone, synced for Members, part of a full backup but not of a PRISM's export. A card on it is a surplus card.
+_Avoid_: collection, binder, inventory, trade list
+
 **PRISM**:
 A named container of decks, split groups, and their marks. A user may keep several. The product and the container share the name, so reader-facing prose introduces the container sense on first use.
 
@@ -121,7 +129,7 @@ _Avoid_: card type (a card can have several), category
 _In code_: `mainType()` in `comparables.js`, shared with the Swap Planner's comparable search.
 
 **Mark to clear**:
-A mark on a sleeve for a deck that no longer needs the card. Arises when a card leaves a decklist or its quantity drops, or when a split variant's child mark stops being needed while the variant keeps the card (another variant gained it, so the card is shared by every variant). A card leaving a variant whose child mark was never painted leaves nothing to clear. Lowercase in prose; the Mark sleeves view switch reads **Marks to Clear**. Named for the job, not the state: "stale mark" left players and partners asking what it meant.
+A mark on a sleeve for a deck that no longer needs the card. Arises when a card leaves a decklist or its quantity drops, or when a split variant's child mark stops being needed while the variant keeps the card (another variant gained it, so the card is shared by every variant). A card leaving a variant whose child mark was never painted leaves nothing to clear. The list shows only marks no current deck needs: a mark on the slot and in the color of a deck that runs the card is not listed, and is again once that deck stops needing it. Lowercase in prose; the Mark sleeves view switch reads **Marks to Clear**. Named for the job, not the state: "stale mark" left players and partners asking what it meant.
 _Avoid_: stale mark, removed card, pending removal
 _In code_: `removedCards`, and the filter value is `removed`.
 
@@ -160,12 +168,12 @@ _Avoid_: perfect-fit inner sleeve, inner Perfect Fit sleeve, Perfect Fit inner s
 
 **Lapse**:
 The moment a Membership stops entitling its holder — the billing rail has
-given up retrying a failed payment, or a cancelled subscription has reached the
-end of the period already paid for. A Founder never lapses and a free account
+given up retrying a failed payment, a cancelled subscription has reached the
+end of the period already paid for, or a 1-year code's year is over. A Founder never lapses and a free account
 has nothing to lapse from. Verb and noun; the person is a *lapsed member*, never
 a churned or expired one.
 _Avoid_: churn, expiry, downgrade, cancellation (which is the request, not the state)
-_In code_: no field of its own — a lapse is `is_entitled()` turning false, read from `subscriptions.status`.
+_In code_: no field of its own — a lapse is `is_entitled()` turning false, read from `subscriptions.status` or `year_codes.ends_at`.
 
 **Paused sync**:
 The state of a lapsed member's cloud copy: retained forever and still readable
@@ -175,10 +183,22 @@ shown to the reader is *paused*, always with the date of the last sync — never
 itself is at risk when only the uploading has stopped.
 _Avoid_: frozen, locked, suspended, sync disabled
 
+**Failed cloud load**:
+The player's PRISMs did not load from the cloud, so this device writes nothing to
+it until a load works. Every page says so as *Sync failed*, says changes stay on
+this device for now (not until a load works: an account that is not a Member
+uploads nothing after it either), and offers **Retry**: build.html in its sync indicator, every other
+page in one message above the content. Not **Paused sync**, which is a lapse.
+
 **Membership**:
 The paid tier: cloud sync, up to 25 cloud PRISMs, the Extras and the paid Discord role, for $3 a month or $30 a year on either billing rail. A **Member** is anyone entitled to it, a Founder included. The verb is **join** on buttons, always with the price attached so it does not collide with the open Discord, and **become a member** in prose. The unpaid state has no name — the profile tag reads Member or shows nothing at all.
 _Avoid_: subscribe, subscription, subscriber (reader-facing prose only), upgrade, downgrade, plan, tier, premium, pro, plus, free trial. *Unlock* is fine: it names a perk gained, not data walled.
 _In code_: `subscriptions`, `getSubscription()`, `#btn-subscribe`. The mismatch is deliberate — the table is webhook-owned and mirrors Stripe's own object — so do not align either direction. Stripe's hosted Checkout says "Subscribe" and we do not control it. Unrelated: `markType: 'membership'` (`processor.js`) is a card's membership in a split-group variant, and is never rendered.
+
+**1-year code**:
+A code printed on a card (extra Spirit Guides, store kits) that gives one account one year of Membership from the moment it is redeemed. No card needed, no renewal: the year ends in an ordinary Lapse. It makes a Member, never a Founder. Unused codes don't expire; a print batch's unused ones can be cancelled. Founders, paying Members and anyone with a year still running are refused and keep the code to give away ([#574](https://github.com/codwats/prism/issues/574)).
+_Avoid_: gift card, voucher, free trial, promo code
+_In code_: `year_codes`, `redeem_year_code()`. A backer's code for a lifetime seat is a **lifetime code** to the reader and a claim code in code; both kinds go in the same box on Profile.
 
 **Extras**:
 The bundled perks a Membership includes beyond sync. Today that is the MPC Stripe Compositor (`mpc-stripes.html`), the Swap Planner with its Swap Queue (`swap-planner.html`) and Compare PRISMs (`compare-prisms.html`, #446). Only Members can use Extras: a free account does not unlock them, and a Lapse takes them away. An Extra is a perk, not the member's data, so "gate adding, never access" does not cover it. Members reach Extras from build.html and the Membership drawer. Non-Members see Extras only as one line of the Membership pitch. Always capitalized. The modest register is deliberate — Extras is not the sell.
@@ -187,7 +207,7 @@ _Avoid_: premium features, bonus content, perks (as a proper noun)
 **Founder**:
 A person entitled to PRISM permanently and without paying: every account that existed when payment enforcement was switched on, every Kickstarter backer, and anyone a backer gives a lifetime seat to (a Founder need not be a backer). A Founder **is** a Member — it is *how* someone holds a Membership, not an alternative to holding one. One word in prose and in code — never founding member or founding supporter.
 _Avoid_: grandfathered user, founding member, founding supporter, early adopter
-_In code_: the `founders` table. Every intake writes the same row: the unfiltered stamp at the flip (`docs/runbooks/enforcement-cutover.md`), the backer email match (`claim_backer_membership()`, [#204](https://github.com/codwats/prism/issues/204), [#240](https://github.com/codwats/prism/issues/240)), and a backer claim code redeemed on any account (`redeem_backer_code()`, one code per lifetime seat; `docs/agents/billing.md`). Entitlement is read through `is_entitled()`, which hides whether it came from a Founder row or a subscription. The grant is app-only: a Founder gets no Patreon content library, and pays like anyone else for that.
+_In code_: the `founders` table. Every intake writes the same row: the unfiltered stamp at the flip (`docs/runbooks/enforcement-cutover.md`), the backer email match (`claim_backer_membership()`, [#204](https://github.com/codwats/prism/issues/204), [#240](https://github.com/codwats/prism/issues/240)), and a backer claim code redeemed on any account (`redeem_backer_code()`, one code per lifetime seat; `docs/agents/billing.md`). Entitlement is read through `is_entitled()`, which hides whether it came from a Founder row, a subscription or a 1-year code. The grant is app-only: a Founder gets no Patreon content library, and pays like anyone else for that.
 
 ### Gallery
 

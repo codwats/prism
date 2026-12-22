@@ -2,9 +2,10 @@
  * Netlify Edge Function: site-wide money saved (home page counter)
  * Runs on Deno at the edge.
  *
- * GET → { usd, copies }: the duplicate copies every synced PRISM no longer
- * needs (site_card_savings() in supabase-schema.sql), priced at Scryfall's USD
- * price for each card's default printing. The total is kept in app_config
+ * GET → { usd, copies, ...Stats }: the duplicate copies every synced PRISM no
+ * longer needs (site_card_savings() in supabase-schema.sql), priced at
+ * Scryfall's USD price for each card's default printing, plus the other public
+ * stats (stats.html, site_deck_stats()). Aggregates only. The total is kept in app_config
  * ('site_savings') and rebuilt at most once a day, in the background when a
  * stored total exists, so visitors never wait on the ~25 s Scryfall run.
  *
@@ -28,7 +29,11 @@ export function priceOf(card: ScryCard): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-type Totals = { usd: number; copies: number; computed_at: string };
+type Stats = {
+  decks?: number; perPrism?: number; decksPerPrism?: number;
+  topCard?: { name: string; copies: number }; solRings?: number;
+};
+type Totals = Stats & { usd: number; copies: number; computed_at: string };
 const KEY = 'site_savings'; // app_config row: anyone may read it, only the service role writes
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -51,7 +56,7 @@ export default async function handler(request: Request, context?: { waitUntil?: 
       : await fetch(`${supabaseUrl}/rest/v1/app_config?key=eq.${KEY}`, { method: 'DELETE', headers: service });
     if (!res.ok) throw new Error(`Supabase app_config write failed: ${res.status}`);
   };
-  const reply = ({ usd, copies }: Totals) => Response.json({ usd, copies }, { headers: { 'Cache-Control': 'public, max-age=3600' } });
+  const reply = ({ computed_at: _, ...totals }: Totals) => Response.json(totals, { headers: { 'Cache-Control': 'public, max-age=3600' } });
 
   try {
     const res = await fetch(`${supabaseUrl}/rest/v1/app_config?key=eq.${KEY}&select=value`, { headers: service });
@@ -62,7 +67,7 @@ export default async function handler(request: Request, context?: { waitUntil?: 
     // Stale or missing: stamp the old totals as fresh first, so requests arriving during
     // the ~25 s rebuild serve them instead of starting their own Scryfall run.
     // With nothing stored there is no total to stamp: a fake zero would read as a valid cache.
-    if (stored) await save({ usd: stored.usd, copies: stored.copies, computed_at: new Date().toISOString() });
+    if (stored) await save({ ...stored, computed_at: new Date().toISOString() });
     const refresh = computeTotals(supabaseUrl, service).then(async (fresh) => { await save(fresh); return fresh; })
       .catch(async (error) => {
         console.error('PRISM savings refresh failed:', error);
@@ -94,6 +99,11 @@ async function computeTotals(supabaseUrl: string, service: Record<string, string
     if (page.length < PAGE) break;
   }
 
+  // 404: the SQL for this function isn't applied yet. The money total must still refresh.
+  const deckRes = await fetch(`${supabaseUrl}/rest/v1/rpc/site_deck_stats`, { method: 'POST', headers: service, body: '{}' });
+  if (!deckRes.ok && deckRes.status !== 404) throw new Error(`Supabase site_deck_stats failed: ${deckRes.status}`);
+  const deckRow = deckRes.ok ? (await deckRes.json())[0] : undefined;
+
   const prices = new Map<string, number>();
   const priced = rows.slice(0, MAX_PRICED);
   for (let i = 0; i < priced.length; i += BATCH) {
@@ -118,7 +128,22 @@ async function computeTotals(supabaseUrl: string, service: Record<string, string
     copies += Number(saved_copies);
     usd += Number(saved_copies) * (prices.get(card_name.toLowerCase()) ?? 0);
   }
-  return { usd: Math.round(usd), copies, computed_at: new Date().toISOString() };
+  const stats: Stats = {};
+  if (rows.length) { // rows arrive most-saved first
+    // Public page: only a name Scryfall knows, since a decklist can hold any text.
+    const top = rows.find(r => prices.has(r.card_name.toLowerCase()));
+    if (top) stats.topCard = { name: top.card_name, copies: Number(top.saved_copies) };
+    stats.solRings = Number(rows.find(r => r.card_name === 'Sol Ring')?.saved_copies ?? 0);
+  }
+  if (deckRow) {
+    stats.decks = Number(deckRow.total_decks);
+    const prisms = Number(deckRow.multi_deck_prisms);
+    if (prisms) {
+      stats.perPrism = Math.round(usd / prisms);
+      stats.decksPerPrism = Math.round(Number(deckRow.multi_deck_decks) / prisms * 10) / 10;
+    }
+  }
+  return { usd: Math.round(usd), copies, ...stats, computed_at: new Date().toISOString() };
 }
 
 export const config = {

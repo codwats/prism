@@ -4,11 +4,13 @@
  */
 
 import { startAuth, onAuthChange, getCurrentUser, signOut, updatePassword, updateEmail, updateAuthUI, ensureAuthReady, canPaintAuthState, connectDiscord, getIdentities, disconnectIdentity, deleteAccount } from './modules/auth.js';
-import { getAllPrisms, setCurrentPrism, deletePrism, savePrism, getCurrentPrism, getLastCloudSyncDate, syncWithSupabase } from './modules/storage.js';
+import { getAllPrisms, setCurrentPrism, deletePrism, savePrism, getCurrentPrism, getLastCloudSyncDate, syncWithSupabase, queueSurplusSync } from './modules/storage.js';
+import { surplusBackup, isSurplusBackup, restoreSurplus } from './modules/surplus.js';
+import { renderCloudLoadNotice } from './layout.js';
 import { createPrism, processCards } from './modules/processor.js';
-import { downloadJSON } from './modules/export.js';
-import { buildPrismFromJson } from './modules/prism-import.js';
-import { isMembershipDrawerAvailable, getSubscription, isEntitled, openBillingPortal, redeemBackerCode } from './modules/billing.js';
+import { downloadJSON, downloadFile } from './modules/export.js';
+import { buildPrismFromJson, unreadableDecks } from './modules/prism-import.js';
+import { isMembershipDrawerAvailable, getSubscription, isEntitled, openBillingPortal, redeemCode, isYearCode, getYearMembershipEnd } from './modules/billing.js';
 import { initMembershipDrawer } from './modules/membership.js';
 import { showError, showSuccess } from './core/notifications.js';
 import { escapeHtml, getLogicalDeckCount, pausedSyncDetail } from './core/utils.js';
@@ -82,6 +84,9 @@ function getElements() {
     backerCode: document.getElementById('backer-code'),
     btnRedeemCode: document.getElementById('btn-redeem-code'),
     backerCodeMessage: document.getElementById('backer-code-message'),
+    yearCodeDialog: document.getElementById('year-code-dialog'),
+    btnConfirmYearCode: document.getElementById('btn-confirm-year-code'),
+    profileLoggedOutText: document.getElementById('profile-logged-out-text'),
 
     // Auth
     btnProfileLogin: document.getElementById('btn-profile-login'),
@@ -98,6 +103,11 @@ function getElements() {
 
 // PRISM id pending deletion while the confirm dialog is open.
 let pendingDeleteId = null;
+
+// Arrived through /redeem, the address on the printed cards (netlify.toml).
+// Read off the URL, which the reload after a sign-in keeps.
+const redeemRequested = new URLSearchParams(location.search).has('redeem');
+let redeemShown = false;
 
 // The account's Discord identity, as the Discord row last read it.
 let discordIdentity = null;
@@ -242,19 +252,22 @@ function setupEventListeners() {
     });
   }
 
-  // Download my data — one .json backup per PRISM (each restorable on its own)
+  // Download my data — one .json backup per PRISM and one for the surplus list
+  // (each restorable on its own)
   if (elements.btnDownloadData) {
     elements.btnDownloadData.addEventListener('click', () => {
       const prisms = getAllPrisms();
-      if (prisms.length === 0) {
-        showError('No PRISMs to download yet.');
+      const surplus = surplusBackup();
+      if (prisms.length === 0 && !surplus) {
+        showError('Nothing to download yet.');
         return;
       }
       prisms.forEach(prism => downloadJSON(prism));
+      if (surplus) downloadFile(surplus, 'prism_surplus_list.json', 'application/json');
     });
   }
 
-  // Restore from backup — imported file becomes a NEW PRISM
+  // Restore from backup — a PRISM's file becomes a NEW PRISM
   if (elements.btnOpenRestoreDialog) {
     elements.btnOpenRestoreDialog.addEventListener('click', () => {
       elements.restoreDialog?.setAttribute('open', '');
@@ -290,7 +303,11 @@ function setupEventListeners() {
     }
   });
 
-  // Backer claim code. The emailed link carries the code in the hash, which
+  if (redeemRequested && elements.profileLoggedOutText) {
+    elements.profileLoggedOutText.textContent = 'Sign in or create a free account to redeem your code. If we email you a link to confirm your address, open it, then come back to prismmtg.com/redeem.';
+  }
+
+  // Redeem a code. The emailed link carries the code in the hash, which
   // never reaches a server or analytics; prefill it and drop it from the URL.
   // sessionStorage keeps it across a Discord sign-in redirect in this tab.
   if (elements.backerCodeForm) {
@@ -302,7 +319,26 @@ function setupEventListeners() {
     let pending = linked;
     try { pending ??= sessionStorage.getItem(CLAIM_CODE_KEY); } catch { /* no storage, no carry-over */ }
     if (pending && elements.backerCode) elements.backerCode.value = pending;
-    elements.backerCodeForm.addEventListener('submit', handleRedeemCode);
+    elements.backerCodeForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = enteredCode();
+      if (!code) return;
+      // The year starts at once, so its terms come first (#574).
+      if (isYearCode(code)) {
+        yearCodeAccount = getCurrentUser()?.id;
+        elements.yearCodeDialog.setAttribute('open', '');
+      } else handleRedeemCode(code);
+    });
+    elements.btnConfirmYearCode.addEventListener('click', () => {
+      elements.yearCodeDialog.removeAttribute('open');
+      // Another tab can switch accounts while the question is open, and a code spends once.
+      // No account: a switch is still settling, and the page shows the old one.
+      if (!yearCodeAccount || getCurrentUser()?.id !== yearCodeAccount) {
+        showError('The signed-in account changed, so the code was not used. Check which account you are in, then redeem it again.');
+        return;
+      }
+      handleRedeemCode(enteredCode());
+    });
   }
 
   // Manage billing — redirect to Stripe's hosted portal
@@ -341,6 +377,9 @@ function setupEventListeners() {
     });
   }
 }
+
+// The account the 1-year question was opened for.
+let yearCodeAccount;
 
 function handleAuthChange(user) {
   // Update nav auth UI
@@ -460,10 +499,10 @@ async function renderSubscriptionSection() {
   // Only the entitled/not boolean moved to is_entitled(); a Founder is entitled
   // with no row at all, so every read of it below is optional-chained.
   const user = getCurrentUser();
-  const subscription = await getSubscription();
+  // yearEnd: a running 1-year code, which has no subscriptions row either.
+  const [subscription, yearEnd, active] = await Promise.all([getSubscription(), getYearMembershipEnd(), isEntitled()]);
   const tag = elements.subscriptionStatusTag;
   const caption = elements.subscriptionCaption;
-  const active = await isEntitled();
   if (!user || user !== getCurrentUser()) return;
   section.hidden = false;
   if (tag) tag.hidden = false;
@@ -483,15 +522,17 @@ async function renderSubscriptionSection() {
       // writes and leaves everything readable, editable and exportable forever
       // (PRODUCT.md, "Gate adding, never access"), so the word here is
       // Membership — never access, locked or lost (CONTEXT.md, Paused sync).
-      const endsAtPeriodEnd = subscription?.cancel_at_period_end === true;
-      const periodLabel = endsAtPeriodEnd ? 'Membership ends' : 'Renews';
-      const periodSentence = subscription?.current_period_end
-        ? ` ${periodLabel} ${formatDate(subscription.current_period_end)}.`
-        : '';
+      // A lapsed subscription keeps its row, so only a live one says anything
+      // here: the Membership is then a 1-year code's or a Founder's.
+      const live = ['active', 'trialing'].includes(subscription?.status);
+      const renews = live && !subscription.cancel_at_period_end;
+      const periodEnd = live ? subscription.current_period_end : null;
+      const endDate = !renews && yearEnd && new Date(yearEnd) > new Date(periodEnd ?? 0) ? yearEnd : periodEnd;
+      const periodSentence = endDate ? ` ${renews ? 'Renews' : 'Membership ends'} ${formatDate(endDate)}.` : '';
       // Only mention cancellation where the button that does it is visible —
       // Patreon/Founder members hit this same branch with no Stripe row (#218) —
       // and never offer to cancel a Membership that is already ending (#252).
-      const cancelHint = subscription && !endsAtPeriodEnd
+      const cancelHint = renews
         ? ' Manage Billing also lets you cancel your membership.'
         : '';
       caption.textContent = `Thanks for supporting PRISM.${periodSentence}${cancelHint}`;
@@ -518,49 +559,76 @@ async function renderSubscriptionSection() {
   // Stripe rail only: a Patreon member or Founder has no subscriptions row and
   // no Stripe customer, so the portal has nothing to show them.
   if (elements.btnManageBilling) elements.btnManageBilling.hidden = !subscription;
-  // A Stripe member who backed can still redeem and then cancel. A Founder or
-  // Patreon member (entitled, no row) has no use for it.
-  if (elements.backerCodeCard) elements.backerCodeCard.hidden = active && !subscription;
+  // A Stripe member who backed can still redeem and then cancel, and a 1-year
+  // code can give way to a lifetime one. A Founder or Patreon member (entitled,
+  // no row) has no use for it, unless /redeem sent them: then they are told why.
+  if (elements.backerCodeCard) {
+    elements.backerCodeCard.hidden = active && !subscription && !yearEnd && !redeemRequested;
+    if (redeemRequested && !redeemShown) {
+      redeemShown = true;
+      elements.backerCodeCard.scrollIntoView({ block: 'center' });
+      elements.backerCode?.focus();
+    }
+  }
 }
 
 const CLAIM_CODE_KEY = 'prism_claim_code';
 // Subscription statuses Stripe still charges, so a claim should prompt a cancel.
 const BILLING_STATUSES = ['active', 'trialing', 'past_due'];
 
+// What redeemCode answers, for either kind of code.
 const REDEEM_MESSAGES = {
-  claimed: ['success', 'Your lifetime Membership is on this account now.'],
-  yours: ['success', 'This code is already on this account: your lifetime Membership is active.'],
   already_founder: ['neutral', 'This account is already a Founder, so the code was not used. You can give it to someone else.'],
-  used: ['danger', 'That code has already been redeemed. If that was not you, email prismmtg@gmail.com with your backer number.'],
-  invalid: ['danger', 'That code does not match. Check it against the email and try again.'],
+  invalid: ['danger', 'That code does not match. Check it against your email or card and try again.'],
   rate_limited: ['danger', 'Too many tries. Wait an hour, then try again.'],
 };
 
-async function handleRedeemCode(e) {
-  e.preventDefault();
+const LIFETIME_CODE_MESSAGES = {
+  ...REDEEM_MESSAGES,
+  claimed: ['success', 'Your lifetime Membership is on this account now.'],
+  yours: ['success', 'This code is already on this account: your lifetime Membership is active.'],
+  used: ['danger', 'That code has already been redeemed. If that was not you, email prismmtg@gmail.com with your backer number.'],
+};
+
+const YEAR_CODE_MESSAGES = {
+  ...REDEEM_MESSAGES,
+  claimed: ['success', 'Your Membership has started. It lasts one year and does not renew.'],
+  yours: ['success', 'This code is already on this account. Its year started when you redeemed it.'],
+  used: ['danger', 'That code has already been redeemed. If that was not you, email prismmtg@gmail.com with a photo of your card.'],
+  cancelled: ['danger', 'That code has been cancelled. Email prismmtg@gmail.com with a photo of your card.'],
+  already_member: ['neutral', 'This account already has a paid Membership, so the code was not used. Redeem it after your Membership ends, or give it to someone else.'],
+  already_running: ['neutral', 'This account already has a 1-year code running, so this one was not used. Redeem it after that year ends, or give it to someone else.'],
+};
+
+function enteredCode() {
   const input = elements.backerCode;
-  const code = (input?.value || input?.shadowRoot?.querySelector('input')?.value || '').trim();
-  if (!code) return;
+  return (input?.value || input?.shadowRoot?.querySelector('input')?.value || '').trim();
+}
+
+async function handleRedeemCode(code) {
+  const isYear = isYearCode(code);
+  const messages = isYear ? YEAR_CODE_MESSAGES : LIFETIME_CODE_MESSAGES;
   try { sessionStorage.removeItem(CLAIM_CODE_KEY); } catch { /* nothing to clear */ }
   const message = elements.backerCodeMessage;
   if (message) message.hidden = true;
   if (elements.btnRedeemCode) elements.btnRedeemCode.loading = true;
   let tone, text;
   try {
-    [tone, text] = REDEEM_MESSAGES[await redeemBackerCode(code)] ?? REDEEM_MESSAGES.invalid;
+    [tone, text] = messages[await redeemCode(code)] ?? messages.invalid;
     if (tone === 'success') {
       const sub = await getSubscription();
-      if (BILLING_STATUSES.includes(sub?.status) && !sub.cancel_at_period_end) {
+      if (!isYear && BILLING_STATUSES.includes(sub?.status) && !sub.cancel_at_period_end) {
         text += ' Cancel your paid Membership in Manage billing so you are not charged again.';
       }
       if (elements.backerCode) elements.backerCode.value = '';
       // The storage write gate is read once per load; re-sync so edits paused by
       // a lapse go up now, not on the next page load.
       await syncWithSupabase().catch(err => console.error('Sync after claim failed:', err));
+      renderCloudLoadNotice();
       await renderSubscriptionSection();
     }
   } catch (err) {
-    console.error('Backer code redeem failed:', err);
+    console.error('Code redeem failed:', err);
     [tone, text] = ['danger', 'Could not reach PRISM. Try again in a moment.'];
   } finally {
     if (elements.btnRedeemCode) elements.btnRedeemCode.loading = false;
@@ -669,7 +737,8 @@ function handleNewPrism() {
 }
 
 /**
- * Restore a backup .json as a NEW PRISM (fresh id, existing PRISMs untouched).
+ * Restore a backup .json as a NEW PRISM (fresh id, existing PRISMs untouched),
+ * or a surplus list backup into the surplus list.
  */
 function handleRestoreBackup(e) {
   const file = e.target.files?.[0];
@@ -679,11 +748,19 @@ function handleRestoreBackup(e) {
   reader.onload = (event) => {
     try {
       const jsonData = JSON.parse(event.target.result);
+      if (isSurplusBackup(jsonData)) {
+        const count = restoreSurplus(jsonData);
+        queueSurplusSync();
+        elements.restoreDialog?.removeAttribute('open');
+        showSuccess(`Restored ${count} card${count === 1 ? '' : 's'} on your surplus list.`);
+        return;
+      }
       const newPrism = buildPrismFromJson(jsonData, { preserveId: false });
+      const unread = unreadableDecks(jsonData);
       savePrism(newPrism);
       renderPrismsList();
       elements.restoreDialog?.removeAttribute('open');
-      showSuccess(`Imported "${newPrism.name}" as a new PRISM with ${newPrism.decks.length} deck${newPrism.decks.length === 1 ? '' : 's'}.`);
+      showSuccess(`Imported "${newPrism.name}" as a new PRISM with ${newPrism.decks.length} deck${newPrism.decks.length === 1 ? '' : 's'}.${unread ? ` ${unread} deck${unread === 1 ? '' : 's'} could not be read.` : ''}`);
     } catch (err) {
       console.error('Backup restore error:', err);
       showError(err.message || 'Failed to parse JSON file. Please check the format.');
