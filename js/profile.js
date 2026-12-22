@@ -332,10 +332,9 @@ function setupEventListeners() {
     elements.btnConfirmYearCode.addEventListener('click', () => {
       elements.yearCodeDialog.removeAttribute('open');
       // Another tab can switch accounts while the question is open, and a code spends once.
-      if (getCurrentUser()?.id !== yearCodeAccount) {
-        elements.backerCodeMessage.style.color = 'var(--wa-color-danger-text)';
-        elements.backerCodeMessage.textContent = 'The signed-in account changed, so the code was not used. Check the account above, then redeem it again.';
-        elements.backerCodeMessage.hidden = false;
+      // No account: a switch is still settling, and the page shows the old one.
+      if (!yearCodeAccount || getCurrentUser()?.id !== yearCodeAccount) {
+        showError('The signed-in account changed, so the code was not used. Check which account you are in, then redeem it again.');
         return;
       }
       handleRedeemCode(enteredCode());
@@ -761,7 +760,7 @@ function handleRestoreBackup(e) {
       savePrism(newPrism);
       renderPrismsList();
       elements.restoreDialog?.removeAttribute('open');
-      showSuccess(`Imported "${newPrism.name}" as a new PRISM with ${newPrism.decks.length} deck${newPrism.decks.length === 1 ? '' : 's'}.${unread ? ` ${unread} could not be read.` : ''}`);
+      showSuccess(`Imported "${newPrism.name}" as a new PRISM with ${newPrism.decks.length} deck${newPrism.decks.length === 1 ? '' : 's'}.${unread ? ` ${unread} deck${unread === 1 ? '' : 's'} could not be read.` : ''}`);
     } catch (err) {
       console.error('Backup restore error:', err);
       showError(err.message || 'Failed to parse JSON file. Please check the format.');

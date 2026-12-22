@@ -124,6 +124,32 @@ test('a card another tab added to a deck meanwhile stays not Done', async () => 
 	assert.deepEqual(done(saved), ['Island', 'Opt', 'Ponder'], 'Gamma still needs its mark on Sol Ring');
 });
 
+test('a page behind another tab still restores when no deck gained a mark', async () => {
+	const elsewhere = (change) => {
+		const stored = JSON.parse(localStorage.getItem('prism_data'));
+		change(stored.prisms[state.currentPrism.id]);
+		localStorage.setItem('prism_data', JSON.stringify(stored));
+	};
+	const all = ['Island', 'Opt', 'Ponder', 'Sol Ring'];
+	const cases = {
+		'Beta moved first': [(p) => { p.decks[1].stripePosition = 5; }, null, all],
+		'Alpha moved in between': [null, (p) => { p.decks[0].stripePosition = 5; }, all],
+		'Alpha deleted in between': [null, (p) => { p.decks.shift(); }, all],
+		'Beta deleted in between': [null, (p) => { p.decks.pop(); }, null],
+	};
+	for (const [name, [first, between, expected]] of Object.entries(cases)) {
+		reset();
+		start();
+		if (first) elsewhere(first);
+		await paste(WRONG);
+		if (between) elsewhere(between);
+		await paste(RIGHT);
+		const saved = S.getPrism(state.currentPrism.id);
+		if (expected) assert.deepEqual(done(saved), expected, name);
+		assert.deepEqual(toClear(saved), [], name);
+	}
+});
+
 test('a page reload and a second wrong list in between change nothing', async () => {
 	reset();
 	start();

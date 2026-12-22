@@ -404,11 +404,9 @@ test('the dialog lists dated, labelled entries, or says there are none', (t) => 
 	assert.match(deckHistoryHtml([]), /No changes yet/);
 });
 
-test('a damaged line in a backup is left out, so the dialog still opens', async () => {
-	const { cleanHistory } = await import('../js/modules/deck-history.js');
-	const [entry] = cleanHistory([{ id: '11111111-1111-4111-8111-111111111111', at: '2026-01-01T00:00:00Z', kind: 'edit', changes: ['+1 Op\nt', '+1 Opt', '-2 SB: Shock'] }]);
-	assert.deepEqual(entry.changes, ['+1 Opt', '-2 SB: Shock']);
-	assert.match(deckHistoryHtml([entry]), /<li>−2 .*\(Sideboard\)/);
+test('a card name with odd spacing or a line break does not stop the dialog', () => {
+	const html = deckHistoryHtml([{ id: 'x', at: '2026-01-01T00:00:00Z', kind: 'edit', changes: ['+1 Op\nt', '-1  Opt', '+1 Opt\u2028x', '-2 SB: Shock'] }]);
+	assert.equal(html.match(/<li>[+−]/g).length, 4);
 });
 
 test('a file with an unreadable deck comes in as a new PRISM and deletes nothing', async () => {
@@ -418,8 +416,15 @@ test('a file with an unreadable deck comes in as a new PRISM and deletes nothing
 	prism.decks = ['One', 'Two'].map((name, i) => createDeck({ name, bracket: 2, color: '#FF0000', stripePosition: i + 1, cards: [{ name: 'Opt', quantity: 1 }] }));
 	S.savePrism(prism);
 	const file = JSON.parse(exportToJSON(S.getPrism(prism.id)));
-	(file.prism || file).decks[1] = null;
-	handleJsonImport({ target: { files: [{ text: JSON.stringify(file) }] } });
-	assert.deepEqual(S.getPrism(prism.id).decks.map((d) => d.name), ['One', 'Two']);
-	assert.equal(S.getAllPrisms().length, 2);
+	const decks = (file.prism || file).decks;
+	for (const damaged of [null, { ...decks[1], cards: null }]) {
+		decks[1] = damaged;
+		handleJsonImport({ target: { files: [{ text: JSON.stringify(file) }] } });
+		assert.deepEqual(S.getPrism(prism.id).decks.map((d) => [d.name, d.cards.length]), [['One', 1], ['Two', 1]]);
+	}
+	assert.equal(S.getAllPrisms().length, 3);
+	const { unreadableDecks } = await import('../js/modules/prism-import.js');
+	for (const wrong of [{ foo: 1 }, { prism: {} }, { decks: 'x' }]) {
+		assert.throws(() => buildPrismFromJson(wrong, { preserveId: !unreadableDecks(wrong) }), /Invalid PRISM JSON format/);
+	}
 });

@@ -220,7 +220,7 @@ export function handleJsonImport(e) {
       const groupCount = newPrism.splitGroups.length;
       logToSupabase('info', 'json_import', { name: newPrism.name, deckCount: newPrism.decks.length, splitGroupCount: groupCount });
       const suffix = groupCount > 0 ? ` (${groupCount} split group${groupCount === 1 ? '' : 's'})` : '';
-      showSuccess(`Imported "${newPrism.name}" with ${newPrism.decks.length} decks${suffix}.${unread ? ` ${unread} could not be read, so this is a new PRISM.` : ''}`);
+      showSuccess(`Imported "${newPrism.name}" with ${newPrism.decks.length} decks${suffix}.${unread ? ` ${unread} deck${unread === 1 ? '' : 's'} could not be read, so this is a new PRISM.` : ''}`);
     } catch (err) {
       console.error('JSON import error:', err);
       logToSupabase('error', 'json_import_failed', { error: err.message });

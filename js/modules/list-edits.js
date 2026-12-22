@@ -49,6 +49,13 @@ function paintStates(prism) {
   return (name) => tallies.get(name) || '';
 }
 
+// Per card, the copies each mark of the PRISM's other decks is on.
+function otherMarks(prism, deckId) {
+  const others = { ...prism, decks: prism.decks.filter((d) => d.id !== deckId) };
+  const tallies = new Map([...markTallies(others)].map(([name, t]) => [normalizeCardName(name), Object.fromEntries(t)]));
+  return (name) => tallies.get(name) || {};
+}
+
 /**
  * Call before a decklist save reads the old list: takes the deck's untouched
  * cards back to how they stood before the edits that changed them (list rows,
@@ -67,8 +74,11 @@ export function startListEdit(prism, deck) {
       const names = new Set(cards.map(([name]) => name));
       return [...deck.cards.filter((c) => !names.has(normalizeCardName(c.name))), ...cards.flatMap(([, c]) => c.rows)];
     };
-    const paintState = paintStates({ ...stored, decks: stored.decks.map((d) => (d.id === deck.id ? { ...d, cards: rewound(untouched) } : d)) });
-    const back = untouched.filter(([name, c]) => paintState(name) === c.paintState);
+    const paintState = paintStates({ ...prism, decks: prism.decks.map((d) => (d.id === deck.id ? { ...d, cards: rewound(untouched) } : d)) });
+    // The page can lack a deck another tab or device added since: its marks are not painted yet.
+    const marksNow = otherMarks(stored, deck.id);
+    const gained = (name, c) => Object.entries(marksNow(name)).some(([mark, copies]) => copies > (c.otherMarks?.[mark] || 0));
+    const back = untouched.filter(([name, c]) => paintState(name) === c.paintState && !gained(name, c));
     deck.cards = rewound(back);
     prism.markedCards = [...new Set([...(prism.markedCards || []), ...back.flatMap(([, c]) => c.lostKeys)])];
     for (const [name, c] of back) {
@@ -98,6 +108,7 @@ export function finishListEdit(prism, deck, before) {
   const stored = getPrism(prism.id);
   if (!stored) return;
   const touchState = touchStates(stored);
+  const marksThen = otherMarks(stored, deck.id);
   const marked = new Set(prism.markedCards || []);
   const cards = {};
   for (const name of new Set([...before.cards, ...deck.cards].map((c) => normalizeCardName(c.name)))) {
@@ -108,6 +119,7 @@ export function finishListEdit(prism, deck, before) {
       lostKeys: before.markedCards.filter((key) => cardOfKey(key) === name && !marked.has(key)),
       openRows: before.openRows.filter((row) => normalizeCardName(row.cardName) === name),
       paintState: before.paintState(name),
+      otherMarks: marksThen(name),
       touchState: touchState(name),
     };
   }

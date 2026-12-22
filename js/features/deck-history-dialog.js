@@ -4,12 +4,12 @@
  */
 import { state } from '../core/state.js';
 import { escapeHtml } from '../core/utils.js';
-import { prismHistory, HISTORY_LIMIT, HISTORY_LINE } from '../modules/deck-history.js';
+import { prismHistory, HISTORY_LIMIT } from '../modules/deck-history.js';
 
 const LABELS = { added: 'Deck added', edit: 'Edit', import: 'Import', swap: 'Swap' };
 
 function lineHtml(line) {
-  const [, sign, copies, sideboard, name] = line.match(HISTORY_LINE);
+  const [, sign, copies, sideboard, name] = line.match(/^([+-])(\d+) (SB: )?(.*)$/s);
   return `<li>${sign === '-' ? '−' : '+'}${copies} ${escapeHtml(name)}${sideboard ? ' (Sideboard)' : ''}</li>`;
 }
 

@@ -140,7 +140,16 @@ test('an account change while the 1-year question is open spends nothing', async
   await confirmYear();
   assert.deepEqual(server.redeems, []);
   assert.ok(!('open' in $('year-code-dialog').attrs));
-  assert.match($('backer-code-message').textContent, /account changed.*not used/i);
+});
+
+test('a 1-year code is not sent while the page does not know who is signed in', async () => {
+  await open({ rpcs: { redeem_year_code: 'claimed' } });
+  authCallback('SIGNED_IN', { user: { id: 'u3', email: 'third@example.invalid' } });
+  $('backer-code').value = YEAR; // before the switch has settled
+  $('backer-code-form').listeners.submit({ preventDefault() {} });
+  $('btn-confirm-year-code').listeners.click();
+  await settle();
+  assert.deepEqual(server.redeems, []);
 });
 
 test('a lifetime code redeems with no 1-year question, also before the new SQL is applied', async () => {
