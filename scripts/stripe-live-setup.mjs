@@ -22,6 +22,8 @@ const EVENTS = [
   'checkout.session.completed',
   'customer.subscription.updated',
   'customer.subscription.deleted',
+  'customer.subscription.paused',
+  'customer.subscription.resumed',
   'invoice.payment_failed',
 ];
 
