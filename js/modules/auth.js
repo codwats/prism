@@ -1,5 +1,5 @@
 // Authentication module for Prism
-import { getSupabase, isConfigured, logToSupabase, loadSupabaseSdk, hasStoredSession, postSignedIn } from './supabase-client.js';
+import { getSupabase, createHeldClient, isConfigured, logToSupabase, loadSupabaseSdk, hasStoredSession, postSignedIn } from './supabase-client.js';
 import { syncWithSupabase, forgetSyncHistory } from './storage.js';
 import { releaseSurplus } from './surplus.js';
 import { clearEntitlementCache } from './billing.js';
@@ -18,7 +18,7 @@ let authResolved = false;
 let authChangeVersion = 0;
 // Publish order, separate from the cancellation version above. Two events for
 // the *same* user (a USER_UPDATED after a sign-in, say) must not cancel each
-// other — that would swallow the sign-in's sync or the recovery dialog — but
+// other — that would swallow the sign-in's sync — but
 // their claims can still finish out of order, and the loser must not republish
 // its older snapshot of the user over the newer one.
 let authChangeSeq = 0;
@@ -29,12 +29,36 @@ let lastPublishedSeq = 0;
 // continue in the background and repaint the nav if they succeed.
 const SDK_WAIT_MS = 3500;
 
-// Read at import, before the SDK exists: it consumes and clears the auth
-// redirect hash while it starts. A password reset (`type=recovery`) or an
-// account invite (`type=invite`, #332) both land on the set-new-password view.
-const LANDING_HASH = globalThis.window?.location?.hash || '';
-const LANDING_TYPE = LANDING_HASH.match(/type=(recovery|invite)/)?.[1] || null;
-const LANDING_TOKEN = LANDING_HASH.match(/access_token=([^&]+)/)?.[1] || null;
+// Marks a Discord redirect this tab started: a one-time value in sessionStorage
+// and in the return URL.
+const SIGN_IN_KEY = 'prism_sign_in';
+const SIGN_IN_PARAM = 'signin';
+
+// An email link or a Discord sign-in lands with a session in the URL hash.
+// Anyone can build such a link around their own account, and signing in uploads
+// this browser's PRISMs, so the session is used at once only when this tab
+// started the sign-in. Any other waits for the visitor's yes (askAboutLanding).
+let landing = takeLanding();
+
+function takeLanding() {
+  const loc = globalThis.window?.location;
+  const hash = new URLSearchParams(loc?.hash?.slice(1));
+  const session = { access_token: hash.get('access_token'), refresh_token: hash.get('refresh_token') };
+  if (!session.access_token || !session.refresh_token) return null;
+  const nonce = new URLSearchParams(loc.search).get(SIGN_IN_PARAM);
+  const startedHere = !!nonce && nonce === globalThis.sessionStorage?.getItem(SIGN_IN_KEY);
+  globalThis.sessionStorage?.removeItem(SIGN_IN_KEY);
+  return { session, type: hash.get('type'), startedHere };
+}
+
+// The landing is answered: take it off the URL, so a reload does not ask again.
+function dropLanding() {
+  landing = null;
+  const url = new URL(window.location.href);
+  url.searchParams.delete(SIGN_IN_PARAM);
+  url.hash = '';
+  window.history.replaceState(null, '', url);
+}
 
 // An auth redirect that failed (a cancelled Discord sign-in or Connect Discord,
 // an expired email link) lands with error params in the query and the hash
@@ -49,7 +73,7 @@ function takeLandingError() {
     || new URLSearchParams(loc?.hash?.slice(1)).get('error_description');
   if (!message) return null;
   const url = new URL(loc.href);
-  for (const key of ['error', 'error_code', 'error_description']) url.searchParams.delete(key);
+  for (const key of ['error', 'error_code', 'error_description', SIGN_IN_PARAM]) url.searchParams.delete(key);
   url.hash = '';
   window.history.replaceState(null, '', url);
   return message;
@@ -154,6 +178,12 @@ function initAuth() {
       return null;
     }
 
+    if (landing?.startedHere) {
+      const { error } = await supabase.auth.setSession(landing.session);
+      if (error) console.error('Sign-in landing failed:', error);
+      dropLanding();
+    }
+
     // Get initial session. Reaching this point is the verdict — a session or
     // a definite absence of one — regardless of which branch follows.
     const { data: { session } } = await supabase.auth.getSession();
@@ -163,7 +193,7 @@ function initAuth() {
 
     // Register before the claim: sign-out while startup waits must invalidate
     // that pending session too. Only identity changes cancel pending handlers;
-    // a token refresh must not swallow sign-in sync or password recovery.
+    // a token refresh must not swallow the sign-in sync.
     // Defer API work until Supabase releases the callback's auth lock.
     supabase.auth.onAuthStateChange((event, nextSession) => {
       const nextUserId = nextSession?.user?.id ?? null;
@@ -174,24 +204,12 @@ function initAuth() {
         clearEntitlementCache();
       }
       if (event === 'SIGNED_OUT') wasLoggedOut = true;
-      if (event === 'PASSWORD_RECOVERY') wasLoggedOut = false;
       const version = authChangeVersion;
       const seq = ++authChangeSeq;
       setTimeout(() => {
         handleAuthChange(event, nextSession, version, seq).catch(err => console.error('Auth change failed:', err));
       }, 0);
     });
-
-    // Supabase processes the recovery/invite token from the URL hash at client
-    // creation, which can finish before the listener above registers — use the
-    // hash captured at import so the set-password dialog opens either way,
-    // and before the sync so nothing ahead of it can stall it. Only when the
-    // session came from that link: a dead link clicked while someone else is
-    // signed in must not ask them for a new password.
-    if (LANDING_TYPE && LANDING_TOKEN && session?.access_token === LANDING_TOKEN) {
-      wasLoggedOut = false;
-      openPasswordRecovery(LANDING_TYPE === 'invite');
-    }
 
     if (session?.user && await notifyAuthChange(session.user)) {
       // Sync on initial load only if this session survived the claim.
@@ -215,14 +233,6 @@ async function handleAuthChange(event, session, version, seq) {
   if (event === 'SIGNED_OUT') {
     wasLoggedOut = true;
     logToSupabase('info', 'user_signed_out');
-  }
-
-  // Password-reset email link: the user lands with a recovery session and
-  // must be prompted for a new password, or reset appears broken.
-  if (event === 'PASSWORD_RECOVERY') {
-    wasLoggedOut = false; // recovery session signs the user in — skip the SIGNED_IN reload
-    openPasswordRecovery();
-    return;
   }
 
   // Sync with Supabase when user freshly logs in (not on session recovery)
@@ -274,6 +284,7 @@ export async function startAuth() {
     console.error('Auth init failed:', err);
   }
   setupAuthListeners();
+  askAboutLanding().catch(err => console.error('Sign-in link failed:', err));
 }
 
 // Load the SDK on demand and run init. Anonymous visitors don't get the SDK
@@ -319,7 +330,11 @@ export async function signIn(email, password) {
 // gallery.html picks its view from it. Supabase sends them to the Site URL
 // instead when the page isn't on its Redirect URLs list.
 function returnUrl() {
-  return window.location.origin + window.location.pathname + window.location.search;
+  const nonce = crypto.randomUUID();
+  sessionStorage.setItem(SIGN_IN_KEY, nonce);
+  const query = new URLSearchParams(window.location.search);
+  query.set(SIGN_IN_PARAM, nonce);
+  return `${window.location.origin}${window.location.pathname}?${query}`;
 }
 
 // Sign in (or sign up) with Discord. Leaves the page on success.
@@ -484,6 +499,7 @@ function showAuthView(viewName) {
   const signupView = document.getElementById('auth-signup-view');
   const forgotView = document.getElementById('auth-forgot-view');
   const recoveryView = document.getElementById('auth-recovery-view');
+  const landingView = document.getElementById('auth-landing-view');
   const dialogTitle = document.getElementById('auth-dialog-title');
 
   // Hide all views
@@ -491,6 +507,7 @@ function showAuthView(viewName) {
   if (signupView) signupView.style.display = 'none';
   if (forgotView) forgotView.style.display = 'none';
   if (recoveryView) recoveryView.style.display = 'none';
+  if (landingView) landingView.style.display = 'none';
 
   // Show requested view and update title
   switch (viewName) {
@@ -510,29 +527,128 @@ function showAuthView(viewName) {
       if (recoveryView) recoveryView.style.display = '';
       if (dialogTitle) dialogTitle.textContent = 'Set a New Password';
       break;
+    case 'landing':
+      if (landingView) landingView.style.display = '';
+      if (dialogTitle) dialogTitle.textContent = 'Sign in to this account?';
+      break;
   }
 
   // Clear any error/success messages
   clearAuthMessages();
 }
 
-// Open the auth dialog on the set-new-password view (password-reset or invite landing)
-function openPasswordRecovery(invited = false) {
+// What each email link that ends in a new password says. A sign-up is one too:
+// its first password was typed before anyone proved they own the address, so it
+// may be a stranger's, and drop_unproven_password in the schema clears it.
+const PASSWORD_LANDINGS = {
+  signup: 'Your email is confirmed. Set your password to finish.',
+  invite: 'You were invited to PRISM. Choose a password so you can sign in again later.',
+  recovery: 'You followed a password reset link. Choose a new password to finish.',
+};
+
+// Asks before a session that came by link is used. Nothing is stored or synced
+// until the visitor answers, and closing the dialog is a no.
+async function askAboutLanding() {
+  if (!landing || landing.asked) return; // two scripts of one page call startAuth
+  landing.asked = true;
   const dialog = document.getElementById('auth-dialog');
-  if (!dialog) return;
-  showAuthView('recovery');
-  const intro = document.getElementById('recovery-intro');
-  if (intro) {
-    intro.textContent = invited
-      ? 'You were invited to PRISM. Choose a password so you can sign in again later.'
-      : 'You followed a password reset link. Choose a new password to finish.';
+  if (!dialog || !await loadSupabaseSdk()) return; // still in the URL, so a reload tries again
+
+  landing.held = createHeldClient();
+  const { data, error } = await landing.held.auth.setSession(landing.session);
+  if (error?.name === 'AuthRetryableFetchError') {
+    showLandingError('We could not reach the login service. Reload the page to try again.');
+    return;
   }
+  if (error || !data.user) {
+    dropLanding();
+    showLandingError('This link has expired. Ask for a new one.');
+    return;
+  }
+  const intro = Object.hasOwn(PASSWORD_LANDINGS, landing.type ?? '') ? PASSWORD_LANDINGS[landing.type] : null;
+  // Already this account, such as a confirmed email change: nothing to ask.
+  if (!intro && data.user.id === currentUser?.id) return acceptLanding();
+
+  const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  setText(intro ? 'recovery-intro' : 'landing-intro', intro || 'You opened a link that signs this browser in to a PRISM account.');
+  document.querySelectorAll('.landing-email').forEach((el) => { el.textContent = data.user.email; });
+  showAuthView(intro ? 'recovery' : 'landing');
   dialog.setAttribute('open', '');
+  // wa-hide, not wa-after-hide: that one waits for an animation, which a
+  // background tab holds up, and the session would stay in the URL.
+  dialog.addEventListener('wa-hide', (e) => {
+    if (e.target !== dialog || !landing) return;
+    dropLanding();
+    dialog.addEventListener('wa-after-hide', () => showAuthView('login'), { once: true });
+  });
+}
+
+// The visitor said yes: the held session becomes this browser's, and the
+// SIGNED_IN handler syncs and reloads as after any other sign-in.
+async function acceptLanding() {
+  const { data: { session } } = await landing.held.auth.getSession();
+  await ensureAuthReady();
+  if (session.user.id !== currentUser?.id) wasLoggedOut = true;
+  const { error } = await getSupabase().auth.setSession(session);
+  if (error) throw error;
+  dropLanding();
+  document.getElementById('auth-dialog')?.removeAttribute('open');
+}
+
+// A password change leaves connected sign-ins in place, so whoever linked one
+// could still get in. Lists them with a way to remove each; false when there
+// are none. An account's only identity can't be removed, so it isn't listed.
+async function reviewIdentities() {
+  const { data, error } = await landing.held.auth.getUserIdentities();
+  if (error) throw error;
+  const others = data.identities.length > 1 ? data.identities.filter((i) => i.provider !== 'email') : [];
+  if (!others.length) return false;
+  document.getElementById('recovery-form').hidden = true;
+  document.getElementById('recovery-identities').hidden = false;
+  document.getElementById('recovery-identity-list').replaceChildren(...others.map((identity) => {
+    const row = document.createElement('div');
+    row.className = 'wa-split';
+    const name = document.createElement('span');
+    const label = identity.identity_data?.full_name || identity.identity_data?.name;
+    const provider = identity.provider.charAt(0).toUpperCase() + identity.provider.slice(1);
+    name.textContent = label ? `${provider}: ${label}` : provider;
+    const remove = document.createElement('wa-button');
+    remove.setAttribute('size', 's');
+    remove.setAttribute('variant', 'danger');
+    remove.setAttribute('appearance', 'outlined');
+    remove.textContent = 'Disconnect';
+    remove.addEventListener('click', () => whileLoading(remove, 'recovery-error', async () => {
+      const { error: failed } = await landing.held.auth.unlinkIdentity(identity);
+      if (failed) throw failed;
+      row.remove();
+    }));
+    row.append(name, remove);
+    return row;
+  }));
+  return true;
+}
+
+// Runs a dialog button's work with its spinner on; a failure shows in `errorId`.
+async function whileLoading(button, errorId, work) {
+  const errorEl = document.getElementById(errorId);
+  if (errorEl) errorEl.hidden = true;
+  button.loading = true;
+  try {
+    await work();
+  } catch (err) {
+    console.error('Sign-in link failed:', err);
+    if (errorEl) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  } finally {
+    button.loading = false;
+  }
 }
 
 // Clear all error and success messages
 function clearAuthMessages() {
-  const errorEls = document.querySelectorAll('#login-error, #signup-error, #forgot-error, #recovery-error');
+  const errorEls = document.querySelectorAll('#login-error, #signup-error, #forgot-error, #recovery-error, #landing-error');
   const successEls = document.querySelectorAll('#signup-success, #forgot-success, #recovery-success');
 
   errorEls.forEach(el => {
@@ -695,7 +811,7 @@ function setupAuthListeners() {
 
         // Show success message
         if (successEl) {
-          successEl.textContent = 'Check your email to confirm your account!';
+          successEl.textContent = 'Check your email to confirm your account! The link opens PRISM, where you set your password.';
           successEl.hidden = false;
         }
 
@@ -747,7 +863,14 @@ function setupAuthListeners() {
     });
   }
 
-  // Set-new-password form (password-reset landing)
+  // A link's session: accept it, or close the dialog, which drops it
+  document.getElementById('btn-landing-accept')?.addEventListener('click', (e) => whileLoading(e.currentTarget, 'landing-error', acceptLanding));
+  document.getElementById('btn-recovery-continue')?.addEventListener('click', (e) => whileLoading(e.currentTarget, 'recovery-error', acceptLanding));
+  document.getElementById('btn-landing-cancel')?.addEventListener('click', () => {
+    document.getElementById('auth-dialog')?.removeAttribute('open');
+  });
+
+  // Set-new-password form (sign-up, invite and password-reset landings)
   const recoveryForm = document.getElementById('recovery-form');
   if (recoveryForm) {
     recoveryForm.addEventListener('submit', async (e) => {
@@ -770,18 +893,16 @@ function setupAuthListeners() {
         if (submitBtn) submitBtn.loading = true;
         if (errorEl) errorEl.hidden = true;
 
-        await updatePassword(password);
+        const { error } = await landing.held.auth.updateUser({ password });
+        // At sign-up the same password again is the expected answer.
+        if (error && !(landing.type === 'signup' && error.code === 'same_password')) throw error;
         logToSupabase('info', 'password_recovered');
 
         if (successEl) {
-          successEl.textContent = 'Password updated. You are signed in.';
+          successEl.textContent = 'Password saved.';
           successEl.hidden = false;
         }
-
-        // Let the confirmation register, then close the dialog
-        setTimeout(() => {
-          document.getElementById('auth-dialog')?.removeAttribute('open');
-        }, 1500);
+        if (!await reviewIdentities()) await acceptLanding();
       } catch (err) {
         console.error('Password update error:', err);
         if (errorEl) {

@@ -16,7 +16,7 @@ import { processCards, formatSlotLabel } from './modules/processor.js';
 import { planSleeveReuse, completeReuse } from './modules/sleeve-reuse.js';
 import { wireCardPreview, buildCardWithStripes, createLoadingElement, createErrorElement } from './modules/card-preview.js';
 import { wireCardAutocomplete } from './modules/card-autocomplete.js';
-import { escapeHtml } from './core/utils.js';
+import { clampHex, escapeHtml } from './core/utils.js';
 import { showError, showSuccess } from './core/notifications.js';
 
 const INTRO_KEY = 'prism_swap_intro_dismissed';
@@ -641,7 +641,7 @@ function confirmQueue() {
 
 function markText(m) {
   const dot = m.markType === 'dot' ? ' stripe-detail-swatch-dot' : '';
-  return `<span class="wa-cluster wa-gap-2xs wa-align-items-center"><span class="stripe-detail-swatch${dot}" style="background:${escapeHtml(m.color)}"></span>${escapeHtml(m.deckName)} (${formatSlotLabel(m.position, m.side)}${m.markType === 'dot' ? ', dot' : ''})</span>`;
+  return `<span class="wa-cluster wa-gap-2xs wa-align-items-center"><span class="stripe-detail-swatch${dot}" style="background:${clampHex(m.color)}"></span>${escapeHtml(m.deckName)} (${formatSlotLabel(m.position, m.side)}${m.markType === 'dot' ? ', dot' : ''})</span>`;
 }
 
 const marksLine = (label, marks) => (marks.length

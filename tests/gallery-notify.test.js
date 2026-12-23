@@ -44,6 +44,7 @@ function matches(row, url) {
   return true;
 }
 
+const CLAIM_RPC = 'https://db.example/rest/v1/rpc/claim_gallery_review_notice';
 const originalDeno = globalThis.Deno;
 
 async function send(t, body, w = world(), { method = 'POST', token = 'user-token' } = {}) {
@@ -60,12 +61,12 @@ async function send(t, body, w = world(), { method = 'POST', token = 'user-token
     if (url.startsWith('https://db.example/rest/v1/gallery_artworks?')) return Response.json(matches(w.artwork, url) ? [w.artwork] : []);
     if (url.startsWith('https://db.example/rest/v1/gallery_artist_claims?')) return Response.json(matches(w.claim, url) ? [w.claim] : []);
     if (url.startsWith('https://db.example/rest/v1/gallery_review_notices?') && !options.method) return Response.json(w.notices.filter(n => matches(n, url)));
-    // The ledger claim: a unique-key conflict (another request already claimed it) returns no row.
-    if (url === 'https://db.example/rest/v1/gallery_review_notices') {
+    // The claim: false when another request holds the item, or the account is past its daily limit.
+    if (url === CLAIM_RPC) {
       const row = JSON.parse(options.body);
-      if (w.ledgerTaken || w.notices.some(n => n.kind === row.kind && n.item_id === row.item_id)) return Response.json([], { status: 201 });
+      if (w.ledgerTaken || w.notices.some(n => n.kind === row.p_kind && n.item_id === row.p_item_id)) return Response.json(false);
       claimed.push(row);
-      return Response.json([row], { status: 201 });
+      return Response.json(true);
     }
     if (url.startsWith('https://db.example/rest/v1/gallery_review_notices?') && options.method === 'DELETE') return new Response(null, { status: 204 });
     if (url.startsWith('https://db.example/rest/v1/gallery_admins?')) return Response.json(w.admins.map(user_id => ({ user_id })));
@@ -87,7 +88,7 @@ async function send(t, body, w = world(), { method = 'POST', token = 'user-token
   return {
     status: response.status, text, requests, claimed,
     resend: requests.filter(r => r.url === 'https://api.resend.com/emails/batch'),
-    ledgerWrites: requests.filter(r => r.url === 'https://db.example/rest/v1/gallery_review_notices' && r.options.method === 'POST'),
+    ledgerWrites: requests.filter(r => r.url === CLAIM_RPC),
     ledgerDeletes: requests.filter(r => r.url.startsWith('https://db.example/rest/v1/gallery_review_notices?') && r.options.method === 'DELETE')
   };
 }
@@ -111,7 +112,7 @@ endpointTest('a new upload emails every admin once and writes the ledger', async
   }
   assert.ok(sent.text.includes('Sol Ring — Night Market'));
   assert.equal(res.ledgerWrites.length, 1);
-  assert.deepEqual(JSON.parse(res.ledgerWrites[0].options.body), { kind: 'upload', item_id: ARTWORK });
+  assert.deepEqual(JSON.parse(res.ledgerWrites[0].options.body), { p_user_id: USER, p_kind: 'upload', p_item_id: ARTWORK });
 });
 
 endpointTest('no admin sees another admin\'s address', async t => {
@@ -129,11 +130,9 @@ endpointTest('the ledger row is claimed before any email goes out', async t => {
   const ledgerAt = res.requests.indexOf(res.ledgerWrites[0]);
   const sendAt = res.requests.indexOf(res.resend[0]);
   assert.ok(ledgerAt >= 0 && ledgerAt < sendAt);
-  assert.match(res.ledgerWrites[0].options.headers.Prefer, /resolution=ignore-duplicates/);
-  assert.match(res.ledgerWrites[0].options.headers.Prefer, /return=representation/);
 });
 
-endpointTest('a request that loses the ledger race is a 204 with no email', async t => {
+endpointTest('a request that loses the ledger race, or is past the daily limit, is a 204 with no email', async t => {
   const res = await send(t, { kind: 'upload', id: ARTWORK }, world({ ledgerTaken: true }));
   assert.equal(res.status, 204);
   assert.equal(res.resend.length, 0);
@@ -146,7 +145,7 @@ endpointTest('a pending claim emails every admin with the artist name', async t 
   assert.equal(sent.subject, 'New artist claim to review');
   assert.ok(sent.text.includes('Lu Ink'));
   assert.ok(sent.html.includes('Lu Ink'));
-  assert.deepEqual(JSON.parse(res.ledgerWrites[0].options.body), { kind: 'claim', item_id: CLAIM });
+  assert.deepEqual(JSON.parse(res.ledgerWrites[0].options.body), { p_user_id: USER, p_kind: 'claim', p_item_id: CLAIM });
 });
 
 for (const [name, body, w, opts] of [

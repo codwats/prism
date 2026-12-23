@@ -9,14 +9,13 @@
  * the copies one account took from another's list, per card.
  */
 import { markingCards, normalizeCardName, parseDecklist } from './parser.js';
-import { isObject } from '../core/utils.js';
+import { isObject, MAX_COPIES } from '../core/utils.js';
 
 const KEY = 'prism_surplus';
 // Characters a growing list must leave free, so later deck saves still fit
 // (about 30 decks). Tried out under a key of its own.
 const ROOM = 250_000;
 const ROOM_KEY = 'prism_surplus_room';
-const MAX_COPIES = 9999;
 
 // What the surplus_cards table can store: one row it refuses would fail every upload.
 const canHold = (row) => isObject(row) && typeof row.name === 'string' && row.name.length <= 200

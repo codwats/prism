@@ -8,7 +8,8 @@
  * created timestamp, so out-of-order deliveries never overwrite newer state.
  *
  * Env (Netlify dashboard): STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
- * SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+ * STRIPE_PRICE_ID, STRIPE_ANNUAL_PRICE_ID (optional), SUPABASE_URL,
+ * SUPABASE_SERVICE_ROLE_KEY.
  */
 
 import { missingEnv, subscriptionRow } from './lib/stripe-helpers.js';
@@ -71,9 +72,7 @@ async function accountIsGone(userId: string): Promise<boolean> {
 // or cancel that Membership, so end it and return the money. Safe to repeat, so
 // a failure can answer 500 and let Stripe retry.
 async function undoCheckout(session: StripeObject): Promise<void> {
-  if (session.subscription) {
-    await cancelSubscription(await stripeRequest('GET', `subscriptions/${session.subscription}`));
-  }
+  await cancelSubscription(await stripeRequest('GET', `subscriptions/${session.subscription}`));
   const charges = await stripeRequest('GET', `charges?customer=${encodeURIComponent(session.customer)}&created[gte]=${session.created}&limit=100`);
   for (const charge of charges.data) {
     if (charge.paid && !charge.refunded) await stripeRequest('POST', 'refunds', { charge: charge.id });
@@ -87,9 +86,24 @@ export async function handleEvent(event: StripeObject): Promise<void> {
     case 'checkout.session.completed': {
       const userId = obj.client_reference_id;
       const customerId = obj.customer;
-      if (!userId || !customerId) {
-        console.error('checkout.session.completed missing client_reference_id or customer:', event.id);
+      if (!userId || !customerId || !obj.subscription) {
+        console.error('checkout.session.completed missing client_reference_id, customer or subscription:', event.id);
         return;
+      }
+      // Fetch the live subscription — the session object doesn't carry
+      // status/price/period, and this also makes the write order-proof.
+      const sub = await stripeRequest('GET', `subscriptions/${obj.subscription}?expand[]=customer`);
+      // On a Payment Link the buyer picks client_reference_id. Only a customer
+      // that /api/stripe-checkout made names its user, and no buyer can set that.
+      if (sub.customer?.metadata?.supabase_user_id !== userId) {
+        console.error(`Checkout not started by PRISM (event ${event.id}) — skipping`);
+        return;
+      }
+      // Our own checkout on another price is a config mistake after a payment:
+      // fail, so Stripe retries and reports it.
+      const priceId = sub.items?.data?.[0]?.price?.id;
+      if (!priceId || ![Deno.env.get('STRIPE_PRICE_ID'), Deno.env.get('STRIPE_ANNUAL_PRICE_ID')].includes(priceId)) {
+        throw new Error(`Price ${priceId} is not a configured Membership price`);
       }
       try {
         await restFetch('stripe_customers', {
@@ -103,12 +117,7 @@ export async function handleEvent(event: StripeObject): Promise<void> {
         await undoCheckout(obj);
         return;
       }
-      if (obj.subscription) {
-        // Fetch the live subscription — the session object doesn't carry
-        // status/price/period, and this also makes the write order-proof.
-        const sub = await stripeRequest('GET', `subscriptions/${obj.subscription}`);
-        await upsertSubscription(subscriptionRow(sub, userId, event.created));
-      }
+      await upsertSubscription(subscriptionRow(sub, userId, event.created));
       return;
     }
 
@@ -139,7 +148,7 @@ export default async function handler(request: Request): Promise<Response> {
   }
 
   const missing = missingEnv(
-    ['STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
+    ['STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'STRIPE_PRICE_ID', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
     (name) => Deno.env.get(name)
   );
   if (missing.length > 0) {

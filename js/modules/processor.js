@@ -1304,5 +1304,6 @@ export function getPositionSide(position) {
  */
 export function formatSlotLabel(position, side) {
 	const sideLabel = side ? side.toUpperCase() : getPositionSide(position);
-	return `Side ${sideLabel} - Slot ${position}`;
+	// Callers put this in markup unescaped, and a stored slot can be any value.
+	return `Side ${sideLabel} - Slot ${Number.isInteger(position) ? position : '?'}`;
 }

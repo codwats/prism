@@ -7,7 +7,7 @@
 
 import { processCards, unsplitGroup } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
-import { isCardDone, markSingleBatchDone, clonePrism, isRemovedCardRow } from "../core/utils.js";
+import { isCardDone, markSingleBatchDone, clonePrism, isRemovedCardRow, MAX_COPIES } from "../core/utils.js";
 import { POOL_MARK_COLOR, poolMarkKey, poolNameKey, isPoolTickOf } from "./pool-mark.js";
 import { PROXY_MARK_COLOR, proxyMarkKey, proxyMarksPainted, isProxyTickOf, proxyTickName } from "./proxy-mark.js";
 import { proxyCopies } from "./proxies.js";
@@ -472,7 +472,7 @@ export function clearRemoval(prism, row, copies = removalOpenCopies(row)) {
     // each count, the one left included, changes now (markTimes, #500).
     // shortcut: up to the copies this device knows of, raise the bound if
     // another device's tick for more copies than that ever reopens a cleared row.
-    const most = Math.max(row.previousQuantity || 0, findCard(processCards(prism), row.cardName)?.totalQuantity || 0);
+    const most = Math.min(MAX_COPIES, Math.max(row.previousQuantity || 0, findCard(processCards(prism), row.cardName)?.totalQuantity || 0));
     const now = new Date().toISOString();
     prism.markTimes = { ...prism.markTimes };
     for (let n = 1; n <= most; n++) prism.markTimes[proxyMarkKey(row.cardName, n)] = now;

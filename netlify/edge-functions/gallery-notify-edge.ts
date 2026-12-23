@@ -7,7 +7,8 @@
  * gallery admin once per item that is waiting for review.
  *
  * Checks, in order: token → item exists, is the caller's, is pending and was
- * created ≤ 10 minutes ago → the ledger row is claimed. Any failure is a bare
+ * created ≤ 10 minutes ago → the notice is claimed, which also enforces the
+ * daily limit per account (claim_gallery_review_notice). Any failure is a bare
  * 204 with no email, so a probe learns nothing. The ledger row is claimed before
  * sending, so two racing requests send at most one email; a Resend failure
  * deletes the claim and is a 502. Each admin gets their own email, so no admin
@@ -92,14 +93,15 @@ export default async function handler(request: Request): Promise<Response> {
     const whatHtml = kind === 'upload'
       ? `A new ${escapeHtml(String(item.type))} upload, “${escapeHtml(name)}”,`
       : `A claim on the artist page “${escapeHtml(name)}”`;
-    // Claim the ledger row first: of two racing requests only one gets a row back.
-    const ledgerRes = await fetch(`${supabaseUrl}/rest/v1/gallery_review_notices`, {
+    // Claim first: of two racing requests only one gets true. An account past its
+    // daily limit, which lives in the RPC, gets false.
+    const ledgerRes = await fetch(`${supabaseUrl}/rest/v1/rpc/claim_gallery_review_notice`, {
       method: 'POST',
-      headers: { ...service, 'Prefer': 'resolution=ignore-duplicates,return=representation' },
-      body: JSON.stringify({ kind, item_id: id }),
+      headers: service,
+      body: JSON.stringify({ p_user_id: user.id, p_kind: kind, p_item_id: id }),
     });
-    if (!ledgerRes.ok) throw new Error(`Supabase gallery_review_notices claim failed: ${ledgerRes.status}`);
-    if ((await ledgerRes.json()).length === 0) return done();
+    if (!ledgerRes.ok) throw new Error(`Supabase claim_gallery_review_notice failed: ${ledgerRes.status}`);
+    if ((await ledgerRes.json()) !== true) return done();
 
     const sendRes = await fetch('https://api.resend.com/emails/batch', {
       method: 'POST',

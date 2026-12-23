@@ -148,14 +148,12 @@ function freedSleevesOf(prism, current, normalizedName, rows, markedSet) {
   let clears = 0;
   for (const batch of now?.batches || []) {
     const need = visibleMarks(batch.stripes);
-    for (let i = 0; i < batch.copyCount; i++) {
-      const best = sleeves
-        .filter((s) => s.copiesLeft > 0)
-        .map((s) => ({ s, ...cost(s.marks, need) }))
-        .sort(fewerChanges)[0];
-      if (!best) break;
-      best.s.copiesLeft--;
-      clears += best.clear;
+    let left = batch.copyCount;
+    for (const { s, clear } of sleeves.map((s) => ({ s, ...cost(s.marks, need) })).sort(fewerChanges)) {
+      const take = Math.min(left, s.copiesLeft);
+      s.copiesLeft -= take;
+      left -= take;
+      clears += clear * take;
     }
   }
   // Copies a Sleeve swap moved out hold their sleeve under the incoming card.

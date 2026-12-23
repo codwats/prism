@@ -501,7 +501,9 @@ wa-page[view='desktop'] [data-toggle-nav] {
 #artist-page-section[hidden],
 #subscription-section[hidden],
 #profile-logged-in[hidden],
-#stats-grid[hidden] {
+#stats-grid[hidden],
+#recovery-form[hidden],
+#recovery-identities[hidden] {
   display: none; /* wa-cluster/wa-stack's display: flex beats [hidden]; a failed fetch must show nothing */
 }
 

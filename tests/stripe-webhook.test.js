@@ -8,18 +8,21 @@ const handleEvent = process.features.typescript
 const endpointTest = (name, fn) => test(name, { skip: !process.features.typescript &&'Needs Node with native TypeScript support' }, fn);
 
 const env = {
-  SUPABASE_URL: 'https://db.example', SUPABASE_SERVICE_ROLE_KEY: 'test-service-key', STRIPE_SECRET_KEY: 'test-stripe-key'
+  SUPABASE_URL: 'https://db.example', SUPABASE_SERVICE_ROLE_KEY: 'test-service-key', STRIPE_SECRET_KEY: 'test-stripe-key',
+  STRIPE_PRICE_ID: 'price_month', STRIPE_ANNUAL_PRICE_ID: 'price_year'
 };
 const CREATED = 1_700_000_000;
+// What our checkout's customer looks like once expanded.
+const CUSTOMER = { id: 'cus_1', metadata: { supabase_user_id: 'u1' } };
 const sub = { id: 'sub_1', status: 'active', customer: 'cus_1', current_period_end: 1_800_000_000, cancel_at_period_end: false, items: { data: [{ price: { id: 'price_month' } }] } };
 
-// customerRows: what stripe_customers returns; the Stripe fetch answers with `sub`.
-async function deliver(t, event, customerRows = [{ user_id: 'u1' }]) {
+// customerRows: what stripe_customers returns; the Stripe fetch answers with `live`.
+async function deliver(t, event, customerRows = [{ user_id: 'u1' }], live = { ...sub, customer: CUSTOMER }) {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     requests.push({ url: String(url), options });
     if (String(url).includes('/stripe_customers?')) return Response.json(customerRows);
-    if (String(url).startsWith('https://api.stripe.com/v1/subscriptions/')) return Response.json(sub);
+    if (String(url).startsWith('https://api.stripe.com/v1/subscriptions/')) return Response.json(live);
     return new Response(null, { status: 201 });
   });
   t.mock.method(console, 'error', () => {});
@@ -37,14 +40,39 @@ const row = subscriptionRow(sub, 'u1', CREATED);
 endpointTest('checkout.session.completed stores the customer, fetches the live subscription and upserts it', async t => {
   const requests = await deliver(t, { type: 'checkout.session.completed', data: { object: { client_reference_id: 'u1', customer: 'cus_1', subscription: 'sub_1' } } });
   assert.deepEqual(requests.map(r => `${r.options.method || 'GET'} ${r.url}`), [
+    'GET https://api.stripe.com/v1/subscriptions/sub_1?expand[]=customer',
     'POST https://db.example/rest/v1/stripe_customers',
-    'GET https://api.stripe.com/v1/subscriptions/sub_1',
     'POST https://db.example/rest/v1/subscriptions',
     `PATCH https://db.example/rest/v1/subscriptions?user_id=eq.u1&updated_at=lt.${encodeURIComponent(row.updated_at)}`,
   ]);
-  assert.deepEqual(JSON.parse(requests[0].options.body), { user_id: 'u1', stripe_customer_id: 'cus_1' });
-  assert.equal(requests[1].options.headers.Authorization, 'Bearer test-stripe-key');
+  assert.deepEqual(JSON.parse(requests[1].options.body), { user_id: 'u1', stripe_customer_id: 'cus_1' });
+  assert.equal(requests[0].options.headers.Authorization, 'Bearer test-stripe-key');
   assert.deepEqual(JSON.parse(requests[2].options.body), row);
+});
+
+const checkout = { type: 'checkout.session.completed', data: { object: { client_reference_id: 'u1', customer: 'cus_1', subscription: 'sub_1' } } };
+
+for (const [name, customer] of [
+  ['a customer without our metadata, as a Payment Link makes', { id: 'cus_1', metadata: {} }],
+  ['a customer that belongs to another user', { id: 'cus_1', metadata: { supabase_user_id: 'u2' } }],
+  ['a deleted customer', { id: 'cus_1', deleted: true }],
+]) {
+  endpointTest(`a completed checkout on ${name} writes nothing`, async t => {
+    assert.deepEqual(writes(await deliver(t, checkout, undefined, { ...sub, customer })), []);
+  });
+}
+
+endpointTest('a one-time payment that names a user writes nothing', async t => {
+  assert.deepEqual(await deliver(t, { ...checkout, data: { object: { client_reference_id: 'u1', customer: 'cus_1', subscription: null } } }), []);
+});
+
+endpointTest('our checkout on an unknown price fails before any write, so Stripe retries', async t => {
+  await assert.rejects(deliver(t, checkout, undefined, { ...sub, customer: CUSTOMER, items: { data: [{ price: { id: 'price_other' } }] } }), /price_other/);
+  assert.deepEqual(writes(globalThis.fetch.mock.calls.map(({ arguments: [url, options = {}] }) => ({ url, options }))), []);
+});
+
+endpointTest('a yearly checkout is stored too', async t => {
+  assert.equal(writes(await deliver(t, checkout, undefined, { ...sub, customer: CUSTOMER, items: { data: [{ price: { id: 'price_year' } }] } })).length, 3);
 });
 
 for (const type of ['updated', 'deleted', 'paused', 'resumed']) {
@@ -78,7 +106,7 @@ async function deliverLate(t, { auth = [404, { error_code: 'user_not_found' }], 
     calls.push(options.body && call.includes('/refunds') ? `${call} ${options.body}` : call);
     if (call.includes('/rest/v1/stripe_customers')) return Response.json({ code: '23503' }, { status: 409 });
     if (call.includes('/auth/v1/admin/users/')) return Response.json(auth[1], { status: auth[0] });
-    if (call.includes('/v1/subscriptions/')) return Response.json({ ...sub, status });
+    if (call.includes('/v1/subscriptions/')) return Response.json({ ...sub, status, customer: CUSTOMER });
     if (call.includes('/v1/charges?')) return Response.json({ data: charges });
     return Response.json({});
   });
@@ -94,7 +122,7 @@ async function deliverLate(t, { auth = [404, { error_code: 'user_not_found' }], 
 endpointTest('a checkout paid for a deleted account is cancelled and refunded', async t => {
   const { calls, error } = await deliverLate(t, { charges: [{ id: 'ch_1', paid: true, refunded: false }, { id: 'ch_declined', paid: false, refunded: false }] });
   assert.equal(error, null);
-  assert.deepEqual(calls.slice(2), [
+  assert.deepEqual(calls.slice(3), [
     'GET https://api.stripe.com/v1/subscriptions/sub_1',
     'DELETE https://api.stripe.com/v1/subscriptions/sub_1',
     `GET https://api.stripe.com/v1/charges?customer=cus_1&created[gte]=${CREATED - 60}&limit=100`,
@@ -113,9 +141,9 @@ for (const [name, auth] of [
   ['Auth is down', [500, {}]],
   ['a 404 is not about the user', [404, { message: 'no route' }]],
 ]) {
-  endpointTest(`a failed customer write never touches Stripe when ${name}`, async t => {
+  endpointTest(`a failed customer write changes nothing in Stripe when ${name}`, async t => {
     const { calls, error } = await deliverLate(t, { auth });
     assert.match(error.message, /stripe_customers: 409/);
-    assert.equal(calls.some(c => c.includes('api.stripe.com')), false);
+    assert.equal(calls.some(c => /^(DELETE|POST) https:\/\/api\.stripe/.test(c)), false);
   });
 }

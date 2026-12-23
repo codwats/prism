@@ -5,7 +5,7 @@
  */
 
 import { createPrism, createDeck, applyCommanderFallback, generateId } from './processor.js';
-import { clampHex, isObject, isRemovedCardRow } from '../core/utils.js';
+import { clampHex, cleanRemovedCard, isObject, isRemovedCardRow, validSlot } from '../core/utils.js';
 import { cardRowKey } from './parser.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { HISTORY, cleanHistory } from './deck-history.js';
@@ -57,7 +57,6 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
     if (!remapped.has(id)) remapped.set(id, generateId());
     return remapped.get(id);
   };
-  const validSlot = (n) => (Number.isInteger(n) && n >= 1 && n <= 48 ? n : undefined);
 
   const newPrism = createPrism(prismData.name || 'Imported PRISM');
   if (preserveId && keepsId(prismData.id)) newPrism.id = prismData.id;
@@ -77,15 +76,13 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
   // Untrusted file: card name -> whole positive copies (an array or string yields none).
   newPrism.proxies = Object.fromEntries(Object.entries(prismData.proxies || {})
     .filter(([, copies]) => Number.isInteger(copies) && copies > 0));
-  newPrism.removedCards = (prismData.removedCards || []).filter(isRemovedCardRow).map(removed => ({
+  newPrism.removedCards = (prismData.removedCards || []).filter(isRemovedCardRow).map(cleanRemovedCard).map(removed => ({
     ...removed,
     deckId: NO_DECK.includes(removed.deckId) ? removed.deckId : safeId(removed.deckId),
-    deckColor: clampHex(removed.deckColor),
     ...(removed.splitGroup ? { splitGroup: {
       ...removed.splitGroup,
       id: safeId(removed.splitGroup.id),
-      variants: (Array.isArray(removed.splitGroup.variants) ? removed.splitGroup.variants : [])
-        .map(v => ({ ...v, id: safeId(v?.id) })),
+      variants: removed.splitGroup.variants.map(v => ({ ...v, id: safeId(v.id) })),
     } } : {}),
   }));
 

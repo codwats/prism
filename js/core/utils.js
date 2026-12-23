@@ -267,6 +267,35 @@ export function clampHex(c) {
   return typeof c === 'string' && /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888';
 }
 
+/** Most copies of one card a list, a removal row or a loop over copies counts. */
+export const MAX_COPIES = 9999;
+
+/** A slot is a whole number from 1 to 48. Anything else is undefined: slots reach markup (#435). */
+export const validSlot = (n) => (Number.isInteger(n) && isValidPosition(n) ? n : undefined);
+
+/**
+ * A removedCards row from a file or the cloud, with its slots, colors and copy
+ * counts made safe to render and to loop over. Adds no field the row lacks.
+ */
+export function cleanRemovedCard(row) {
+  const clean = { ...row };
+  if ('stripePosition' in row) clean.stripePosition = validSlot(row.stripePosition) ?? null;
+  if ('deckColor' in row) clean.deckColor = clampHex(row.deckColor);
+  for (const key of ['previousQuantity', 'newQuantity', 'clearedQuantity']) {
+    if (key in row) clean[key] = Number.isInteger(row[key]) ? Math.min(Math.max(row[key], 0), MAX_COPIES) : undefined;
+  }
+  if (row.splitGroup) {
+    clean.splitGroup = {
+      ...row.splitGroup,
+      sideAPosition: validSlot(row.splitGroup.sideAPosition) ?? null,
+      sideAColor: clampHex(row.splitGroup.sideAColor),
+      variants: (Array.isArray(row.splitGroup.variants) ? row.splitGroup.variants : []).filter(isObject)
+        .map((v) => ({ ...v, stripePosition: validSlot(v.stripePosition) ?? null, color: clampHex(v.color) })),
+    };
+  }
+  return clean;
+}
+
 /** A null or non-object entry in a saved or imported list is dropped, not read (#587). */
 export const isObject = (row) => typeof row === 'object' && row !== null;
 

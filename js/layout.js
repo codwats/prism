@@ -360,8 +360,8 @@ function injectHeadResources() {
   applyColorScheme(getColorScheme());
 
   // Supabase SDK — eager-load only when a session may exist: a stored auth
-  // token (returning user) or an auth redirect hash (password recovery /
-  // email confirm). Anonymous visitors skip the SDK entirely; it loads on
+  // token (returning user) or an auth redirect hash (an email
+  // link, Discord). Anonymous visitors skip the SDK entirely; it loads on
   // demand when they open the login dialog (ensureAuthReady in auth.js).
   if (hasStoredSession() || window.location.hash.includes('access_token')) {
     loadSupabaseSdk();
@@ -725,9 +725,20 @@ function injectAuthDialog() {
         </wa-button>
       </div>
 
-      <!-- Set New Password View (password reset or account invite landing) -->
+      <!-- Sign-in Link View (a session that came by link, not from this browser) -->
+      <div id="auth-landing-view" class="wa-stack wa-gap-m" style="display: none;">
+        <p id="landing-intro" class="wa-body-m" style="color: var(--wa-color-neutral-text-subtle);"></p>
+        <p class="wa-body-m">Account: <strong class="landing-email"></strong></p>
+        <p class="wa-body-m" style="color: var(--wa-color-neutral-text-subtle);">Sign in only if this account is yours. The PRISMs in this browser are saved to it.</p>
+        <div id="landing-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
+        <wa-button id="btn-landing-accept" type="button" variant="brand" style="width: 100%;">Sign in</wa-button>
+        <wa-button id="btn-landing-cancel" type="button" appearance="plain" size="s" style="align-self: center;">Not my account</wa-button>
+      </div>
+
+      <!-- Set New Password View (sign-up, invite or password reset landing) -->
       <div id="auth-recovery-view" class="wa-stack wa-gap-m" style="display: none;">
-        <p id="recovery-intro" class="wa-body-m" style="color: var(--wa-color-neutral-text-subtle);">You followed a password reset link. Choose a new password to finish.</p>
+        <p id="recovery-intro" class="wa-body-m" style="color: var(--wa-color-neutral-text-subtle);"></p>
+        <p class="wa-body-m">Account: <strong class="landing-email"></strong>. If this account is not yours, close this window.</p>
         <form id="recovery-form" class="wa-stack wa-gap-m">
           <div class="auth-field wa-stack wa-gap-2xs">
             <label for="recovery-password">New password</label>
@@ -737,10 +748,15 @@ function injectAuthDialog() {
             <label for="recovery-password-confirm">Confirm new password</label>
             <input id="recovery-password-confirm" name="confirm" type="password" placeholder="Repeat new password" autocomplete="new-password" required minlength="6">
           </div>
-          <div id="recovery-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
-          <div id="recovery-success" hidden class="wa-caption-m" style="color: var(--wa-color-success-text);"></div>
-          <wa-button id="btn-recovery-submit" type="submit" variant="brand" style="width: 100%;">Set New Password</wa-button>
+          <wa-button id="btn-recovery-submit" type="submit" variant="brand" style="width: 100%;">Save password and sign in</wa-button>
         </form>
+        <div id="recovery-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
+        <div id="recovery-success" hidden class="wa-caption-m" style="color: var(--wa-color-success-text);"></div>
+        <div id="recovery-identities" hidden class="wa-stack wa-gap-m">
+          <p class="wa-body-m">These can also sign in to this account. Disconnect any that are not yours.</p>
+          <div id="recovery-identity-list" class="wa-stack wa-gap-s"></div>
+          <wa-button id="btn-recovery-continue" type="button" variant="brand" style="width: 100%;">Continue</wa-button>
+        </div>
       </div>`;
 
   document.body.appendChild(dialog);

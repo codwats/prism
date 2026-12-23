@@ -10,7 +10,7 @@ import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
 import { isEntitled } from './billing.js';
 import { showToast } from '../core/notifications.js';
-import { debugLog, clampHex, isObject, isRemovedCardRow } from '../core/utils.js';
+import { debugLog, clampHex, cleanRemovedCard, isObject, isRemovedCardRow, validSlot } from '../core/utils.js';
 import { PRISM_SELECT } from './prism-select.js';
 import { cleanHistory, recordDeckHistory, updateDeckHistory, shrinkDeckHistory, historyToSync } from './deck-history.js';
 import { claimSurplus, mergeSurplus, surplusToSync } from './surplus.js';
@@ -608,7 +608,7 @@ function buildPrismFromRow(prism) {
     proxies: prism.proxies || {},
     proxyTimes: prism.proxy_times || {},
     nameUpdatedAt: prism.name_updated_at || null,
-    removedCards: (prism.removed_cards || []).map(removed => (removed && typeof removed === 'object' && 'deckColor' in removed ? { ...removed, deckColor: clampHex(removed.deckColor) } : removed)),
+    removedCards: (prism.removed_cards || []).map(removed => (isObject(removed) ? cleanRemovedCard(removed) : removed)),
     plannedSwaps: (prism.planned_swaps || []).map(swap => ({
       id: swap.id,
       incoming: swap.incoming,
@@ -627,6 +627,7 @@ function buildPrismFromRow(prism) {
     })),
     splitGroups: (prism.split_groups || []).map(group => ({
       ...group,
+      sideAPosition: validSlot(group.sideAPosition),
       sideAColor: clampHex(group.sideAColor),
       updatedAt: group.updatedAt || prism.updated_at
     })),
@@ -2173,21 +2174,19 @@ export function importAllData(jsonString) {
       version: CURRENT_VERSION
     };
 
-    // Untrusted file: colors flow unescaped into style="background: ${color}"
-    // in render/export HTML, so clamp them to strict hex (same rule as the
-    // deck-import path). Invalid → grey fallback. Malformed rows are dropped.
+    // Untrusted file: colors and slots flow unescaped into render/export HTML,
+    // so clamp them (same rules as the deck-import path). Malformed rows are dropped.
     for (const prism of Object.values(merged.prisms || {})) {
       if (prism?.decks) prism.decks = prism.decks.filter(isObject);
       if (prism?.splitGroups) prism.splitGroups = prism.splitGroups.filter(isObject);
-      if (prism?.removedCards) prism.removedCards = prism.removedCards.filter(isRemovedCardRow);
+      if (prism?.removedCards) prism.removedCards = prism.removedCards.filter(isRemovedCardRow).map(cleanRemovedCard);
       for (const deck of prism?.decks || []) {
         deck.color = clampHex(deck.color);
+        deck.stripePosition = validSlot(deck.stripePosition);
       }
       for (const group of prism?.splitGroups || []) {
         group.sideAColor = clampHex(group.sideAColor);
-      }
-      for (const removed of prism?.removedCards || []) {
-        removed.deckColor = clampHex(removed.deckColor);
+        group.sideAPosition = validSlot(group.sideAPosition);
       }
     }
 

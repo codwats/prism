@@ -2789,3 +2789,104 @@ BEGIN;
     BEFORE UPDATE ON surplus_cards
     FOR EACH ROW EXECUTE FUNCTION surplus_cards_keep_newest();
 COMMIT;
+
+-- ============================================
+-- MIGRATION: A password set before the address was confirmed is dropped
+-- ============================================
+-- Anyone can sign up with someone else's address. Supabase Auth keeps that first
+-- password when the owner signs up again, accepts an invite or resets, so the
+-- stranger could sign in to the owner's account, with its backer Membership or
+-- artist page. The first confirmation therefore clears it, and the page the
+-- mailed link opens asks for a password (askAboutLanding in auth.js).
+-- Run it only once that client is live: an older one never asks, and a new user
+-- would have to reset their password to sign in again.
+-- confirmation_sent_at: an account made already confirmed (Discord, the admin
+-- API, or "Confirm email" switched off) got no such link, so it keeps its password.
+-- Tests: tests/unproven-password.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION drop_unproven_password()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    NEW.encrypted_password := '';
+    RETURN NEW;
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION drop_unproven_password() FROM public;
+  REVOKE EXECUTE ON FUNCTION drop_unproven_password() FROM anon;
+  REVOKE EXECUTE ON FUNCTION drop_unproven_password() FROM authenticated;
+
+  DROP TRIGGER IF EXISTS drop_unproven_password ON auth.users;
+  CREATE TRIGGER drop_unproven_password
+    BEFORE UPDATE ON auth.users
+    FOR EACH ROW
+    WHEN (OLD.email_confirmed_at IS NULL AND NEW.email_confirmed_at IS NOT NULL
+          AND NEW.confirmation_sent_at IS NOT NULL)
+    EXECUTE FUNCTION drop_unproven_password();
+COMMIT;
+
+-- ============================================
+-- MIGRATION: One canonical image path per artwork
+-- ============================================
+-- The storage DELETE policy (#433) compares image_path with the file's name, and
+-- pages use it as a URL. A path such as '<uid>/x.png?a' shows x.png but matches no
+-- file, and two rows on one path let deleting one free the other's file: either
+-- way unreviewed art could replace an approved image. So a path has exactly the
+-- form gallery.js writes, and belongs to one row.
+-- Both statements refuse to run while a live row breaks the rule. List those first:
+--   SELECT id, status, image_path FROM gallery_artworks a
+--   WHERE image_path !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(png|jpg|webp)$'
+--      OR EXISTS (SELECT 1 FROM gallery_artworks b WHERE b.image_path = a.image_path AND b.id <> a.id);
+-- Tests: tests/gallery-artists.sql.
+BEGIN;
+  ALTER TABLE gallery_artworks DROP CONSTRAINT IF EXISTS gallery_artworks_image_path_canonical;
+  ALTER TABLE gallery_artworks ADD CONSTRAINT gallery_artworks_image_path_canonical
+    CHECK (image_path ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(png|jpg|webp)$');
+  CREATE UNIQUE INDEX IF NOT EXISTS gallery_artworks_image_path_key ON gallery_artworks (image_path);
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Review emails have a per-account limit
+-- ============================================
+-- The pending-upload cap (#437) frees a slot when an upload is withdrawn, so
+-- upload, notify, withdraw in a loop emailed every admin without end. The
+-- /api/gallery-notify edge function now claims each notice here with the service
+-- role: at most 10 per account in a rolling 24 hours, under a per-account lock.
+-- Past that the item still waits in the queue, just without an email. Returns
+-- false at the limit or when the item was already notified. The limit lives here
+-- and nowhere else. The user id outlives the item, not the account.
+-- Tests: tests/gallery-artists.sql.
+BEGIN;
+  ALTER TABLE gallery_review_notices
+    ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL;
+  CREATE INDEX IF NOT EXISTS gallery_review_notices_user_recent
+    ON gallery_review_notices (user_id, sent_at DESC);
+
+  CREATE OR REPLACE FUNCTION claim_gallery_review_notice(p_user_id UUID, p_kind TEXT, p_item_id UUID)
+    RETURNS boolean
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('gallery_review_notice:' || p_user_id::text, 0));
+    IF (SELECT count(*) FROM gallery_review_notices
+        WHERE user_id = p_user_id AND sent_at >= now() - interval '24 hours') >= 10 THEN
+      RETURN false;
+    END IF;
+    INSERT INTO gallery_review_notices (kind, item_id, user_id)
+      VALUES (p_kind, p_item_id, p_user_id)
+      ON CONFLICT DO NOTHING;
+    RETURN FOUND;
+  END;
+  $$;
+
+  -- Service role only (the edge function): the caller names the user.
+  REVOKE EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) FROM public;
+  REVOKE EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) FROM anon;
+  REVOKE EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) FROM authenticated;
+  GRANT EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) TO service_role;
+COMMIT;

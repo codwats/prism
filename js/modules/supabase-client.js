@@ -130,9 +130,18 @@ export function loadSupabaseSdk() {
 
 export function getSupabase() {
   if (!supabaseClient && window.supabase) {
-    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    // Off: a session in the URL can be anyone's, so auth.js asks before using it.
+    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { detectSessionInUrl: false } });
   }
   return supabaseClient;
+}
+
+// A client that stores nothing and shares nothing with the page's own: it holds
+// a link's session until the visitor accepts the account.
+export function createHeldClient() {
+  return window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { detectSessionInUrl: false, persistSession: false, autoRefreshToken: false, storageKey: 'prism-held-link' }
+  });
 }
 
 export function isConfigured() {

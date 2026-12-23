@@ -98,6 +98,13 @@ async function restGet(query, { count = false } = {}) {
   return { rows, total: Number.isFinite(total) ? total : rows.length };
 }
 
+// The icon comes from the address, never from the stored link: wa-icon loads its
+// name as a path and puts the answer in the page, and an artist can store any name.
+function artistLinkHtml({ href, label }) {
+  const { icon, family } = linkIcon(href);
+  return `<a href="${escapeHtml(safeUrl(href))}" target="_blank" rel="noopener"><wa-icon name="${icon}"${family ? ` family="${family}"` : ''}></wa-icon> ${escapeHtml(label)}</a>`;
+}
+
 function publicImageUrl(path) {
   return `${SUPABASE_URL}/storage/v1/object/public/gallery-art/${path}`;
 }
@@ -643,7 +650,7 @@ async function renderDetail(root, id) {
             </div>
             <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle); margin: var(--wa-space-3xs) 0 var(--wa-space-xs);">${escapeHtml(artist?.bio || 'Community uploader')}</p>
             <div class="wa-cluster wa-gap-m" style="font-size: var(--wa-font-size-s);">
-              ${(artist?.links || []).map(l => `<a href="${escapeHtml(safeUrl(l.href))}" target="_blank" rel="noopener"><wa-icon name="${escapeHtml(l.icon || 'globe')}"${l.family ? ` family="${escapeHtml(l.family)}"` : ''}></wa-icon> ${escapeHtml(l.label)}</a>`).join('')}
+              ${(artist?.links || []).map(artistLinkHtml).join('')}
               ${artist ? `<a href="gallery.html?artist=${encodeURIComponent(artist.id)}">View artist page &rarr;</a>` : ''}
             </div>
           </div>
@@ -724,7 +731,7 @@ async function renderArtist(root, id) {
           ${isOwnArtist(artist) ? '<wa-button size="s" appearance="outlined" href="gallery.html?view=edit-artist"><wa-icon slot="start" name="pen"></wa-icon>Edit artist page</wa-button>' : ''}
         </div>
         <p style="color: var(--wa-color-neutral-text); margin: var(--wa-space-xs) 0 0; max-width: 64ch;">${escapeHtml(artist.bio)}</p>
-        ${artist.links.length ? `<div class="wa-cluster wa-gap-m" style="margin-top: var(--wa-space-s); font-size: var(--wa-font-size-s);">${artist.links.map(l => `<a href="${escapeHtml(safeUrl(l.href))}" target="_blank" rel="noopener"><wa-icon name="${escapeHtml(l.icon || 'globe')}"${l.family ? ` family="${escapeHtml(l.family)}"` : ''}></wa-icon> ${escapeHtml(l.label)}</a>`).join('')}</div>` : ''}
+        ${artist.links.length ? `<div class="wa-cluster wa-gap-m" style="margin-top: var(--wa-space-s); font-size: var(--wa-font-size-s);">${artist.links.map(artistLinkHtml).join('')}</div>` : ''}
         ${artist.commissionsOpen && artist.commissionNote ? `<p class="wa-caption-m" style="margin: var(--wa-space-xs) 0 0; max-width: 64ch;"><wa-icon name="paintbrush"></wa-icon> ${escapeHtml(artist.commissionNote)}</p>` : ''}
         ${artist.userId ? '' : '<div id="artist-claim" class="wa-cluster wa-gap-s wa-align-items-center" style="margin-top: var(--wa-space-s);"></div>'}
         ${artist.isPartner ? `
