@@ -824,7 +824,7 @@ function setupAuthListeners() {
 
         // Show success message
         if (successEl) {
-          successEl.textContent = 'Check your email to confirm your account! The link opens PRISM, where you set your password.';
+          successEl.textContent = 'Check your email to confirm your account. The link opens PRISM, where you set your password. No email? You may already have an account, so try logging in or resetting your password.';
           successEl.hidden = false;
         }
 
