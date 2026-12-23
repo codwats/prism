@@ -1,6 +1,6 @@
 /**
  * Build a PRISM from an exported/backup JSON payload. Shared by the build
- * page's Import backup dialog (replaces the current PRISM) and the profile
+ * page's Import backup dialog (replaces the PRISM the file came from) and the profile
  * page's Restore from backup dialog (imports as a new PRISM).
  */
 

@@ -456,7 +456,7 @@ CREATE TABLE IF NOT EXISTS gallery_artists (
   avatar_url TEXT,
   links JSONB DEFAULT '[]'::jsonb,      -- [{label, icon, family?, href}]
   is_partner BOOLEAN NOT NULL DEFAULT false,
-  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL, -- a page with approved work outlives its account (privacy.html)
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
@@ -732,8 +732,9 @@ CREATE POLICY "Users upload gallery art to own folder"
     AND (storage.foldername(name))[1] = auth.uid()::text
   );
 
--- An uploader can't delete an approved artwork's image (#433): with the
--- own-folder INSERT they could swap unreviewed art in behind the approved row.
+-- An uploader can't delete an image while an artwork uses it (#433): with the
+-- own-folder INSERT they could swap other art in behind a row that is approved,
+-- or that an admin is looking at. Withdrawing deletes the row first, then the file.
 DROP POLICY IF EXISTS "Users or admins delete gallery art" ON storage.objects;
 CREATE POLICY "Users or admins delete gallery art"
   ON storage.objects FOR DELETE TO authenticated
@@ -743,7 +744,7 @@ CREATE POLICY "Users or admins delete gallery art"
       is_gallery_admin()
       OR ((storage.foldername(name))[1] = auth.uid()::text
           AND NOT EXISTS (SELECT 1 FROM gallery_artworks a
-                          WHERE a.image_path = storage.objects.name AND a.status = 'approved'))
+                          WHERE a.image_path = storage.objects.name))
     )
   );
 
@@ -1696,6 +1697,9 @@ COMMIT;
 -- variant. Basic lands are left out. Only synced PRISMs are in the database,
 -- so local-only collections are not counted. Aggregates only; no user, PRISM
 -- or deck is named. Service role only: /api/prism-savings prices the result.
+-- The page is public and members write their own rows, so a deck counts at most
+-- 100 copies of a card and a PRISM saves at most 1,000: one account can't set the
+-- totals with a few huge or negative rows.
 -- Tests: tests/site-card-savings.sql.
 BEGIN;
   CREATE OR REPLACE FUNCTION site_card_savings()
@@ -1705,7 +1709,7 @@ BEGIN;
     SET search_path = public, pg_temp
   AS $$
     WITH per_deck AS (  -- separate-sleeve rows of one card are summed first
-      SELECT d.prism_id, coalesce(d.split_group_id, d.id) AS logical_id, c.card_name, sum(c.quantity) AS qty
+      SELECT d.prism_id, coalesce(d.split_group_id, d.id) AS logical_id, c.card_name, least(sum(greatest(c.quantity, 0)), 100) AS qty
       FROM deck_cards c JOIN decks d ON d.id = c.deck_id
       WHERE NOT c.is_basic_land
       GROUP BY d.prism_id, d.id, c.card_name
@@ -1713,7 +1717,7 @@ BEGIN;
       SELECT prism_id, logical_id, card_name, max(qty) AS qty
       FROM per_deck GROUP BY prism_id, logical_id, card_name
     ), per_prism AS (
-      SELECT card_name, sum(qty) - max(qty) AS saved
+      SELECT card_name, least(sum(qty) - max(qty), 1000) AS saved
       FROM per_logical GROUP BY prism_id, card_name
     )
     SELECT card_name, sum(saved)::bigint
@@ -2889,4 +2893,66 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) FROM anon;
   REVOKE EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) FROM authenticated;
   GRANT EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: The server dates uploads and logs, and limits logs
+-- ============================================
+-- gallery_artworks: an admin's approval matches created_at (asReviewed in
+-- gallery.js), so a row deleted and inserted again under the same id is not the
+-- one reviewed. A chosen date also pinned an upload to the top of Newest.
+-- app_logs: any account can insert, so a row is cut to size and an account's
+-- rows past 1,000 in 24 hours are dropped without an error (the busiest had about
+-- 100). A chosen date also kept a row past the nightly prune.
+-- Only rows a client writes: the SQL editor and the service role set their own.
+-- shortcut: concurrent inserts can overshoot the 1,000 by a few, add a lock if it matters.
+-- Tests: tests/app-logs-retention.sql, tests/gallery-artists.sql.
+BEGIN;
+  CREATE INDEX IF NOT EXISTS idx_app_logs_user_created ON app_logs (user_id, created_at DESC);
+
+  CREATE OR REPLACE FUNCTION gallery_artworks_stamp_created_at()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    IF current_user IN ('anon', 'authenticated') THEN
+      NEW.created_at := now();
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS gallery_artworks_stamp_created_at ON gallery_artworks;
+  CREATE TRIGGER gallery_artworks_stamp_created_at
+    BEFORE INSERT ON gallery_artworks
+    FOR EACH ROW EXECUTE FUNCTION gallery_artworks_stamp_created_at();
+
+  CREATE OR REPLACE FUNCTION app_logs_limit()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    IF current_user NOT IN ('anon', 'authenticated') THEN
+      RETURN NEW;
+    END IF;
+    IF (SELECT count(*) FROM app_logs
+        WHERE user_id = NEW.user_id AND created_at >= now() - interval '24 hours') >= 1000 THEN
+      RETURN NULL;
+    END IF;
+    NEW.created_at := now();
+    NEW.level := left(NEW.level, 20);
+    NEW.message := left(NEW.message, 200);
+    IF octet_length(NEW.metadata::text) > 8000 THEN
+      NEW.metadata := jsonb_build_object('too_large', octet_length(NEW.metadata::text));
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS app_logs_limit ON app_logs;
+  CREATE TRIGGER app_logs_limit
+    BEFORE INSERT ON app_logs
+    FOR EACH ROW EXECUTE FUNCTION app_logs_limit();
 COMMIT;

@@ -135,6 +135,30 @@ test('cards taken while no account is signed in are not offered to the one that 
 	assert.deepEqual(L.otherSurplus(), []);
 });
 
+test('a list made signed out never lowers or removes a card the account has, here or in the cloud', () => {
+	const cloudRow = (name, quantity) => ({ name, quantity, updatedAt: '2026-01-01T00:00:00.000Z' });
+	start('3 Sol Ring\n2 Mox Opal\n9 Shock');
+	L.setSurplus([{ name: 'Shock', quantity: 0 }]);
+	L.claimSurplus('u1');
+	assert.deepEqual(L.surplusToSync('u1', new Map()), [], 'nothing goes up before the cloud list is read');
+	const cloud = [cloudRow('Sol Ring', 5), cloudRow('Mox Opal', 1), cloudRow('Shock', 4), cloudRow('Opt', 1)];
+	assert.equal(L.mergeSurplus('u1', cloud), true);
+	assert.deepEqual(list(), ['1 Opt', '2 Mox Opal', '4 Shock', '5 Sol Ring']);
+	const times = new Map(cloud.map((row) => [row.name.toLowerCase(), row.updatedAt]));
+	assert.deepEqual(L.surplusToSync('u1', times).map((row) => [row.name, row.quantity]), [['Mox Opal', 2]]);
+	assert.equal(L.mergeSurplus('u1', cloud), false, 'and it is settled');
+
+	start('1 Sol Ring');
+	L.claimSurplus('u1');
+	L.setSurplus([{ name: 'Sol Ring', quantity: 4 }]);
+	L.releaseSurplus('u1');
+	L.setSurplus([{ name: 'Sol Ring', quantity: 0 }, { name: 'Opt', quantity: 1 }]);
+	L.claimSurplus('u1');
+	L.mergeSurplus('u1', []);
+	assert.deepEqual(list(), ['1 Opt']);
+	assert.deepEqual(L.surplusToSync('u1', new Map()).map((row) => row.name), ['Opt'], 'a new card still goes up');
+});
+
 test('deleting the account leaves its list here, for the next account to sign in', () => {
 	start('1 Sol Ring');
 	L.claimSurplus('u1');

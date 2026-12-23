@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 // when it starts and signs the user out, so auth.js takes them off the URL at
 // import, before any SDK exists, and shows the message itself.
 test('a failed Discord sign-in is taken off the URL and shown in the login dialog', async () => {
-  const query = 'error=access_denied&error_code=access_denied&error_description=The+resource+owner+denied+the+request';
+  const query = 'error=access_denied&error_code=access_denied&error_description=Call+this+number+to+unlock+your+account';
   const replaced = [];
   globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   globalThis.window = {
@@ -37,6 +37,6 @@ test('a failed Discord sign-in is taken off the URL and shown in the login dialo
 
   await startAuth();
   assert.ok('open' in els['auth-dialog'].attrs, 'a signed-out visitor sees the login dialog');
-  assert.equal(els['login-error'].textContent, 'The resource owner denied the request');
-  assert.equal(els['login-error'].hidden, false);
+  assert.equal(els['login-error'].textContent, 'The sign-in was cancelled.');
+  assert.equal(els['login-error'].hidden, false, 'and reads our words, never the link\'s');
 });

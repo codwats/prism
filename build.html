@@ -646,12 +646,25 @@
     <wa-dialog id="import-dialog" label="Import backup">
       <div class="wa-stack wa-gap-m">
         <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">
-          Import a previously exported PRISM JSON file to restore your decks and settings. This replaces the current PRISM.
+          Import a previously exported PRISM JSON file to restore your decks and settings. It replaces the PRISM it was exported from. If that PRISM isn&rsquo;t in this browser, the file is added as a new one.
         </p>
         <wa-file-input id="prism-json-input" accept=".json" label="Import file" hint="Drag & drop or click to select your exported .json file" size="s"></wa-file-input>
       </div>
       <div slot="footer" class="wa-cluster wa-gap-s">
         <wa-button id="btn-cancel-import" variant="neutral" appearance="outlined">Cancel</wa-button>
+      </div>
+    </wa-dialog>
+
+    <!-- The imported file belongs to a stored PRISM that isn't the open one -->
+    <wa-dialog id="import-replace-dialog" label="Replace this PRISM?">
+      <p>This file replaces <strong id="import-replace-name"></strong>, which is not the PRISM you have open.</p>
+      <p style="color: var(--wa-color-neutral-text-subtle);">
+        Replacing it swaps its decks and marks for the ones in the file. You can also keep it and add the file as a new PRISM.
+      </p>
+      <div slot="footer" class="wa-cluster wa-gap-s">
+        <wa-button id="btn-cancel-import-replace" variant="neutral" appearance="outlined">Cancel</wa-button>
+        <wa-button id="btn-import-as-new" variant="brand">Add as new PRISM</wa-button>
+        <wa-button id="btn-import-replace" variant="danger">Replace</wa-button>
       </div>
     </wa-dialog>
 

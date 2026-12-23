@@ -13,13 +13,16 @@ const env = {
 };
 
 // staleCustomer: Stripe doesn't know the stored cus_existing under this key (#258).
-async function checkout(t, body, annualPrice = 'price_year', subscriptions = Response.json([]), { stripeKey = env.STRIPE_SECRET_KEY, staleCustomer = false, years = Response.json([]) } = {}) {
+async function checkout(t, body, annualPrice = 'price_year', subscriptions = Response.json([]), { stripeKey = env.STRIPE_SECRET_KEY, staleCustomer = false, years = Response.json([]), firstCheckout } = {}) {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     requests.push({ url: String(url), options });
     if (String(url).endsWith('/auth/v1/user')) return Response.json({ id: 'u1' });
     if (String(url).includes('/subscriptions?')) return subscriptions;
     if (String(url).includes('/year_codes?')) return years;
+    // firstCheckout: no stored customer at first; its value is what the insert returns.
+    if (firstCheckout && String(url).endsWith('/stripe_customers')) return Response.json(firstCheckout, { status: 201 });
+    if (firstCheckout && String(url).includes('/stripe_customers?') && !requests.some(r => r.options.method === 'POST')) return Response.json([]);
     if (String(url).includes('/stripe_customers?')) return Response.json([{ stripe_customer_id: 'cus_existing' }]);
     if (String(url) === 'https://api.stripe.com/v1/customers') return Response.json({ id: 'cus_new' });
     if (String(url) === 'https://api.stripe.com/v1/checkout/sessions') {
@@ -132,3 +135,16 @@ endpointTest('a sandbox key keeps a stored customer it cannot find: on a preview
   assert.equal(response.status, 500);
   assert.equal(requests.some(r => r.options.method === 'PATCH' || r.url === 'https://api.stripe.com/v1/customers'), false);
 });
+
+for (const [name, stored, used] of [
+  ['a first checkout uses the customer it stored', [{ user_id: 'u1', stripe_customer_id: 'cus_new' }], 'cus_new'],
+  ['of two first checkouts at once, the later one uses the customer already stored', [], 'cus_existing'],
+]) {
+  endpointTest(name, async t => {
+    const { response, requests } = await checkout(t, {}, undefined, undefined, { firstCheckout: stored });
+    assert.equal(response.status, 200);
+    const insert = requests.find(r => r.url.endsWith('/stripe_customers'));
+    assert.equal(insert.options.headers.Prefer, 'resolution=ignore-duplicates,return=representation');
+    assert.equal(new URLSearchParams(requests.at(-1).options.body).get('customer'), used);
+  });
+}

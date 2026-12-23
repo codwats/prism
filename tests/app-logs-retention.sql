@@ -67,6 +67,24 @@ BEGIN
   ASSERT (SELECT count(*) FROM public.app_logs) = 1, 'only today''s row may remain';
 END $$;
 
+-- What a client writes: the server's date, a limited size, 1,000 rows in 24 hours.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '14000000-0000-0000-0000-000000000001', true);
+INSERT INTO public.app_logs (user_id, level, message, metadata, created_at) VALUES
+  ('14000000-0000-0000-0000-000000000001', repeat('l', 50), repeat('m', 5000), jsonb_build_object('x', repeat('x', 9000)), now() + interval '10 years'),
+  ('14000000-0000-0000-0000-000000000001', 'info', 'null date', '{"deckCount": 3}', NULL);
+INSERT INTO public.app_logs (user_id, level, message)
+  SELECT '14000000-0000-0000-0000-000000000001', 'info', 'flood' FROM generate_series(1, 1100);
+RESET ROLE;
+DO $$
+BEGIN
+  ASSERT (SELECT count(*) FROM public.app_logs WHERE created_at IS NULL OR created_at > now()) = 0, 'the server dates a row';
+  ASSERT (SELECT count(*) FROM public.app_logs WHERE length(message) = 200 AND length(level) = 20 AND metadata ? 'too_large') = 1,
+    'an oversize row is cut to size';
+  ASSERT (SELECT metadata FROM public.app_logs WHERE message = 'null date') = '{"deckCount": 3}', 'an ordinary row is kept as sent';
+  ASSERT (SELECT count(*) FROM public.app_logs) = 1000, 'rows past 1,000 in 24 hours are dropped without an error';
+END $$;
+
 -- Deleting the account takes its logs with it (privacy.html).
 DO $$
 BEGIN

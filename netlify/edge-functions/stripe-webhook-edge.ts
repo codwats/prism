@@ -43,15 +43,21 @@ async function restFetch(path: string, init: RequestInit = {}): Promise<Response
 }
 
 // Insert-if-missing, then update-only-if-older. An event older than the
-// stored row matches neither branch, so late deliveries are no-ops.
+// stored row matches neither branch, so late deliveries are no-ops. Event times
+// are whole seconds: at a tie the end of the same subscription wins, or it would
+// stay active for good.
 async function upsertSubscription(row: StripeObject): Promise<void> {
   await restFetch('subscriptions', {
     method: 'POST',
     headers: { 'Prefer': 'resolution=ignore-duplicates' },
     body: JSON.stringify(row),
   });
+  const at = encodeURIComponent(row.updated_at);
+  const older = row.status === 'canceled'
+    ? `or=(updated_at.lt."${at}",and(updated_at.eq."${at}",stripe_subscription_id.eq.${row.stripe_subscription_id}))`
+    : `updated_at=lt.${at}`;
   await restFetch(
-    `subscriptions?user_id=eq.${row.user_id}&updated_at=lt.${encodeURIComponent(row.updated_at)}`,
+    `subscriptions?user_id=eq.${row.user_id}&${older}`,
     { method: 'PATCH', body: JSON.stringify(row) }
   );
 }

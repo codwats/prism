@@ -5,7 +5,7 @@
 import { state } from '../core/state.js';
 import { showError, showSuccess } from '../core/notifications.js';
 import { logToSupabase } from '../modules/supabase-client.js';
-import { savePrism, setCurrentPrism } from '../modules/storage.js';
+import { getPrism, savePrism, setCurrentPrism } from '../modules/storage.js';
 import { buildPrismFromJson, unreadableDecks } from '../modules/prism-import.js';
 import { toDecklistText } from '../modules/moxfield.js';
 import { resolveDeckSource } from '../modules/deck-source.js';
@@ -198,6 +198,39 @@ export function handleCreateCubePrism() {
 // JSON Import
 // ============================================================================
 
+let pendingImport = null; // waits for an answer in the replace dialog
+
+function jsonImportFailed(err) {
+  console.error('JSON import error:', err);
+  logToSupabase('error', 'json_import_failed', { error: err.message });
+  showError(err.message || 'Failed to parse JSON file. Please check the format.');
+}
+
+function finishJsonImport(newPrism, unread = 0) {
+  savePrism(newPrism, 'import');
+  setCurrentPrism(newPrism.id);
+  state.currentPrism = newPrism;
+
+  initColorSwatches();
+  renderAll();
+
+  const groupCount = newPrism.splitGroups.length;
+  logToSupabase('info', 'json_import', { name: newPrism.name, deckCount: newPrism.decks.length, splitGroupCount: groupCount });
+  const suffix = groupCount > 0 ? ` (${groupCount} split group${groupCount === 1 ? '' : 's'})` : '';
+  showSuccess(`Imported "${newPrism.name}" with ${newPrism.decks.length} decks${suffix}.${unread ? ` ${unread} deck${unread === 1 ? '' : 's'} could not be read, so this is a new PRISM.` : ''}`);
+}
+
+/** The answer to the replace dialog: replace the stored PRISM, or add the file as a new one. */
+export function answerImportReplace(replace) {
+  const { jsonData, newPrism } = pendingImport;
+  state.elements.importReplaceDialog.removeAttribute('open');
+  try {
+    finishJsonImport(replace ? newPrism : buildPrismFromJson(jsonData, { preserveId: false }));
+  } catch (err) {
+    jsonImportFailed(err);
+  }
+}
+
 export function handleJsonImport(e) {
   const file = e.target.files?.[0];
   if (!file) return;
@@ -210,21 +243,17 @@ export function handleJsonImport(e) {
       const unread = unreadableDecks(jsonData);
       const newPrism = buildPrismFromJson(jsonData, { preserveId: !unread });
 
-      savePrism(newPrism, 'import');
-      setCurrentPrism(newPrism.id);
-      state.currentPrism = newPrism;
-
-      initColorSwatches();
-      renderAll();
-
-      const groupCount = newPrism.splitGroups.length;
-      logToSupabase('info', 'json_import', { name: newPrism.name, deckCount: newPrism.decks.length, splitGroupCount: groupCount });
-      const suffix = groupCount > 0 ? ` (${groupCount} split group${groupCount === 1 ? '' : 's'})` : '';
-      showSuccess(`Imported "${newPrism.name}" with ${newPrism.decks.length} decks${suffix}.${unread ? ` ${unread} deck${unread === 1 ? '' : 's'} could not be read, so this is a new PRISM.` : ''}`);
+      // The file names the PRISM it replaces, and that can be one the player isn't looking at.
+      const stored = getPrism(newPrism.id);
+      if (stored && stored.id !== state.currentPrism?.id) {
+        pendingImport = { jsonData, newPrism };
+        state.elements.importReplaceName.textContent = stored.name;
+        state.elements.importReplaceDialog.setAttribute('open', '');
+        return;
+      }
+      finishJsonImport(newPrism, unread);
     } catch (err) {
-      console.error('JSON import error:', err);
-      logToSupabase('error', 'json_import_failed', { error: err.message });
-      showError(err.message || 'Failed to parse JSON file. Please check the format.');
+      jsonImportFailed(err);
     }
   };
 

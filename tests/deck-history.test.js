@@ -409,6 +409,50 @@ test('a card name with odd spacing or a line break does not stop the dialog', ()
 	assert.equal(html.match(/<li>[+−]/g).length, 4);
 });
 
+test('a file for a stored PRISM that is not the open one asks before replacing it', async () => {
+	reset();
+	const { handleJsonImport, answerImportReplace } = await import('../js/features/deck-import.js');
+	const { state } = await import('../js/core/state.js');
+	const { elements, currentPrism } = state;
+	const attrs = new Set();
+	const nameEl = {};
+	state.elements = { importReplaceName: nameEl, importReplaceDialog: { setAttribute: (a) => attrs.add(a), removeAttribute: (a) => attrs.delete(a) } };
+	try {
+		const make = (name) => {
+			const prism = createPrism(name);
+			prism.decks = [createDeck({ name: `${name} deck`, bracket: 2, color: '#FF0000', stripePosition: 1, cards: [{ name: 'Opt', quantity: 1 }] })];
+			S.savePrism(prism);
+			return prism;
+		};
+		const [other, open] = [make('Other'), make('Open')];
+		state.currentPrism = S.getPrism(open.id);
+		const file = JSON.parse(exportToJSON(S.getPrism(other.id)));
+		(file.prism || file).name = 'Trick';
+		(file.prism || file).decks[0].name = 'From file';
+		const send = () => handleJsonImport({ target: { files: [{ text: JSON.stringify(file) }] } });
+		const deckNames = (id) => S.getPrism(id).decks.map((d) => d.name);
+
+		send();
+		assert.ok(attrs.has('open'));
+		assert.equal(nameEl.textContent, 'Other', 'the stored name, not the file\'s');
+		assert.deepEqual(deckNames(other.id), ['Other deck'], 'nothing changes before the answer');
+
+		answerImportReplace(false);
+		assert.ok(!attrs.has('open'));
+		assert.deepEqual([S.getAllPrisms().length, deckNames(other.id)], [3, ['Other deck']]);
+
+		state.currentPrism = S.getPrism(open.id);
+		send();
+		answerImportReplace(true);
+		assert.deepEqual([S.getAllPrisms().length, deckNames(other.id)], [3, ['From file']]);
+
+		send();
+		assert.ok(!attrs.has('open'), 'the open PRISM\'s own backup asks nothing');
+	} finally {
+		Object.assign(state, { elements, currentPrism });
+	}
+});
+
 test('a file with an unreadable deck comes in as a new PRISM and deletes nothing', async () => {
 	reset();
 	const { handleJsonImport } = await import('../js/features/deck-import.js');

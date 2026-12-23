@@ -25,9 +25,9 @@ function serviceHeaders(): Record<string, string> {
   };
 }
 
-// Create a Stripe customer for the user and store its id. With staleId, the
-// row is swapped only while it still holds staleId: if a concurrent checkout
-// already replaced it, that winner's id is returned instead, so every
+// Create a Stripe customer for the user and store its id, only while there is
+// none yet or, with staleId, while the row still holds staleId. If a concurrent
+// checkout stored one first, that winner's id is returned instead, so every
 // session lands on the customer the webhook will resolve. Returns null when
 // the id could not be stored or read back.
 async function createCustomer(
@@ -51,16 +51,16 @@ async function createCustomer(
       )
     : await fetch(`${supabaseUrl}/rest/v1/stripe_customers`, {
         method: 'POST',
-        headers: { ...serviceHeaders(), 'Prefer': 'resolution=merge-duplicates' },
+        headers: { ...serviceHeaders(), 'Prefer': 'resolution=ignore-duplicates,return=representation' },
         body: JSON.stringify({ user_id: user.id, stripe_customer_id: customerId }),
       });
   if (!storeRes.ok) {
     console.error('Failed to store stripe customer:', storeRes.status, await storeRes.text());
     return null;
   }
-  if (!staleId || (await storeRes.json()).length > 0) return customerId;
+  if ((await storeRes.json()).length > 0) return customerId;
 
-  // Lost the swap. The customer just created has nothing attached.
+  // A concurrent checkout stored its customer first. The customer just created has nothing attached.
   const winnerRes = await fetch(
     `${supabaseUrl}/rest/v1/stripe_customers?user_id=eq.${user.id}&select=stripe_customer_id`,
     { headers: serviceHeaders() }

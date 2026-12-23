@@ -105,6 +105,9 @@ function artistLinkHtml({ href, label }) {
   return `<a href="${escapeHtml(safeUrl(href))}" target="_blank" rel="noopener"><wa-icon name="${icon}"${family ? ` family="${family}"` : ''}></wa-icon> ${escapeHtml(label)}</a>`;
 }
 
+// Always built from the card's name: an uploader can store any address in scryfall_url.
+const scryfallSearchUrl = (cardName) => 'https://scryfall.com/search?q=' + encodeURIComponent(`!"${cardName}"`);
+
 function publicImageUrl(path) {
   return `${SUPABASE_URL}/storage/v1/object/public/gallery-art/${path}`;
 }
@@ -115,7 +118,7 @@ function mapArtwork(r) {
     title: r.title,
     type: r.type,
     originalCard: r.original_card_name
-      ? { name: r.original_card_name, set: r.original_card_set, scryfallUrl: r.scryfall_url }
+      ? { name: r.original_card_name, set: r.original_card_set }
       : null,
     description: r.description || '',
     isAI: r.is_ai,
@@ -134,6 +137,11 @@ function mapArtwork(r) {
     createdAt: r.created_at,
   };
 }
+
+// Matches an artwork only as the admin saw it. An uploader can delete a pending
+// row and insert another with its id; the server sets created_at, so that differs.
+const asReviewed = ({ id, status, createdAt }) => ({ id, status, created_at: createdAt });
+const CHANGED_SINCE = 'This upload changed after you opened it. Check it again.';
 
 function mapArtist(r) {
   return {
@@ -637,7 +645,7 @@ async function renderDetail(root, id) {
         ${artwork.originalCard && artwork.type === 'alter'
           ? `<p class="wa-heading-m" style="margin: 0;">Painted over ${escapeHtml(artwork.originalCard.name)}</p>` : ''}
         ${artwork.originalCard
-          ? `<div class="gallery-orig"><wa-icon name="link" style="color: var(--wa-color-neutral-text-subtle);"></wa-icon><span>Original card: <strong>${escapeHtml(artwork.originalCard.name)}</strong>${artwork.originalCard.set ? ` &middot; ${escapeHtml(artwork.originalCard.set)}` : ''}</span><a href="${escapeHtml(safeUrl(artwork.originalCard.scryfallUrl || 'https://scryfall.com/search?q=' + encodeURIComponent('!"' + artwork.originalCard.name + '"')))}" target="_blank" rel="noopener" style="margin-left: auto; font-size: var(--wa-font-size-xs);">Scryfall <wa-icon name="arrow-up-right-from-square" style="font-size: 0.7em;"></wa-icon></a></div>`
+          ? `<div class="gallery-orig"><wa-icon name="link" style="color: var(--wa-color-neutral-text-subtle);"></wa-icon><span>Original card: <strong>${escapeHtml(artwork.originalCard.name)}</strong>${artwork.originalCard.set ? ` &middot; ${escapeHtml(artwork.originalCard.set)}` : ''}</span><a href="${escapeHtml(scryfallSearchUrl(artwork.originalCard.name))}" target="_blank" rel="noopener" style="margin-left: auto; font-size: var(--wa-font-size-xs);">Scryfall <wa-icon name="arrow-up-right-from-square" style="font-size: 0.7em;"></wa-icon></a></div>`
           : `<div class="gallery-orig"><wa-icon name="circle-minus" style="color: var(--wa-color-neutral-text-subtle);"></wa-icon><span style="color: var(--wa-color-neutral-text-subtle);">No original card${artwork.type === 'token' ? ' (token)' : ''}</span></div>`}
         ${artwork.description ? `<p class="gallery-desc">${escapeHtml(artwork.description)}</p>` : ''}
         <wa-divider></wa-divider>
@@ -1029,7 +1037,7 @@ function readArtworkFields(root) {
     type,
     downloadsEnabled: type === 'alter' && !!root.querySelector('#up-downloads')?.checked,
     cardName,
-    scryfallUrl: cardName ? 'https://scryfall.com/search?q=' + encodeURIComponent('!"' + cardName + '"') : null,
+    scryfallUrl: cardName ? scryfallSearchUrl(cardName) : null,
     description: fieldValue(root, '#up-desc').trim(),
     isAI: ai === 'yes',
     artistName,
@@ -1295,8 +1303,9 @@ async function renderEditArtwork(root, id) {
           update.reviewed_at = new Date().toISOString();
           update.reviewed_by = user.id;
         }
-        const { error: err } = await sb.from('gallery_artworks').update(update).eq('id', artwork.id);
+        const { data, error: err } = await sb.from('gallery_artworks').update(update).match(asReviewed(artwork)).select('id');
         if (err) throw err;
+        if (!data.length) { showError(CHANGED_SINCE); unlock(); return; }
       } else {
         const { data, error: err } = await sb.rpc('update_own_gallery_artwork', {
           p_id: artwork.id,
@@ -1856,15 +1865,17 @@ async function renderAdmin(root) {
 
   root.querySelectorAll('[data-approve]').forEach(btn => btn.addEventListener('click', async () => {
     const id = btn.dataset.approve;
+    const upload = pending.find(x => x.id === id);
     const storeUrl = root.querySelector(`[data-store-url="${id}"]`)?.value?.trim() || null;
-    const { error: err } = await sb.from('gallery_artworks').update({
+    const { data, error: err } = await sb.from('gallery_artworks').update({
       status: 'approved',
       highlighted: !!root.querySelector(`[data-highlight="${id}"]`)?.checked,
       store_url: storeUrl,
       reviewed_at: new Date().toISOString(),
       reviewed_by: user.id,
-    }).eq('id', id);
+    }).match(asReviewed(upload)).select('id');
     if (err) { showError('Could not approve — try again.'); return; }
+    if (!data.length) { showError(CHANGED_SINCE); render(); return; }
     showSuccess('Approved');
     await refreshArtworks(); // approved art is public now
     render();

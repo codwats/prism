@@ -6,7 +6,8 @@
  * the list `owner` names is the one shown, and '' is a list no account has used
  * yet. A row is `{ name, quantity, updatedAt }`, one per card. A removed card
  * stays as quantity 0, so a removal syncs like any other change. `taken` counts
- * the copies one account took from another's list, per card.
+ * the copies one account took from another's list, per card. `joined` marks a row
+ * that came from the '' list and has not met the account's cloud list yet.
  */
 import { markingCards, normalizeCardName, parseDecklist } from './parser.js';
 import { isObject, MAX_COPIES } from '../core/utils.js';
@@ -152,14 +153,19 @@ export const takeOtherSurplus = () => change((list, store) => {
 
 /**
  * An account signed in: show its own list. A list no account has used yet
- * becomes part of it; another account's stays that account's. True when that
+ * adds its cards to it; another account's stays that account's. True when that
  * changed the list shown. Never throws, since a sync calls it.
  */
 export function claimSurplus(accountId) {
   const store = load();
   if (store.owner === accountId) return false;
   const list = listOf(store, accountId);
-  takeNewer(list, store.lists[''] || []);
+  // Whoever made the '' list, it only adds: a removal or a lower count in it is
+  // no change to this account's own cards.
+  for (const row of store.lists[''] || []) {
+    const key = normalizeCardName(row.name);
+    if (row.quantity > (list.get(key)?.quantity || 0)) list.set(key, { ...row, joined: true });
+  }
   delete store.lists[''];
   store.owner = accountId;
   store.lists[accountId] = [...list.values()];
@@ -205,7 +211,17 @@ function takeNewer(list, rows) {
 export function mergeSurplus(accountId, rows) {
   const store = load();
   const list = listOf(store, accountId);
-  if (!takeNewer(list, rows)) return false;
+  let changed = takeNewer(list, rows.filter((row) => !list.get(normalizeCardName(row.name))?.joined));
+  // A row that joined before the cloud was read: the larger count stays.
+  const cloud = new Map(rows.map((row) => [normalizeCardName(row.name), row]));
+  for (const [key, { joined, ...row }] of list) {
+    if (!joined) continue;
+    const held = cloud.get(key);
+    const at = Math.max(Date.parse(row.updatedAt) || 0, Date.parse(held?.updatedAt) + 1 || 0);
+    list.set(key, held?.quantity >= row.quantity ? held : { ...row, updatedAt: new Date(at).toISOString() });
+    changed = true;
+  }
+  if (!changed) return false;
   store.lists[accountId] = [...list.values()];
   save(store);
   return true;
@@ -213,5 +229,5 @@ export function mergeSurplus(accountId, rows) {
 
 /** This account's rows newer than the cloud's, given when each of those changed (`Map` of card key to time). */
 export const surplusToSync = (accountId, cloudTimes) => [...listOf(load(), accountId)]
-  .filter(([key, row]) => !(cloudTimes.get(key) >= row.updatedAt))
+  .filter(([key, row]) => !row.joined && !(cloudTimes.get(key) >= row.updatedAt))
   .map(([key, row]) => ({ key, ...row }));

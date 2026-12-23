@@ -23,7 +23,7 @@ import {
   endDeckFormSession,
   handleChangeSlot,
 } from './deck-form.js';
-import { handleFileUpload, handleJsonImport, handleDeckUrlImport, openCubeDialog, handleLoadCube, updateCubeCapacity, setAllCubeTags, handleCreateCubePrism } from './deck-import.js';
+import { handleFileUpload, handleJsonImport, answerImportReplace, handleDeckUrlImport, openCubeDialog, handleLoadCube, updateCubeCapacity, setAllCubeTags, handleCreateCubePrism } from './deck-import.js';
 import { handleDeleteConfirm, handleNewPrism, handleSplitConfirm, handleEditGroupConfirm, handleClearAllRemoved } from './deck-list.js';
 import { renderResults, syncMarkingPrereq, chooseSort } from './results.js';
 import { dismissMarkingPrereq } from '../core/marking-prereq.js';
@@ -143,6 +143,11 @@ export function setupEventListeners() {
       state.elements.importDialog?.removeAttribute('open');
     });
   }
+
+  const { importReplaceDialog } = state.elements;
+  importReplaceDialog?.querySelector('#btn-cancel-import-replace').addEventListener('click', () => importReplaceDialog.removeAttribute('open'));
+  importReplaceDialog?.querySelector('#btn-import-as-new').addEventListener('click', () => answerImportReplace(false));
+  importReplaceDialog?.querySelector('#btn-import-replace').addEventListener('click', () => answerImportReplace(true));
 
   state.elements.btnComparePrisms?.addEventListener('click', () => {
     window.location.href = 'compare-prisms.html';

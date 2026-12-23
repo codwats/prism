@@ -55,6 +55,23 @@ BEGIN
   ASSERT has_function_privilege('service_role', 'public.site_card_savings()', 'EXECUTE'), 'service_role reads site savings';
 END $$;
 
+-- Huge and negative quantities: one PRISM adds at most 1,000 copies of a card, and
+-- takes none away from the others.
+INSERT INTO public.decks (id, prism_id, name)
+  SELECT ('15400000-0000-0000-0000-' || lpad(i::text, 12, '0'))::uuid, '15100000-0000-0000-0000-000000000002', 'Big ' || i
+  FROM generate_series(1, 13) AS i;
+INSERT INTO public.deck_cards (deck_id, card_name, quantity)
+  SELECT id, 'Black Lotus', 2000000000 FROM public.decks WHERE name LIKE 'Big %';
+INSERT INTO public.deck_cards (deck_id, card_name, quantity)
+  SELECT id, 'Relentless Rats', -2000000000 FROM public.decks WHERE name LIKE 'Big %';
+DO $$
+DECLARE
+  got JSONB := (SELECT jsonb_object_agg(card_name, saved_copies) FROM public.site_card_savings());
+BEGIN
+  ASSERT got = '{"Sol Ring": 3, "Relentless Rats": 3, "Black Lotus": 1000}'::jsonb, format('unexpected capped savings: %s', got);
+END $$;
+DELETE FROM public.decks WHERE name LIKE 'Big %';
+
 -- Deck counts: A has 3 logical decks (its split group is one), B has 2, C has 1.
 DO $$
 DECLARE

@@ -1561,6 +1561,35 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- ---- The server dates an upload: approval matches on it, and Newest sorts by it ----
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '38600000-0000-0000-0000-000000000001', true);
+INSERT INTO public.gallery_artworks (id, title, type, artist_name, uploader_id, image_path, created_at) VALUES
+  ('38600000-0000-0000-0001-000000000002', 'Dated', 'proxy', 'Path Owner', '38600000-0000-0000-0000-000000000001',
+   pg_temp.art_path('38600000-0000-0000-0000-000000000001', 'dated'), '2099-01-01');
+RESET ROLE;
+DO $$
+BEGIN
+  ASSERT (SELECT created_at FROM public.gallery_artworks WHERE id = '38600000-0000-0000-0001-000000000002') = now(),
+    'an uploader must not choose created_at';
+END $$;
+
+-- ---- Deleting the account keeps an artist page that has approved work ----
+INSERT INTO public.gallery_artists (id, name, user_id) VALUES
+  ('38600000-0000-0000-0002-000000000001', 'Leaving Artist', '38600000-0000-0000-0000-000000000001');
+UPDATE public.gallery_artworks SET status = 'approved', artist_id = '38600000-0000-0000-0002-000000000001'
+  WHERE id = '38600000-0000-0000-0001-000000000002';
+SAVEPOINT before_delete;
+DELETE FROM auth.users WHERE id = '38600000-0000-0000-0000-000000000001';
+DO $$
+BEGIN
+  ASSERT (SELECT user_id IS NULL FROM public.gallery_artists WHERE id = '38600000-0000-0000-0002-000000000001'),
+    'the page must stay, without the account';
+  ASSERT (SELECT artist_id FROM public.gallery_artworks WHERE id = '38600000-0000-0000-0001-000000000002')
+    = '38600000-0000-0000-0002-000000000001', 'and keep its artwork';
+END $$;
+ROLLBACK TO before_delete;
+
 -- ---- and have the one canonical form, used by one artwork ----
 -- Another form, or a second row on the same path, breaks the link between the
 -- approved artwork and the file the storage policy protects.
@@ -1695,7 +1724,7 @@ ROLLBACK;
 
 -- ============================================
 -- Gallery art delete (#433): an uploader can't delete the image behind an
--- approved artwork (and re-upload different art at the same path); admins can.
+-- artwork (and re-upload different art at the same path); admins can.
 -- DELETE without WHERE so only the DELETE policy applies (the WHERE shape is #443's section below).
 -- ============================================
 BEGIN;
@@ -1722,8 +1751,22 @@ RESET ROLE;
 DO $$
 BEGIN
   ASSERT (SELECT array_agg(name ORDER BY name) FROM storage.objects WHERE bucket_id = 'gallery-art')
-         = ARRAY[pg_temp.art_path('43300000-0000-0000-0000-00000000000a', 'approved')],
-    'an uploader must delete their pending, rejected and unreferenced files but not an approved artwork''s';
+         = (SELECT array_agg(image_path ORDER BY image_path) FROM public.gallery_artworks
+            WHERE uploader_id = '43300000-0000-0000-0000-00000000000a'),
+    'an uploader must delete an unreferenced file but not one an artwork uses, whatever its status';
+END $$;
+
+-- Withdrawing deletes the row, which frees the file.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '43300000-0000-0000-0000-00000000000a', true);
+DELETE FROM public.gallery_artworks WHERE title = 'Pending';
+DELETE FROM storage.objects;
+RESET ROLE;
+DO $$
+BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM storage.objects WHERE name = pg_temp.art_path('43300000-0000-0000-0000-00000000000a', 'pending')),
+    'a withdrawn upload''s file can be deleted';
+  ASSERT (SELECT count(*) FROM storage.objects WHERE bucket_id = 'gallery-art') = 2, 'the other files stay';
 END $$;
 
 SET LOCAL ROLE authenticated;

@@ -65,18 +65,28 @@ function dropLanding() {
 // (#556). The SDK reads them when it starts and signs the user out, which a
 // cancelled Connect Discord must not do, so they leave the URL here, before
 // any SDK exists. setupAuthListeners shows the message.
+// Our own words: anyone can put any text in a link, and it would show beside
+// the password field.
+const LANDING_ERRORS = {
+  otp_expired: 'This link has expired or was already used. Ask for a new one.',
+  access_denied: 'The sign-in was cancelled.',
+  identity_already_exists: 'That Discord account is already connected to another PRISM account.',
+  provider_email_needs_verification: 'That account has no confirmed email address. Confirm it, then try again.',
+};
 const LANDING_ERROR = takeLandingError();
 
 function takeLandingError() {
   const loc = globalThis.window?.location;
-  const message = new URLSearchParams(loc?.search).get('error_description')
-    || new URLSearchParams(loc?.hash?.slice(1)).get('error_description');
+  const params = [loc?.search, loc?.hash?.slice(1)].map((part) => new URLSearchParams(part)).find((p) => p.get('error_description'));
+  const message = params?.get('error_description');
   if (!message) return null;
   const url = new URL(loc.href);
   for (const key of ['error', 'error_code', 'error_description', SIGN_IN_PARAM]) url.searchParams.delete(key);
   url.hash = '';
   window.history.replaceState(null, '', url);
-  return message;
+  console.warn('Auth redirect failed:', message);
+  const code = params.get('error_code') || params.get('error');
+  return Object.hasOwn(LANDING_ERRORS, code ?? '') ? LANDING_ERRORS[code] : 'That did not finish. Please try again.';
 }
 
 // Subscribe to auth state changes
@@ -278,12 +288,15 @@ export function canPaintAuthState() {
 // setupAuthListeners are deliberately not exported so the sequence cannot be
 // reassembled by hand a fourth time.
 export async function startAuth() {
+  // Before the wait: a form submitted with no handler reloads the page with the
+  // password in the URL.
+  setupAuthListeners();
   try {
     await initAuth();
   } catch (err) {
     console.error('Auth init failed:', err);
   }
-  setupAuthListeners();
+  showAuthVerdict();
   askAboutLanding().catch(err => console.error('Sign-in link failed:', err));
 }
 
@@ -914,6 +927,14 @@ function setupAuthListeners() {
       }
     });
   }
+
+}
+
+// Paints what initAuth found, then follows changes. Once per page, like the listeners.
+let verdictShown = false;
+function showAuthVerdict() {
+  if (verdictShown) return;
+  verdictShown = true;
 
   // Subscribe to auth changes to update UI
   onAuthChange(updateAuthUI);

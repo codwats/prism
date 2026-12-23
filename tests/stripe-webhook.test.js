@@ -147,3 +147,10 @@ for (const [name, auth] of [
     assert.equal(calls.some(c => /^(DELETE|POST) https:\/\/api\.stripe/.test(c)), false);
   });
 }
+
+endpointTest('a cancellation wins over an update of the same second, only for its own subscription', async t => {
+  const event = { type: 'customer.subscription.deleted', data: { object: { ...sub, status: 'canceled', customer: 'cus_1' } } };
+  const patch = (await deliver(t, event)).find(r => r.options.method === 'PATCH');
+  assert.equal(new URL(patch.url).searchParams.get('or'),
+    `(updated_at.lt."${row.updated_at}",and(updated_at.eq."${row.updated_at}",stripe_subscription_id.eq.sub_1))`);
+});

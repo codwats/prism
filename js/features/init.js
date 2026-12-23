@@ -161,6 +161,8 @@ function getElements() {
     btnRenamePrism: document.getElementById('btn-rename-prism'),
 
     // Clear-all stale marks confirmation
+    importReplaceDialog: document.getElementById('import-replace-dialog'),
+    importReplaceName: document.getElementById('import-replace-name'),
     clearAllRemovedDialog: document.getElementById('clear-all-removed-dialog'),
     clearAllRemovedCount: document.getElementById('clear-all-removed-count'),
     btnCancelClearAllRemoved: document.getElementById('btn-cancel-clear-all-removed'),
