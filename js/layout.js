@@ -692,13 +692,10 @@ function injectAuthDialog() {
             <label for="signup-email">Email</label>
             <input id="signup-email" name="username" type="email" placeholder="you@example.com" autocomplete="username" required>
           </div>
-          <div class="auth-field wa-stack wa-gap-2xs">
-            <label for="signup-password">Password</label>
-            <input id="signup-password" name="password" type="password" placeholder="Create a password" autocomplete="new-password" required minlength="6">
-          </div>
+          <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);">We'll email you a link. You choose your password after you open it.</p>
           <div id="signup-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
           <div id="signup-success" hidden class="wa-caption-m" style="color: var(--wa-color-success-text);"></div>
-          <wa-button id="btn-signup-submit" type="submit" variant="brand" style="width: 100%;">Create Account</wa-button>
+          <wa-button id="btn-signup-submit" type="submit" variant="brand" style="width: 100%;">Email me a link</wa-button>
         </form>
         <p class="wa-caption-xs" style="color: var(--wa-color-neutral-text-subtle);">By continuing, you agree to our <a href="terms.html">Terms of Service</a> and <a href="privacy.html">Privacy Policy</a>.</p>
         <wa-divider></wa-divider>
@@ -740,6 +737,8 @@ function injectAuthDialog() {
         <p id="recovery-intro" class="wa-body-m" style="color: var(--wa-color-neutral-text-subtle);"></p>
         <p class="wa-body-m">Account: <strong class="landing-email"></strong>. If this account is not yours, close this window.</p>
         <form id="recovery-form" class="wa-stack wa-gap-m">
+          <!-- Not shown: tells a password manager which account the password is for -->
+          <input id="recovery-username" name="username" type="email" autocomplete="username" hidden>
           <div class="auth-field wa-stack wa-gap-2xs">
             <label for="recovery-password">New password</label>
             <input id="recovery-password" name="password" type="password" placeholder="At least 6 characters" autocomplete="new-password" required minlength="6">

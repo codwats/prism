@@ -107,6 +107,7 @@ for (const [type, intro] of [['signup', /confirmed/i], ['invite', /invited/i], [
     const page = await land(t, type, { hash: `access_token=abc&refresh_token=def&type=${type}`, search: '?artist=1' });
     assert.ok(page.shown('recovery'));
     assert.match(page.els['recovery-intro'].textContent, intro);
+    assert.equal(page.els['recovery-username'].value, 'kay@example.invalid', 'a password manager saves it for this account');
     assert.deepEqual(mainSessions, []);
     await page.submit('new-password');
     assert.deepEqual(page.calls, ['hold', 'password new-password']);
@@ -115,11 +116,8 @@ for (const [type, intro] of [['signup', /confirmed/i], ['invite', /invited/i], [
   });
 }
 
-test('the same password again finishes a sign-up but not a reset', async t => {
+test('a password Supabase refuses signs nobody in and shows why', async t => {
   const updateError = Object.assign(new Error('should be different'), { code: 'same_password' });
-  const signup = await land(t, 'same-signup', { hash: 'access_token=abc&refresh_token=def&type=signup', updateError });
-  await signup.submit('first-password');
-  assert.deepEqual(mainSessions, ['abc']);
   const reset = await land(t, 'same-reset', { hash: 'access_token=abc&refresh_token=def&type=recovery', updateError });
   await reset.submit('first-password');
   assert.deepEqual(mainSessions, []);

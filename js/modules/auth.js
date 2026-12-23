@@ -309,14 +309,17 @@ export function ensureAuthReady() {
 }
 
 // Sign up with email/password
-export async function signUp(email, password) {
+// Supabase wants a password here, but nobody has proved they own the address yet:
+// the one that counts is chosen on the page the emailed link opens. This one is
+// never shown or used, and drop_unproven_password clears it.
+export async function signUp(email) {
   await ensureAuthReady();
   const supabase = getSupabase();
   if (!supabase) throw new Error('Supabase not configured');
 
   const { data, error } = await supabase.auth.signUp({
     email,
-    password,
+    password: `Aa1!${crypto.randomUUID()}`,
     options: { emailRedirectTo: window.location.origin }
   });
 
@@ -538,7 +541,7 @@ function showAuthView(viewName) {
       break;
     case 'recovery':
       if (recoveryView) recoveryView.style.display = '';
-      if (dialogTitle) dialogTitle.textContent = 'Set a New Password';
+      if (dialogTitle) dialogTitle.textContent = 'Choose a Password';
       break;
     case 'landing':
       if (landingView) landingView.style.display = '';
@@ -551,10 +554,10 @@ function showAuthView(viewName) {
 }
 
 // What each email link that ends in a new password says. A sign-up is one too:
-// its first password was typed before anyone proved they own the address, so it
-// may be a stranger's, and drop_unproven_password in the schema clears it.
+// a password set before the address was confirmed may be a stranger's, so
+// drop_unproven_password in the schema clears it.
 const PASSWORD_LANDINGS = {
-  signup: 'Your email is confirmed. Set your password to finish.',
+  signup: 'Your email is confirmed. Choose a password to finish.',
   invite: 'You were invited to PRISM. Choose a password so you can sign in again later.',
   recovery: 'You followed a password reset link. Choose a new password to finish.',
 };
@@ -585,6 +588,8 @@ async function askAboutLanding() {
   const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
   setText(intro ? 'recovery-intro' : 'landing-intro', intro || 'You opened a link that signs this browser in to a PRISM account.');
   document.querySelectorAll('.landing-email').forEach((el) => { el.textContent = data.user.email; });
+  const username = document.getElementById('recovery-username');
+  if (username) username.value = data.user.email;
   showAuthView(intro ? 'recovery' : 'landing');
   dialog.setAttribute('open', '');
   // wa-hide, not wa-after-hide: that one waits for an animation, which a
@@ -809,7 +814,6 @@ function setupAuthListeners() {
     signupForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const email = document.getElementById('signup-email')?.value;
-      const password = document.getElementById('signup-password')?.value;
       const submitBtn = document.getElementById('btn-signup-submit');
       const errorEl = document.getElementById('signup-error');
       const successEl = document.getElementById('signup-success');
@@ -819,12 +823,12 @@ function setupAuthListeners() {
         if (errorEl) errorEl.hidden = true;
         if (successEl) successEl.hidden = true;
 
-        await signUp(email, password);
+        await signUp(email);
         logToSupabase('info', 'user_signed_up');
 
         // Show success message
         if (successEl) {
-          successEl.textContent = 'Check your email to confirm your account. The link opens PRISM, where you set your password. No email? You may already have an account, so try logging in or resetting your password.';
+          successEl.textContent = 'Check your email and open the link to choose your password. No email? You may already have an account, so try logging in or resetting your password.';
           successEl.hidden = false;
         }
 
@@ -907,8 +911,7 @@ function setupAuthListeners() {
         if (errorEl) errorEl.hidden = true;
 
         const { error } = await landing.held.auth.updateUser({ password });
-        // At sign-up the same password again is the expected answer.
-        if (error && !(landing.type === 'signup' && error.code === 'same_password')) throw error;
+        if (error) throw error;
         logToSupabase('info', 'password_recovered');
 
         if (successEl) {
