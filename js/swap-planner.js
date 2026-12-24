@@ -30,7 +30,7 @@ let searchVersion = 0;
 // The last search's incoming card and ranking, for the confirm dialog.
 let current = null;
 
-initLayout({ activePage: '' });
+initLayout({ activePage: 'swap' });
 initExtraGate(() => {
   renderQueue();
   // Once per page: eligibility needs the commanders' attributes before any

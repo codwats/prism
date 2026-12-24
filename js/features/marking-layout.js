@@ -1,8 +1,8 @@
 /**
  * Mark sleeves tab layout (#452). Desktop: totals and legend sit in a rail
- * beside the table, Export and Start marking in the toolbar. Phone (the same
- * 768px breakpoint as wa-page): those elements move, as live nodes, into the
- * bottom bar (`data-phone-slot="bar"`) or the "Totals and tools" sheet
+ * beside the table, Export and Start marking in the toolbar. Phone (768px, the
+ * page styles' breakpoint; the nav switches at 1000px): those elements move, as
+ * live nodes, into the bottom bar (`data-phone-slot="bar"`) or the "Totals and tools" sheet
  * (`data-phone-slot="sheet"`, ordered by `data-phone-order`).
  *
  * Moving the nodes, not copying them, keeps one id per control, so every

@@ -16,9 +16,8 @@ test('the calendar is in the sitemap', () => {
   assert.ok(read('sitemap.xml').includes('<loc>https://prismmtg.com/calendar.html</loc>'));
 });
 
-test('the nav lists Calendar after Supplies on every page, active on the calendar', () => {
-  const layout = read('js/layout.js');
-  assert.match(layout, /page: 'tools' },\n\s*\{ href: 'calendar\.html', label: 'Calendar', page: 'calendar' \}/);
+test('the nav lists Calendar on every page, active on the calendar', () => {
+  assert.match(read('js/layout.js'), /calendar: \{ href: 'calendar\.html', label: 'Calendar'/);
   assert.match(read('js/calendar.js'), /initLayout\(\{ activePage: 'calendar'/);
 });
 

@@ -201,7 +201,7 @@ _Avoid_: gift card, voucher, free trial, promo code
 _In code_: `year_codes`, `redeem_year_code()`. A backer's code for a lifetime seat is a **lifetime code** to the reader and a claim code in code; both kinds go in the same box on Profile.
 
 **Extras**:
-The bundled perks a Membership includes beyond sync. Today that is the MPC Stripe Compositor (`mpc-stripes.html`), the Swap Planner with its Swap Queue (`swap-planner.html`) and Compare PRISMs (`compare-prisms.html`, #446). Only Members can use Extras: a free account does not unlock them, and a Lapse takes them away. An Extra is a perk, not the member's data, so "gate adding, never access" does not cover it. Members reach Extras from build.html and the Membership drawer. Non-Members see Extras only as one line of the Membership pitch. Always capitalized. The modest register is deliberate — Extras is not the sell.
+The bundled perks a Membership includes beyond sync. Today that is the MPC Stripe Compositor (`mpc-stripes.html`), the Swap Planner with its Swap Queue (`swap-planner.html`) and Compare PRISMs (`compare-prisms.html`, #446). Only Members can use Extras: a free account does not unlock them, and a Lapse takes them away. An Extra is a perk, not the member's data, so "gate adding, never access" does not cover it. Members reach Extras from the main nav (Swap Planner has its own link, the rest sit under Tools, or More on a phone), from build.html and from the Membership drawer. Nobody else's nav shows them, not even locked. Non-Members see Extras only as one line of the Membership pitch. Always capitalized. The modest register is deliberate — Extras is not the sell.
 _Avoid_: premium features, bonus content, perks (as a proper noun)
 
 **Founder**:
