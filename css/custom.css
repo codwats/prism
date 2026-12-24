@@ -580,7 +580,10 @@
 .stripe-cell-toggle {
   display: block;
   width: 100%;
-  height: auto; /* WA gives native buttons a fixed one; marks can take several rows */
+  /* Web Awesome fixes every native button's height, so extra lines of stripes ran
+     over the next row (#602). As a minimum it still sizes the one-line tap target. */
+  height: auto;
+  min-height: var(--wa-form-control-height);
   padding: var(--wa-space-2xs);
   margin: calc(var(--wa-space-2xs) * -1);
   background: none;
