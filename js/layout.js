@@ -88,8 +88,9 @@ export function initLayout(options = {}) {
   onAuthChange(updateAccountMembership);
   updateNav();
   // A save follows a redeemed code too, so check Membership again, not only the count.
+  // Not without a user: one may still be signing in, and signing out redraws the nav itself.
   // Debounced: a mark toggle saves too, and the count runs processCards
-  window.addEventListener('prism:saved', debounce(updateNav, 300));
+  window.addEventListener('prism:saved', debounce(() => (getCurrentUser() ? updateNav() : updateReuseCount()), 300));
 }
 
 // A failed cloud load stops cloud writes on every page (#563), so say so.
@@ -151,12 +152,12 @@ export async function updateNavForMembership(activePage) {
   // No verdict yet: "no user" doesn't mean signed out. The drawn nav can still count
   if (!canPaintAuthState()) return updateReuseCount();
   const user = getCurrentUser();
-  const answer = user ? await isEntitled() : false;
+  const answerOrGuess = user ? await isEntitled() : false;
   if (user !== getCurrentUser()) return;
   // A failed check says yes too, and that must not outlive the page: remember only the server's answer
   const known = user ? knownEntitlement() : false;
   if (known !== null) rememberMember(known);
-  const entitled = known ?? answer;
+  const entitled = known ?? answerOrGuess;
   renderNav(activePage, entitled);
   const compare = document.getElementById('btn-compare-prisms');
   if (compare) compare.hidden = !entitled;

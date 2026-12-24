@@ -39,13 +39,14 @@ test('the nav remembers only answers the server gave, and asks again after a sav
     setItem: (key, value) => saved.set(key, value),
     removeItem: (key) => saved.delete(key),
   };
-  let answer;
+  let answer, authChanged;
+  let claim = Promise.resolve({ data: null, error: null });
   const session = { user: { id: 'u1', email: 'u1@example.com' } };
   const rows = new Proxy(() => {}, { get: (_, key) => (key === 'then' ? (done) => done({ data: null, error: { message: 'down' } }) : () => rows) });
   window.supabase = { createClient: () => ({
-    auth: { getSession: async () => ({ data: { session } }), onAuthStateChange: () => ({ data: { subscription: {} } }) },
+    auth: { getSession: async () => ({ data: { session } }), onAuthStateChange: (listener) => { authChanged = listener; return { data: { subscription: {} } }; } },
     from: () => rows,
-    rpc: (name) => (name === 'is_entitled' ? Promise.resolve(answer) : { abortSignal: async () => ({ data: null, error: null }) }),
+    rpc: (name) => (name === 'is_entitled' ? Promise.resolve(answer) : { abortSignal: () => claim }),
   }) };
   const { ensureAuthReady, getCurrentUser } = await import('../js/modules/auth.js');
   const { clearEntitlementCache } = await import('../js/modules/billing.js');
@@ -88,6 +89,14 @@ test('the nav remembers only answers the server gave, and asks again after a sav
   listeners['prism:saved']();
   await new Promise((done) => setTimeout(done, 350));
   assert.equal(saved.has('prism_nav_member'), true, 'a save checks Membership again');
+
+  // While a sign-in waits on its claim there is a session but no user yet
+  claim = new Promise(() => {});
+  authChanged('SIGNED_IN', { user: { id: 'u2' } });
+  assert.equal(getCurrentUser(), null);
+  listeners['prism:saved']();
+  await new Promise((done) => setTimeout(done, 350));
+  assert.equal(saved.has('prism_nav_member'), true, 'a save during sign-in is not a sign-out');
 });
 
 test('focus follows its link through a redraw, to the menu or button that now holds it', () => {
