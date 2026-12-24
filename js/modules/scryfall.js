@@ -114,7 +114,7 @@ function flushCards() {
 // retry inside that window fails too (#280). Nothing is retried: the request
 // that hit the 429 fails, and every request until the lockout ends fails
 // without reaching Scryfall. Every request path goes through here.
-const LOCKOUT_MS = 30_000;
+export const LOCKOUT_MS = 30_000;
 let lockedUntil = 0;
 async function scryfallFetch(url, options) {
   // Checked before the gate so a locked-out request doesn't hold a 500 ms
@@ -448,8 +448,13 @@ export async function getCardAttributes(names) {
     // Chunks that answered stay cached even when a later one fails.
     if (uncached.length) saveScryfallCache(cache, ATTRIBUTES_KEY);
   }
-  return new Map(names.map((n) => [n, cache[attributeKey(n)] || null]));
+  return attributesFrom(cache, names);
 }
+
+const attributesFrom = (cache, names) => new Map(names.map((n) => [n, cache[attributeKey(n)] || null]));
+
+// What is already cached, with no request. Here null can also mean "not looked up yet".
+export const cachedCardAttributes = (names) => attributesFrom(loadScryfallCache(ATTRIBUTES_KEY), names);
 
 /**
  * What the surplus search reads (#514) for up to COLLECTION_BATCH_SIZE front-face

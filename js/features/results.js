@@ -10,7 +10,7 @@ import { processCards, formatSlotLabel } from '../modules/processor.js';
 import { normalizeCardName } from '../modules/parser.js';
 import { listedRemovals, openRemovals, removalKey, trackStaleProxyMarks } from '../modules/swap.js';
 import { planSleeveReuse } from '../modules/sleeve-reuse.js';
-import { prefetchCards, getCardAttributes } from '../modules/scryfall.js';
+import { prefetchCards, getCardAttributes, cachedCardAttributes, LOCKOUT_MS } from '../modules/scryfall.js';
 import { savedCopiesByCard, savedDollars, formatUsd } from '../modules/savings.js';
 import { proxyCopies, setProxyCopies } from '../modules/proxies.js';
 import { POOL_MARK, POOL_MARK_TEXT, poolMarkKey } from '../modules/pool-mark.js';
@@ -1207,12 +1207,15 @@ const cardTypes = new Map();
 const typeOfRow = (card) => cardTypes.get(card.displayName || card.name) ?? null;
 
 // One getCardAttributes call feeds both the Type column and "This PRISM saved
-// ≈ $N" (copies saved priced from the same cache). A newer render wins; a
-// Scryfall failure hides the stat rather than showing $0 and leaves types unknown.
+// ≈ $N" (copies saved priced from the same cache). A newer render wins. When a
+// request fails, the types that did arrive show, the amount stays hidden (never
+// a partial or $0 total), and the rest is asked for again after the lockout.
 let attributesRun = 0;
-function updateCardAttributes(prism, processedCards) {
+let attributesRetry;
+function updateCardAttributes(prism, processedCards, isRetry = false) {
   const { statSaved, statSavedWrap } = state.elements;
   const run = ++attributesRun;
+  clearTimeout(attributesRetry);
   const saved = savedCopiesByCard(prism, processedCards);
   if (statSavedWrap) statSavedWrap.hidden = true; // never show the previous amount while this run prices
   // Names already typed (a miss included) are not asked again, so a name
@@ -1221,6 +1224,20 @@ function updateCardAttributes(prism, processedCards) {
     .filter(name => !cardTypes.has(name));
   const names = [...new Set([...saved.keys(), ...untyped])];
   if (names.length === 0) return;
+  // The table never waits for types; it fills in when they land. The
+  // re-render asks only for names still untyped, so it stops.
+  const showTypes = (attributes, answered) => {
+    let changed = false;
+    for (const name of untyped) {
+      const type = mainType(attributes.get(name)?.typeLine);
+      // Only an answered lookup can say Scryfall has no such card.
+      if (!type && !answered) continue;
+      if (type) changed = true;
+      cardTypes.set(name, type);
+    }
+    if (changed) renderResults({ preserveRows: true });
+    return changed;
+  };
   getCardAttributes(names).then((attributes) => {
     if (run !== attributesRun) return;
     if (statSaved && statSavedWrap && saved.size > 0) {
@@ -1228,16 +1245,12 @@ function updateCardAttributes(prism, processedCards) {
       statSaved.textContent = formatUsd(usd);
       statSavedWrap.hidden = usd < 1;
     }
-    let changed = false;
-    for (const name of untyped) {
-      const type = mainType(attributes.get(name)?.typeLine);
-      if (type) changed = true;
-      cardTypes.set(name, type);
-    }
-    // The table never waits for types; it fills in when they land. The
-    // re-render asks only for names still untyped, so it stops.
-    if (changed) renderResults({ preserveRows: true });
+    showTypes(attributes, true);
   }).catch(() => {
-    if (run === attributesRun && statSavedWrap) statSavedWrap.hidden = true;
+    if (run !== attributesRun) return;
+    // A re-render starts a newer run, which schedules its own retry. A retry
+    // that brings nothing new is the last until something else renders.
+    if (showTypes(cachedCardAttributes(untyped), false) || isRetry) return;
+    attributesRetry = setTimeout(() => updateCardAttributes(prism, processedCards, true), LOCKOUT_MS);
   });
 }
