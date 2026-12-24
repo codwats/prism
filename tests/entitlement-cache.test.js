@@ -8,7 +8,7 @@ globalThis.window = {
   location: { hash: '' },
   addEventListener() {},
 };
-const { isEntitled, isEntitlementKnown, clearEntitlementCache } = await import('../js/modules/billing.js');
+const { isEntitled, knownEntitlement, clearEntitlementCache } = await import('../js/modules/billing.js');
 
 const YES = { data: true, error: null };
 const NO = { data: false, error: null };
@@ -27,7 +27,7 @@ test('a check that fails gives the answer an overlapping check got, and a guess 
   const alone = isEntitled();
   calls.shift()(FAILED);
   assert.equal(await alone, true, 'fails open');
-  assert.equal(isEntitlementKnown(), false);
+  assert.equal(knownEntitlement(), null);
 });
 
 test("an answer that lands after an account switch is dropped, and the new account's is used", async () => {
@@ -36,8 +36,8 @@ test("an answer that lands after an account switch is dropped, and the new accou
   clearEntitlementCache(); // the switch
   calls.shift()(NO); // the old account's answer
   await settle();
-  assert.equal(isEntitlementKnown(), false);
+  assert.equal(knownEntitlement(), null);
   calls.shift()(YES);
   assert.equal(await check, true);
-  assert.equal(isEntitlementKnown(), true);
+  assert.equal(knownEntitlement(), true);
 });

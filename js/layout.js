@@ -9,7 +9,7 @@
  */
 
 import { startAuth, getCurrentUser, onAuthChange, canPaintAuthState } from './modules/auth.js';
-import { isEntitled, isEntitlementKnown, isMembershipDrawerAvailable } from './modules/billing.js';
+import { isEntitled, knownEntitlement, isMembershipDrawerAvailable } from './modules/billing.js';
 import { hasStoredSession, loadSupabaseSdk } from './modules/supabase-client.js';
 import {
   getColorScheme,
@@ -151,10 +151,12 @@ export async function updateNavForMembership(activePage) {
   // No verdict yet: "no user" doesn't mean signed out. The drawn nav can still count
   if (!canPaintAuthState()) return updateReuseCount();
   const user = getCurrentUser();
-  const entitled = user ? await isEntitled() : false;
+  const answer = user ? await isEntitled() : false;
   if (user !== getCurrentUser()) return;
-  // A failed check says yes too, and that must not outlive the page
-  if (!user || isEntitlementKnown()) rememberMember(entitled);
+  // A failed check says yes too, and that must not outlive the page: remember only the server's answer
+  const known = user ? knownEntitlement() : false;
+  if (known !== null) rememberMember(known);
+  const entitled = known ?? answer;
   renderNav(activePage, entitled);
   const compare = document.getElementById('btn-compare-prisms');
   if (compare) compare.hidden = !entitled;

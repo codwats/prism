@@ -61,6 +61,20 @@ test('the nav remembers only answers the server gave, and asks again after a sav
     assert.equal(saved.has('prism_nav_member'), remembered, `after ${JSON.stringify(next)}`);
   }
 
+  // This check fails, and another check's real "no" lands before the nav reads the result
+  const { isEntitled } = await import('../js/modules/billing.js');
+  clearEntitlementCache();
+  let fail;
+  answer = new Promise((done) => { fail = done; });
+  const nav = updateNavForMembership('');
+  let deny;
+  answer = new Promise((done) => { deny = done; });
+  const other = isEntitled();
+  fail(FAILED);
+  deny({ data: false, error: null });
+  await Promise.all([nav, other]);
+  assert.equal(saved.has('prism_nav_member'), false, 'a guess is not remembered as the other answer');
+
   // A redeemed code clears the cached answer and syncs, and the sync saves (profile.js)
   const listeners = {};
   window.addEventListener = (type, listener) => { listeners[type] = listener; };
