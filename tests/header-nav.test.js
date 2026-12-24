@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 // layout.js reads matchMedia at import
 globalThis.window ??= { matchMedia: () => ({ addEventListener() {} }), addEventListener() {}, location: { hash: '' } };
 globalThis.document ??= { addEventListener() {}, getElementById: () => null, querySelector: () => null };
-const { navHtml, navFocusTarget, updateNavExtras } = await import('../js/layout.js');
+const { initLayout, navHtml, navFocusTarget, updateNavForMembership } = await import('../js/layout.js');
 
 const hrefs = (html) => [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
 const FREE = ['build', 'surplus', 'calendar', 'gallery', 'guide', 'tools'].map((p) => `${p}.html`);
@@ -32,7 +32,7 @@ test('the current page is marked, and so is the menu or More button that holds i
   assert.doesNotMatch(Object.values(navHtml('profile', true)).join(''), /aria-current|has-current/);
 });
 
-test('a Membership check that fails is not remembered as an answer', async () => {
+test('the nav remembers only answers the server gave, and asks again after a save', async () => {
   const saved = new Map([['sb-clqxysoimlsjfmnjbxsa-auth-token', '{}']]);
   globalThis.localStorage = {
     getItem: (key) => saved.get(key) ?? null,
@@ -57,9 +57,23 @@ test('a Membership check that fails is not remembered as an answer', async () =>
   for (const [next, remembered] of steps) {
     answer = next;
     clearEntitlementCache();
-    await updateNavExtras('');
+    await updateNavForMembership('');
     assert.equal(saved.has('prism_nav_member'), remembered, `after ${JSON.stringify(next)}`);
   }
+
+  // A redeemed code clears the cached answer and syncs, and the sync saves (profile.js)
+  const listeners = {};
+  window.addEventListener = (type, listener) => { listeners[type] = listener; };
+  const el = new Proxy(() => el, { get: (_, key) => (key === Symbol.iterator ? [][Symbol.iterator].bind([]) : el), set: () => true });
+  Object.assign(document, { head: el, body: el, documentElement: el, createElement: () => el, querySelectorAll: () => [] });
+  initLayout({ activePage: 'profile' });
+  await new Promise((done) => setTimeout(done, 10));
+  assert.equal(saved.has('prism_nav_member'), false);
+  answer = { data: true, error: null };
+  clearEntitlementCache();
+  listeners['prism:saved']();
+  await new Promise((done) => setTimeout(done, 350));
+  assert.equal(saved.has('prism_nav_member'), true, 'a save checks Membership again');
 });
 
 test('focus follows its link through a redraw, to the menu or button that now holds it', () => {

@@ -496,7 +496,7 @@ Only functional transitions: color, border-color, box-shadow, and the 1.1 scale 
 
 ## 8. Responsive Behavior
 
-- **Breakpoints:** `640px` (small), `768px` (tablet), `1024px` (desktop), `1280px` (wide).
+- **Breakpoints:** `640px` (small), `768px` (tablet), `1000px` (the nav: header links from here up, tab bar below), `1024px` (desktop), `1280px` (wide).
 - **Mobile-first.** The tool must be usable at the table, one-handed, mid-game.
 - **Touch targets:** minimum 44×44px. Small swatches and stripe indicators get an invisible padded hit area; do not shrink the visual block to fit.
 - **Collapsing strategy:**

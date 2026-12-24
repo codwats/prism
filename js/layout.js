@@ -83,13 +83,13 @@ export function initLayout(options = {}) {
   // Before startAuth, so the session-restore load can't fail unheard
   initCloudLoadNotice();
   startAuth();
-  const updateNav = () => updateNavExtras(activePage);
+  const updateNav = () => updateNavForMembership(activePage);
   onAuthChange(updateNav);
   onAuthChange(updateAccountMembership);
   updateNav();
-  updateReuseCount();
+  // A save follows a redeemed code too, so check Membership again, not only the count.
   // Debounced: a mark toggle saves too, and the count runs processCards
-  window.addEventListener('prism:saved', debounce(updateReuseCount, 300));
+  window.addEventListener('prism:saved', debounce(updateNav, 300));
 }
 
 // A failed cloud load stops cloud writes on every page (#563), so say so.
@@ -143,11 +143,13 @@ function rememberMember(member) {
   } catch { /* storage blocked: the nav waits for the check on every load */ }
 }
 
-// Extras follow entitlement, not the enforcement flag: with the flag off every
-// signed-in account is a Member.
-export async function updateNavExtras(activePage) {
-  // No verdict yet: "no user" doesn't mean signed out
-  if (!canPaintAuthState()) return;
+// Bring everything that differs for Members in line with the Membership check:
+// which nav is drawn, the hint for the next page, Compare PRISMs in build.html's
+// menu, and the reuse count. It follows entitlement, not the enforcement flag:
+// with the flag off every signed-in account is a Member.
+export async function updateNavForMembership(activePage) {
+  // No verdict yet: "no user" doesn't mean signed out. The drawn nav can still count
+  if (!canPaintAuthState()) return updateReuseCount();
   const user = getCurrentUser();
   const entitled = user ? await isEntitled() : false;
   if (user !== getCurrentUser()) return;
@@ -181,10 +183,10 @@ async function updateReuseCount() {
  * blocked CDN that includes each page's primary CTA.
  *
  * Delegated from `document` rather than bound per element, so it also covers
- * the header CTA and nav buttons injected below, and anything a page adds
- * later. It bails as soon as `wa-button` is defined: `customElements.define`
- * upgrades every matching element already in the document synchronously, so a
- * resolved constructor means WA owns the click and nothing should navigate twice.
+ * anything a page adds later. It bails as soon as `wa-button` is defined:
+ * `customElements.define` upgrades every matching element already in the
+ * document synchronously, so a resolved constructor means WA owns the click and
+ * nothing should navigate twice.
  */
 function initButtonHrefFallback() {
   if (document.__prismHrefFallback) return;
