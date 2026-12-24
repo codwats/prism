@@ -580,6 +580,7 @@
 .stripe-cell-toggle {
   display: block;
   width: 100%;
+  height: auto; /* WA gives native buttons a fixed one; marks can take several rows */
   padding: var(--wa-space-2xs);
   margin: calc(var(--wa-space-2xs) * -1);
   background: none;
