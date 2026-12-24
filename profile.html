@@ -62,7 +62,7 @@
     <link rel="stylesheet" href="css/custom.css" />
   </head>
   <body>
-    <wa-page mobile-breakpoint="768">
+    <wa-page mobile-breakpoint="1000">
       <main style="max-width: 800px; margin: 0 auto; padding: var(--wa-space-xl);">
         <!-- Loading State (replaced by handleAuthChange once auth resolves) -->
         <div id="profile-loading" class="wa-stack wa-gap-l" style="padding-block: var(--wa-space-xl);">
@@ -348,7 +348,7 @@
 
     <script type="module">
       import { initLayout } from './js/layout.js';
-      initLayout({ activePage: 'profile', headerCta: { href: 'build.html', label: 'Build PRISM', icon: 'wand-magic-sparkles' } });
+      initLayout({ activePage: 'profile' });
     </script>
     <script type="module" src="js/profile.js"></script>
   </body>

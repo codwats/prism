@@ -11,6 +11,7 @@ import { getSupabase, postSignedIn, SUPABASE_URL, SUPABASE_ANON_KEY } from './su
 
 let enforcementCache = null;
 let entitlementCache = null;
+let entitlementClears = 0;
 
 /**
  * Whether the app should enforce payment at all. Reads the app_config
@@ -88,27 +89,35 @@ export async function getSubscription() {
  */
 export async function isEntitled() {
   if (entitlementCache !== null) return entitlementCache;
+  const asked = entitlementClears;
   try {
     const client = getSupabase();
     if (!client) return true;
     const { data, error } = await client.rpc('is_entitled');
-    if (error) return true;
+    // Cleared while this was in flight: the answer may be another account's, so ask again.
+    if (asked !== entitlementClears) return isEntitled();
+    // An overlapping check may have a real answer.
+    if (error) return entitlementCache ?? true;
     // `!== false` and not `=== true`: an RPC that resolves with null/undefined
     // and no error is an absent answer, not a "no". Reading it as a "no" would
     // fail closed — and now that a "no" pauses cloud writes (#212), closed
     // means a silent write freeze for an entitled member.
     entitlementCache = data !== false;
   } catch {
-    return true;
+    return entitlementCache ?? true;
   }
   return entitlementCache;
 }
+
+/** The server's own yes or no, or null while there is none. isEntitled() also says yes when a check fails. */
+export const knownEntitlement = () => entitlementCache;
 
 /**
  * Entitlement is per-user, so a sign-in or sign-out inside one page would
  * otherwise serve the previous user's answer. Called from notifyAuthChange().
  */
 export function clearEntitlementCache() {
+  entitlementClears++;
   entitlementCache = null;
 }
 

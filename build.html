@@ -62,7 +62,7 @@
     <link rel="stylesheet" href="css/custom.css" />
   </head>
   <body>
-    <wa-page mobile-breakpoint="768">
+    <wa-page mobile-breakpoint="1000">
       <main class="wa-stack wa-gap-xl build-main">
         <!-- PRISM name: the page title and the PRISM menu trigger. Rename swaps
              the menu for #prism-name in place (startRename in features/events.js). -->
@@ -131,7 +131,7 @@
                     <wa-icon slot="icon" name="file-import"></wa-icon>
                     Import backup (.json)
                   </wa-dropdown-item>
-                  <!-- Members-only Extra (#446): unhidden by updateNavExtras in layout.js -->
+                  <!-- Members-only Extra (#446): unhidden by updateNavForMembership in layout.js -->
                   <wa-dropdown-item id="btn-compare-prisms" hidden>
                     <wa-icon slot="icon" name="code-compare"></wa-icon>
                     Compare PRISMs…
@@ -869,10 +869,7 @@
 
     <script type="module">
       import { initLayout } from './js/layout.js';
-      // No headerCta: "New PRISM" lives in the PRISM menu beside the
-      // switcher, so a mis-click in the primary-action slot can no longer
-      // swap the PRISM out from under the user.
-      initLayout({ activePage: 'build', headerCta: null });
+      initLayout({ activePage: 'build' });
     </script>
     <script type="module" src="js/app.js"></script>
     <script>

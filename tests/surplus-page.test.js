@@ -9,7 +9,7 @@ test('the surplus list is a free, indexable page in the nav', () => {
 	assert.ok(html.includes('<link rel="canonical" href="https://prismmtg.com/surplus.html" />'));
 	assert.ok(html.includes('<meta property="og:url" content="https://prismmtg.com/surplus.html" />'));
 	assert.ok(read('sitemap.xml').includes('<loc>https://prismmtg.com/surplus.html</loc>'));
-	assert.ok(read('js/layout.js').includes("{ href: 'surplus.html', label: 'Surplus list', page: 'surplus' }"));
+	assert.ok(read('js/layout.js').includes("surplus: { href: 'surplus.html', label: 'Surplus list'"));
 	assert.ok(!html.includes('data-extra-'), 'no Extras gate');
 });
 

@@ -134,7 +134,7 @@
     </style>
   </head>
   <body>
-    <wa-page mobile-breakpoint="768">
+    <wa-page mobile-breakpoint="1000">
       <nav slot="subheader" id="step-bar" aria-label="Guide steps">
         <a href="#read-a-sleeve" data-step="read-a-sleeve" class="step-chip"><wa-tag variant="neutral" appearance="outlined" size="s" pill>1. Read a sleeve</wa-tag></a>
         <a href="#pool-and-core" data-step="pool-and-core" class="step-chip"><wa-tag variant="neutral" appearance="outlined" size="s" pill>2. Pool or Core</wa-tag></a>
@@ -327,7 +327,7 @@
 
     <script type="module">
       import { initLayout } from './js/layout.js';
-      initLayout({ activePage: 'guide', headerCta: { href: 'build.html', label: 'Build PRISM', icon: 'wand-magic-sparkles' } });
+      initLayout({ activePage: 'guide' });
     </script>
     <script>
       // Scroll spy: highlight the section chip for the section in view

@@ -62,7 +62,7 @@
     <link rel="stylesheet" href="css/custom.css" />
   </head>
   <body>
-    <wa-page mobile-breakpoint="768">
+    <wa-page mobile-breakpoint="1000">
       <main style="max-width: 900px; margin: 0 auto;">
         <div class="wa-stack wa-gap-l">
           <h1 class="wa-heading-2xl">PRISM Stats</h1>
@@ -126,7 +126,7 @@
     <script type="module">
       import { initLayout } from './js/layout.js';
       import { loadStats } from './js/stats.js';
-      initLayout({ activePage: 'stats', headerCta: { href: 'build.html', label: 'Build PRISM', icon: 'wand-magic-sparkles' } });
+      initLayout({ activePage: 'stats' });
       loadStats();
     </script>
   </body>

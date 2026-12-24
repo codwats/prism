@@ -42,7 +42,12 @@ New domain facts go in the matching `docs/agents/*.md`, not here.
 
 ### Layout Injection
 
-`js/layout.js` exports `initLayout({ activePage, headerCta })`. Every page calls it to inject nav, header (with CTA), footer, auth dialog. Pages hold only `<main>`. Nav uses `<wa-page mobile-breakpoint="768">`: desktop sidebar / mobile hamburger.
+`js/layout.js` exports `initLayout({ activePage })`. Every page calls it to inject header (with nav), phone tab bar, footer, auth dialog. Pages hold only `<main>`.
+
+- `<wa-page mobile-breakpoint="1000">` on every page picks the nav (#605): header links and menus from 1000px, a fixed bottom tab bar plus **More** drawer (`#nav-more`) below. No sidebar, no `slot="navigation"`. Page content still switches at 768px, so 769–999px is desktop content with the tab bar.
+- Pages live in `NAV_PAGES`; `VISITOR_NAV` and `MEMBER_NAV` place them. A new Extra goes in **Tools**, a new public page in **Explore**. `activePage` is the `NAV_PAGES` key.
+- `updateNavForMembership` redraws the nav when the Membership check disagrees with what is drawn. `prism_nav_member` (localStorage) remembers the last answer so a Member's links don't move on load; it is only a drawing hint, never read as entitlement.
+- Anything sticky or fixed at the bottom clears the bar with `var(--tab-bar-height)` under `wa-page[view='mobile']`.
 
 ### Circular imports
 
@@ -97,7 +102,7 @@ npx http-server -p 3456
 npm run lint && npm test && npm run test:sql
 ```
 
-Preview viewport 1280px+ for desktop layout (sidebar nav); below 768px = mobile.
+Preview viewport 1280px+ for desktop layout (header nav); below 1000px = tab bar, 768px and below = phone content.
 
 ## Conventions
 

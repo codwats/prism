@@ -41,7 +41,7 @@
     <link rel="stylesheet" href="css/custom.css" />
   </head>
   <body>
-    <wa-page mobile-breakpoint="768">
+    <wa-page mobile-breakpoint="1000">
       <main style="max-width: 1000px; margin: 0 auto; padding: var(--wa-space-xl);">
         <div class="wa-stack wa-gap-xl">
           <!-- Intro -->
@@ -225,7 +225,7 @@
       import { initLayout } from './js/layout.js';
       import { initMpcStripes } from './js/features/mpc-stripes.js';
       import { initExtraGate } from './js/modules/membership.js';
-      initLayout({ activePage: '', headerCta: { href: 'build.html', label: 'Build PRISM', icon: 'wand-magic-sparkles' } });
+      initLayout({ activePage: 'mpc' });
       initMpcStripes();
       initExtraGate();
     </script>

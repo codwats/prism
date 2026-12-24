@@ -8,8 +8,8 @@
  *   initLayout({ activePage: 'build', title: 'Build Your PRISM' });
  */
 
-import { startAuth, getCurrentUser, onAuthChange } from './modules/auth.js';
-import { isEntitled, isMembershipDrawerAvailable } from './modules/billing.js';
+import { startAuth, getCurrentUser, onAuthChange, canPaintAuthState } from './modules/auth.js';
+import { isEntitled, knownEntitlement, isMembershipDrawerAvailable } from './modules/billing.js';
 import { hasStoredSession, loadSupabaseSdk } from './modules/supabase-client.js';
 import {
   getColorScheme,
@@ -33,36 +33,36 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
   if (getColorScheme() === 'auto') applyColorScheme('auto');
 });
 
-// Navigation links
-const NAV_LINKS = [
-  { href: 'index.html', label: 'Home', page: 'home' },
-  { href: 'build.html', label: 'My PRISM', page: 'build' },
-  { href: 'surplus.html', label: 'Surplus list', page: 'surplus' },
-  { href: 'guide.html', label: 'Guide', page: 'guide' },
-  { href: 'tools.html', label: 'Supplies', page: 'tools' },
-  { href: 'calendar.html', label: 'Calendar', page: 'calendar' },
-  { href: 'gallery.html', label: 'Gallery', page: 'gallery' },
+// Every page in the nav, keyed by the activePage its own page passes
+const NAV_PAGES = {
+  build: { href: 'build.html', label: 'My PRISM', icon: 'layer-group' },
+  swap: { href: 'swap-planner.html', label: 'Swap Planner', icon: 'right-left' },
+  surplus: { href: 'surplus.html', label: 'Surplus list', icon: 'box-open' },
+  compare: { href: 'compare-prisms.html', label: 'Compare PRISMs', icon: 'code-compare' },
+  mpc: { href: 'mpc-stripes.html', label: 'MPC Stripes', icon: 'print' },
+  calendar: { href: 'calendar.html', label: 'Calendar', icon: 'calendar' },
+  gallery: { href: 'gallery.html', label: 'Gallery', icon: 'image' },
+  guide: { href: 'guide.html', label: 'Guide', icon: 'book-open' },
+  tools: { href: 'tools.html', label: 'Supplies', icon: 'paintbrush' },
+};
+
+const NAV_GROUPS = [
+  { title: 'Explore', pages: ['calendar', 'gallery'] },
+  { title: 'Getting started', pages: ['guide', 'tools'] },
 ];
 
-// Members-only (ADR 0003): the group ships hidden and only entitlement unhides it
-const EXTRAS_LINKS = [
-  { href: 'swap-planner.html', label: 'Swap Planner', icon: 'right-left' },
-  { href: 'mpc-stripes.html', label: 'MPC Stripes', icon: 'wand-magic-sparkles' },
-  { href: 'compare-prisms.html', label: 'Compare PRISMs', icon: 'code-compare' },
-];
+// Extras are Members-only (ADR 0003): nobody else's nav contains them
+const VISITOR_NAV = { links: ['build', 'surplus'], tabs: ['build', 'surplus', 'guide'], groups: NAV_GROUPS };
+const MEMBER_NAV = {
+  links: ['build', 'swap'],
+  tabs: ['build', 'swap', 'surplus'],
+  groups: [{ title: 'Tools', pages: ['surplus', 'compare', 'mpc'] }, ...NAV_GROUPS],
+};
 
 /**
  * Initialize shared layout components.
  * @param {Object} options
- * @param {string} options.activePage - Which nav link to highlight ('home'|'guide'|'tools'|'calendar'|'build'|'surplus'|'profile'|'privacy'|'terms')
- * @param {Object|null} [options.headerCta] - Header CTA button config. Pass
- *   null to render no CTA; omit for the default "Build PRISM" link.
- * @param {string} [options.headerCta.id] - Button id (e.g. 'btn-new-prism')
- * @param {string} [options.headerCta.label] - Button label text
- * @param {string} [options.headerCta.href] - Link destination (omit for button-only)
- * @param {string} [options.headerCta.icon] - Icon name (default: 'plus' for id btn-new-prism, 'wand-magic-sparkles' otherwise)
- * @param {string} [options.headerCta.variant] - Button variant (default: 'brand')
- * @param {string} [options.headerCta.appearance] - Button appearance (default: undefined)
+ * @param {string} options.activePage - Which nav link to highlight (a NAV_PAGES key; any other value marks none)
  */
 export function initLayout(options = {}) {
   const { activePage = '' } = options;
@@ -70,8 +70,9 @@ export function initLayout(options = {}) {
   initGlobalErrorReporting();
   initButtonHrefFallback();
   injectHeadResources();
-  injectNav(activePage);
-  injectHeader(options.headerCta);
+  injectHeader();
+  injectTabBar();
+  renderNav(activePage, isRememberedMember());
   injectFooter();
   injectAuthDialog();
   injectSettingsDrawer();
@@ -82,11 +83,14 @@ export function initLayout(options = {}) {
   // Before startAuth, so the session-restore load can't fail unheard
   initCloudLoadNotice();
   startAuth();
-  onAuthChange(updateNavExtras);
+  const updateNav = () => updateNavForMembership(activePage);
+  onAuthChange(updateNav);
   onAuthChange(updateAccountMembership);
-  updateNavExtras();
+  updateNav();
+  // A save follows a redeemed code too, so check Membership again, not only the count.
+  // Not without a user: one may still be signing in, and signing out redraws the nav itself.
   // Debounced: a mark toggle saves too, and the count runs processCards
-  window.addEventListener('prism:saved', debounce(updateNavExtras, 300));
+  window.addEventListener('prism:saved', debounce(() => (getCurrentUser() ? updateNav() : updateReuseCount()), 300));
 }
 
 // A failed cloud load stops cloud writes on every page (#563), so say so.
@@ -121,31 +125,59 @@ export function renderCloudLoadNotice() {
   document.querySelector('main')?.prepend(notice);
 }
 
-// Extras follow entitlement, not the enforcement flag: with the flag off every
-// signed-in account is a Member. Hidden again first, so a sign-out never shows them.
-async function updateNavExtras() {
-  const group = document.getElementById('nav-extras');
-  if (!group) return;
+// Whether the last Membership check on this device found a Member. It only picks
+// which nav to draw while the real check runs, so links don't move under a Member.
+const NAV_MEMBER_KEY = 'prism_nav_member';
+
+function isRememberedMember() {
+  try {
+    return hasStoredSession() && localStorage.getItem(NAV_MEMBER_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function rememberMember(member) {
+  try {
+    if (member) localStorage.setItem(NAV_MEMBER_KEY, '1');
+    else localStorage.removeItem(NAV_MEMBER_KEY);
+  } catch { /* storage blocked: the nav waits for the check on every load */ }
+}
+
+// Bring everything that differs for Members in line with the Membership check:
+// which nav is drawn, the hint for the next page, Compare PRISMs in build.html's
+// menu, and the reuse count. It follows entitlement, not the enforcement flag:
+// with the flag off every signed-in account is a Member.
+export async function updateNavForMembership(activePage) {
+  // No verdict yet: "no user" doesn't mean signed out. The drawn nav can still count
+  if (!canPaintAuthState()) return updateReuseCount();
   const user = getCurrentUser();
-  const entitled = user ? await isEntitled() : false;
+  const answerOrGuess = user ? await isEntitled() : false;
   if (user !== getCurrentUser()) return;
-  group.hidden = !entitled;
+  // A failed check says yes too, and that must not outlive the page: remember only the server's answer
+  const known = user ? knownEntitlement() : false;
+  if (known !== null) rememberMember(known);
+  const entitled = known ?? answerOrGuess;
+  renderNav(activePage, entitled);
   const compare = document.getElementById('btn-compare-prisms');
   if (compare) compare.hidden = !entitled;
-  if (!entitled) return;
+  updateReuseCount();
+}
 
-  const badge = document.getElementById('nav-extras-reuse');
+// The Swap Planner count, in the header and in the tab bar
+async function updateReuseCount() {
+  if (!document.querySelector('.nav-reuse')) return;
   const prism = getCurrentPrism();
-  if (!badge) return;
-  if (!prism?.decks?.length) {
-    badge.hidden = true;
-    return;
+  let reuse = 0;
+  if (prism?.decks?.length) {
+    const { planSleeveReuse } = await import('./modules/sleeve-reuse.js');
+    reuse = planSleeveReuse(prism).matches.length;
   }
-  const { planSleeveReuse } = await import('./modules/sleeve-reuse.js');
-  const reuse = planSleeveReuse(prism).matches.length;
-  badge.textContent = reuse;
-  badge.hidden = !reuse;
-  badge.setAttribute('aria-label', `${reuse} ${reuse === 1 ? 'sleeve' : 'sleeves'} to reuse`);
+  document.querySelectorAll('.nav-reuse').forEach((badge) => {
+    badge.textContent = reuse;
+    badge.hidden = !reuse;
+    badge.setAttribute('aria-label', `${reuse} ${reuse === 1 ? 'sleeve' : 'sleeves'} to reuse`);
+  });
 }
 
 /**
@@ -154,10 +186,10 @@ async function updateNavExtras() {
  * blocked CDN that includes each page's primary CTA.
  *
  * Delegated from `document` rather than bound per element, so it also covers
- * the header CTA and nav buttons injected below, and anything a page adds
- * later. It bails as soon as `wa-button` is defined: `customElements.define`
- * upgrades every matching element already in the document synchronously, so a
- * resolved constructor means WA owns the click and nothing should navigate twice.
+ * anything a page adds later. It bails as soon as `wa-button` is defined:
+ * `customElements.define` upgrades every matching element already in the
+ * document synchronously, so a resolved constructor means WA owns the click and
+ * nothing should navigate twice.
  */
 function initButtonHrefFallback() {
   if (document.__prismHrefFallback) return;
@@ -426,54 +458,108 @@ function injectHeadResources() {
 }
 
 // ============================================================
-// Navigation (mobile drawer)
+// Navigation: header links on desktop, tab bar and More drawer on phones
 // ============================================================
 
-function injectNav(activePage) {
-  const waPage = document.querySelector('wa-page');
-  if (!waPage) return;
+/** The nav's three pieces as HTML, for a Member or for anyone else. */
+export function navHtml(activePage, member) {
+  const { links, tabs, groups } = member ? MEMBER_NAV : VISITOR_NAV;
+  const current = (page) => (page === activePage ? ' aria-current="page"' : '');
+  const icon = (page, slot = '') => `<wa-icon${slot} name="${NAV_PAGES[page].icon}"></wa-icon>`;
+  const count = (page) => (page === 'swap' ? '<wa-badge class="nav-reuse" variant="brand" pill hidden></wa-badge>' : '');
+  const link = (page, withIcon) =>
+    `<a href="${NAV_PAGES[page].href}" class="nav-link"${current(page)}>${withIcon ? icon(page) : ''}<span>${NAV_PAGES[page].label}</span>${count(page)}</a>`;
 
-  // Don't inject if nav already exists
-  if (waPage.querySelector('nav[slot="navigation"]')) return;
+  const menu = ({ title, pages }) => {
+    const here = pages.includes(activePage);
+    return `<wa-dropdown>
+      <wa-button slot="trigger" appearance="plain" variant="neutral" with-caret${here ? ' class="has-current"' : ''}>${title}${here ? '<span class="visually-hidden">, current section</span>' : ''}</wa-button>
+      ${pages.map(page => `<wa-dropdown-item href="${NAV_PAGES[page].href}"${current(page)}>${icon(page, ' slot="icon"')}${NAV_PAGES[page].label}</wa-dropdown-item>`).join('')}
+    </wa-dropdown>`;
+  };
 
-  const nav = document.createElement('nav');
-  nav.slot = 'navigation';
-  nav.className = 'wa-stack wa-gap-m';
-  nav.style.cssText = 'padding: var(--wa-space-l);';
+  const rest = groups
+    .map(({ title, pages }) => ({ title, pages: pages.filter(page => !tabs.includes(page)) }))
+    .filter(({ pages }) => pages.length);
+  const inMore = rest.some(({ pages }) => pages.includes(activePage));
 
-  // Build nav links
-  const linksHtml = NAV_LINKS.map(link => {
-    const isActive = link.page === activePage;
-    const activeAttrs = isActive ? ' class="wa-body-m nav-link-active" aria-current="page"' : '';
-    return `<a href="${link.href}"${activeAttrs} style="text-decoration: none; color: inherit;">${link.label}</a>`;
-  }).join('\n          ');
+  return {
+    header: links.map(page => link(page)).join('') + groups.map(menu).join(''),
+    tabs: `${tabs.map(page => `<a href="${NAV_PAGES[page].href}" class="tab-bar-item"${current(page)}><span class="tab-bar-icon">${icon(page)}${count(page)}</span><span>${NAV_PAGES[page].label}</span></a>`).join('')}
+      <button type="button" id="btn-nav-more" class="tab-bar-item" aria-haspopup="dialog"${inMore ? ' aria-current="true"' : ''}><span class="tab-bar-icon"><wa-icon name="ellipsis"></wa-icon></span><span>More</span></button>`,
+    more: `<div class="wa-stack wa-gap-l">${rest.map(({ title, pages }) => `<section class="wa-stack wa-gap-2xs">
+        <h2 class="wa-heading-s">${title}</h2>
+        ${pages.map(page => link(page, true)).join('')}
+      </section>`).join('')}</div>`,
+  };
+}
 
-  const extrasHtml = EXTRAS_LINKS.map(link => {
-    const current = location.pathname.endsWith(`/${link.href}`) ? ' aria-current="page"' : '';
-    const count = link.href === 'swap-planner.html' ? '<wa-badge id="nav-extras-reuse" variant="brand" pill hidden></wa-badge>' : '';
-    return `<a href="${link.href}" class="nav-extra"${current}><wa-icon name="${link.icon}"></wa-icon>${link.label}${count}</a>`;
-  }).join('\n            ');
+function injectTabBar() {
+  if (document.getElementById('tab-bar')) return;
 
-  nav.innerHTML = `
-        <div class="wa-stack wa-gap-xl">
-          <div class="wa-stack wa-gap-m">
-            ${linksHtml}
-          </div>
-          <section id="nav-extras" class="wa-stack wa-gap-s" aria-labelledby="nav-extras-heading" hidden>
-            <h2 id="nav-extras-heading" class="nav-extras-heading">Extras</h2>
-            ${extrasHtml}
-          </section>
-        </div>`;
+  const bar = document.createElement('nav');
+  bar.id = 'tab-bar';
+  bar.className = 'tab-bar';
+  bar.setAttribute('aria-label', 'Main');
 
-  // Insert nav as first child of wa-page (before header and main)
-  waPage.insertBefore(nav, waPage.firstChild);
+  const more = document.createElement('wa-drawer');
+  more.id = 'nav-more';
+  more.setAttribute('label', 'More');
+  more.setAttribute('placement', 'bottom');
+  more.setAttribute('light-dismiss', '');
+
+  document.body.appendChild(bar);
+  document.body.appendChild(more);
+}
+
+/** What takes focus when a redraw replaces `old`: the same link, or the menu or button now holding it. */
+export function navFocusTarget(area, old) {
+  const href = old.getAttribute('href');
+  const same = href
+    ? area.querySelector(`[href="${href}"]`)
+    : [...area.querySelectorAll('wa-button')].find(button => button.textContent === old.textContent);
+  return same?.closest('wa-dropdown')?.querySelector('wa-button') || same
+    || area.querySelector('#btn-nav-more') || area.querySelector('a');
+}
+
+let navDrawnFor = null; // true: the Member nav, false: everyone else's
+
+function renderNav(activePage, member) {
+  const header = document.getElementById('header-nav');
+  const bar = document.getElementById('tab-bar');
+  const more = document.getElementById('nav-more');
+  if (!header || !bar || !more || navDrawnFor === member) return;
+  const focused = navDrawnFor === null ? null : document.activeElement;
+  const area = focused && [header, bar, more].find(el => el.contains(focused));
+  const oldButton = document.getElementById('btn-nav-more');
+  navDrawnFor = member;
+
+  const html = navHtml(activePage, member);
+  header.innerHTML = html.header;
+  bar.innerHTML = html.tabs;
+  more.innerHTML = html.more;
+
+  const button = document.getElementById('btn-nav-more');
+  if (oldButton) {
+    // An open drawer returns focus to the button that opened it, so keep that one
+    if (button.hasAttribute('aria-current')) oldButton.setAttribute('aria-current', 'true');
+    else oldButton.removeAttribute('aria-current');
+    button.replaceWith(oldButton);
+  } else {
+    button.addEventListener('click', () => more.setAttribute('open', ''));
+  }
+
+  if (!area) return;
+  const target = navFocusTarget(area, focused);
+  // A new wa-button can't take focus until it has rendered
+  Promise.resolve(target?.updateComplete).then(() => target?.focus());
 }
 
 // ============================================================
 // Header
 // ============================================================
 
-function injectHeader(ctaConfig) {
+function injectHeader() {
   const waPage = document.querySelector('wa-page');
   if (!waPage) return;
 
@@ -484,27 +570,8 @@ function injectHeader(ctaConfig) {
   header.slot = 'header';
   header.className = 'wa-split';
 
-  // Pass `headerCta: null` to ship a header with no CTA at all. build.html does
-  // this: its only header action used to be "New PRISM", and a mis-click in the
-  // primary-action slot swapped the whole PRISM out. That action now lives in
-  // the ... overflow menu next to the PRISM switcher.
-  const suppressCta = ctaConfig === null;
-
-  // Default CTA: link to build.html with brand variant
-  const cta = ctaConfig || { href: 'build.html', label: 'Build PRISM', icon: 'wand-magic-sparkles' };
-  const ctaId = cta.id ? ` id="${cta.id}"` : '';
-  const ctaHref = cta.href ? ` href="${cta.href}"` : '';
-  const ctaVariant = cta.variant || (cta.id === 'btn-new-prism' ? 'neutral' : 'brand');
-  const ctaAppearance = cta.appearance || (cta.id === 'btn-new-prism' ? 'outlined' : '');
-  const ctaAppearanceAttr = ctaAppearance ? ` appearance="${ctaAppearance}"` : '';
-  const ctaIcon = cta.icon || (cta.id === 'btn-new-prism' ? 'plus' : 'wand-magic-sparkles');
-  const ctaLabel = cta.label || 'Build PRISM';
-
   header.innerHTML = `
         <div class="wa-cluster wa-gap-m wa-align-items-center">
-          <wa-button data-toggle-nav appearance="plain" variant="neutral" size="s" aria-label="Menu">
-            <wa-icon name="bars"></wa-icon>
-          </wa-button>
           <a href="index.html" class="header-home wa-cluster wa-gap-xs wa-align-items-center" style="text-decoration: none; color: inherit;">
             <img src="./assets/Prism-Small-Icon-Invert.svg" alt="Prism Logo" style="height:1.5em;" class="wa-border-radius-square theme-logo-dark">
             <img src="./assets/Prism-Icon-Main.svg" alt="Prism Logo" style="height:1.5em;" class="wa-border-radius-square theme-logo-light">
@@ -512,21 +579,10 @@ function injectHeader(ctaConfig) {
           </a>
           <wa-tag size="s" variant="brand" appearance="outlined" title="PRISM is in open beta — expect rough edges and tell us about them">Beta</wa-tag>
         </div>
-        <div class="wa-cluster wa-gap-xs wa-align-items-center">
-          ${suppressCta ? '' : `<wa-button${ctaId}${ctaHref} variant="${ctaVariant}"${ctaAppearanceAttr} size="s"${ctaConfig ? '' : ' class="wa-desktop-only"'}>
-            <wa-icon slot="start" name="${ctaIcon}"></wa-icon>
-            ${ctaLabel}
-          </wa-button>`}
-          ${accountMenuHtml()}
-        </div>`;
+        <nav id="header-nav" class="header-nav" aria-label="Main"></nav>
+        ${accountMenuHtml()}`;
 
-  // Insert after nav (if exists) or as first child
-  const nav = waPage.querySelector('nav[slot="navigation"]');
-  if (nav) {
-    nav.after(header);
-  } else {
-    waPage.insertBefore(header, waPage.firstChild);
-  }
+  waPage.insertBefore(header, waPage.firstChild);
 }
 
 // The account menu. Each auth state is one or more of its children, marked

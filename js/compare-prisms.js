@@ -20,7 +20,7 @@ let fileFrom = null;
 let stripesByName = new Map();
 let ticks = new Set();
 
-initLayout({ activePage: '' });
+initLayout({ activePage: 'compare' });
 initExtraGate(() => {
   fillPickers();
   render();
