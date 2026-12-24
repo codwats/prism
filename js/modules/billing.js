@@ -104,6 +104,9 @@ export async function isEntitled() {
   return entitlementCache;
 }
 
+/** Whether isEntitled()'s last yes or no came from the server, not from a check that failed. */
+export const isEntitlementKnown = () => entitlementCache !== null;
+
 /**
  * Entitlement is per-user, so a sign-in or sign-out inside one page would
  * otherwise serve the previous user's answer. Called from notifyAuthChange().

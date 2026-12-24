@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 // layout.js reads matchMedia at import
 globalThis.window ??= { matchMedia: () => ({ addEventListener() {} }), addEventListener() {}, location: { hash: '' } };
 globalThis.document ??= { addEventListener() {}, getElementById: () => null, querySelector: () => null };
-const { navHtml } = await import('../js/layout.js');
+const { navHtml, navFocusTarget, updateNavExtras } = await import('../js/layout.js');
 
 const hrefs = (html) => [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
 const FREE = ['build', 'surplus', 'calendar', 'gallery', 'guide', 'tools'].map((p) => `${p}.html`);
@@ -30,4 +30,53 @@ test('the current page is marked, and so is the menu or More button that holds i
   assert.match(surplus.tabs, /href="surplus\.html" class="tab-bar-item" aria-current="page"/);
   assert.doesNotMatch(surplus.tabs, /aria-current="true"/);
   assert.doesNotMatch(Object.values(navHtml('profile', true)).join(''), /aria-current|has-current/);
+});
+
+test('a Membership check that fails is not remembered as an answer', async () => {
+  const saved = new Map([['sb-clqxysoimlsjfmnjbxsa-auth-token', '{}']]);
+  globalThis.localStorage = {
+    getItem: (key) => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+    removeItem: (key) => saved.delete(key),
+  };
+  let answer;
+  const session = { user: { id: 'u1', email: 'u1@example.com' } };
+  const rows = new Proxy(() => {}, { get: (_, key) => (key === 'then' ? (done) => done({ data: null, error: { message: 'down' } }) : () => rows) });
+  window.supabase = { createClient: () => ({
+    auth: { getSession: async () => ({ data: { session } }), onAuthStateChange: () => ({ data: { subscription: {} } }) },
+    from: () => rows,
+    rpc: (name) => (name === 'is_entitled' ? Promise.resolve(answer) : { abortSignal: async () => ({ data: null, error: null }) }),
+  }) };
+  const { ensureAuthReady, getCurrentUser } = await import('../js/modules/auth.js');
+  const { clearEntitlementCache } = await import('../js/modules/billing.js');
+  await ensureAuthReady();
+  assert.equal(getCurrentUser()?.id, 'u1');
+
+  const FAILED = { data: null, error: { message: 'down' } };
+  const steps = [[FAILED, false], [{ data: true, error: null }, true], [FAILED, true], [{ data: false, error: null }, false], [FAILED, false]];
+  for (const [next, remembered] of steps) {
+    answer = next;
+    clearEntitlementCache();
+    await updateNavExtras('');
+    assert.equal(saved.has('prism_nav_member'), remembered, `after ${JSON.stringify(next)}`);
+  }
+});
+
+test('focus follows its link through a redraw, to the menu or button that now holds it', () => {
+  const link = (href, menu) => ({ href, getAttribute: () => href, closest: () => (menu ? { querySelector: () => menu } : null) });
+  const trigger = (textContent) => { const t = { textContent, getAttribute: () => null }; t.closest = () => ({ querySelector: () => t }); return t; };
+  const area = ({ links = [], triggers = [], more = null }) => ({
+    querySelector: (selector) => (selector === '#btn-nav-more' ? more : selector === 'a' ? links[0] : links.find(({ href }) => selector === `[href="${href}"]`)) ?? null,
+    querySelectorAll: () => triggers,
+  });
+  const tools = trigger('Tools'), explore = trigger('Explore'), more = { id: 'btn-nav-more' };
+  const build = link('build.html'), surplusItem = link('surplus.html', tools);
+  const header = area({ links: [build, surplusItem], triggers: [tools, explore] });
+  const bar = area({ links: [build], more });
+
+  assert.equal(navFocusTarget(header, link('build.html')), build);
+  assert.equal(navFocusTarget(header, link('surplus.html')), tools, 'moved into a menu');
+  assert.equal(navFocusTarget(header, trigger('Explore')), explore);
+  assert.equal(navFocusTarget(header, link('gone.html')), build, 'gone: the first link');
+  assert.equal(navFocusTarget(bar, link('guide.html')), more, 'moved off the tab bar');
 });

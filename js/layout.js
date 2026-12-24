@@ -9,7 +9,7 @@
  */
 
 import { startAuth, getCurrentUser, onAuthChange, canPaintAuthState } from './modules/auth.js';
-import { isEntitled, isMembershipDrawerAvailable } from './modules/billing.js';
+import { isEntitled, isEntitlementKnown, isMembershipDrawerAvailable } from './modules/billing.js';
 import { hasStoredSession, loadSupabaseSdk } from './modules/supabase-client.js';
 import {
   getColorScheme,
@@ -145,13 +145,14 @@ function rememberMember(member) {
 
 // Extras follow entitlement, not the enforcement flag: with the flag off every
 // signed-in account is a Member.
-async function updateNavExtras(activePage) {
+export async function updateNavExtras(activePage) {
   // No verdict yet: "no user" doesn't mean signed out
   if (!canPaintAuthState()) return;
   const user = getCurrentUser();
   const entitled = user ? await isEntitled() : false;
   if (user !== getCurrentUser()) return;
-  rememberMember(entitled);
+  // A failed check says yes too, and that must not outlive the page
+  if (!user || isEntitlementKnown()) rememberMember(entitled);
   renderNav(activePage, entitled);
   const compare = document.getElementById('btn-compare-prisms');
   if (compare) compare.hidden = !entitled;
@@ -506,6 +507,16 @@ function injectTabBar() {
   document.body.appendChild(more);
 }
 
+/** What takes focus when a redraw replaces `old`: the same link, or the menu or button now holding it. */
+export function navFocusTarget(area, old) {
+  const href = old.getAttribute('href');
+  const same = href
+    ? area.querySelector(`[href="${href}"]`)
+    : [...area.querySelectorAll('wa-button')].find(button => button.textContent === old.textContent);
+  return same?.closest('wa-dropdown')?.querySelector('wa-button') || same
+    || area.querySelector('#btn-nav-more') || area.querySelector('a');
+}
+
 let navDrawnFor = null; // true: the Member nav, false: everyone else's
 
 function renderNav(activePage, member) {
@@ -513,13 +524,30 @@ function renderNav(activePage, member) {
   const bar = document.getElementById('tab-bar');
   const more = document.getElementById('nav-more');
   if (!header || !bar || !more || navDrawnFor === member) return;
+  const focused = navDrawnFor === null ? null : document.activeElement;
+  const area = focused && [header, bar, more].find(el => el.contains(focused));
+  const oldButton = document.getElementById('btn-nav-more');
   navDrawnFor = member;
 
   const html = navHtml(activePage, member);
   header.innerHTML = html.header;
   bar.innerHTML = html.tabs;
   more.innerHTML = html.more;
-  document.getElementById('btn-nav-more').addEventListener('click', () => more.setAttribute('open', ''));
+
+  const button = document.getElementById('btn-nav-more');
+  if (oldButton) {
+    // An open drawer returns focus to the button that opened it, so keep that one
+    if (button.hasAttribute('aria-current')) oldButton.setAttribute('aria-current', 'true');
+    else oldButton.removeAttribute('aria-current');
+    button.replaceWith(oldButton);
+  } else {
+    button.addEventListener('click', () => more.setAttribute('open', ''));
+  }
+
+  if (!area) return;
+  const target = navFocusTarget(area, focused);
+  // A new wa-button can't take focus until it has rendered
+  Promise.resolve(target?.updateComplete).then(() => target?.focus());
 }
 
 // ============================================================
