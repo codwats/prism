@@ -259,10 +259,10 @@ export function updateRemovedFilterBadge() {
   const count = listedRemovals(state.currentPrism).size;
 
   if (count > 0) {
-    removedBtn.textContent = `Clear (${count})`;
+    removedBtn.textContent = `To clear (${count})`;
     removedBtn.style.setProperty('--wa-color-surface', 'var(--wa-color-warning-surface-subtle)');
   } else {
-    removedBtn.textContent = 'Clear';
+    removedBtn.textContent = 'To clear';
     removedBtn.style.removeProperty('--wa-color-surface');
   }
 }
@@ -303,7 +303,7 @@ export function updateMarkedProgress() {
 // Results rendering
 // ============================================================================
 
-// The view switch holds All cards / Pool / Tokens / Marks to Clear; One Mark
+// The view switch holds All / Pool / Tokens / To clear; One Mark
 // at a Time is a Filters item (#452) that turns either card view into the
 // pass view. The pass view keeps its internal value, `basics-by-deck`. A
 // token is one copy, so the Tokens view has no passes. Pool marks to add
