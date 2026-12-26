@@ -259,10 +259,10 @@ export function updateRemovedFilterBadge() {
   const count = listedRemovals(state.currentPrism).size;
 
   if (count > 0) {
-    removedBtn.textContent = `Marks to Clear (${count})`;
+    removedBtn.textContent = `Clear (${count})`;
     removedBtn.style.setProperty('--wa-color-surface', 'var(--wa-color-warning-surface-subtle)');
   } else {
-    removedBtn.textContent = 'Marks to Clear';
+    removedBtn.textContent = 'Clear';
     removedBtn.style.removeProperty('--wa-color-surface');
   }
 }
