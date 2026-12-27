@@ -460,6 +460,11 @@ Dark: `neutral-10` base → `neutral-20` raised → `neutral-30` highest. No tra
 
 Only functional transitions: color, border-color, box-shadow, and the 1.1 scale on small swatches. Loading uses a skeleton pulse (`1.6s ease-in-out infinite`, opacity 1 → 0.45). No bounces, no parallax, no decorative motion, no press-shrink.
 
+**Two exceptions, both on the home page and nowhere else:**
+
+- **Hero light** (`js/hero-light.js`): the mouse is a light shining through the logo. The logo itself never dims or moves. Soft light streams from the letters and the gem splits it into the WUBRG colors, always behind the text. It rests faint and grows as the mouse nears the logo. Touch and reduced motion visitors get the resting light only.
+- **Savings sparkle** (`sparkle` in `index.html`): one burst when the savings counter lands. Reduced motion skips it.
+
 ---
 
 ## 7. Do's and Don'ts
@@ -479,7 +484,7 @@ Only functional transitions: color, border-color, box-shadow, and the 1.1 scale 
 
 **Don't**
 
-- No gradients, textures, patterns, glassmorphism, or blur. No lifestyle or stock photography, no photographic backgrounds or textures, and never a photo behind text.
+- No gradients, textures, patterns, glassmorphism, or blur (the hero light under Motion excepted). No lifestyle or stock photography, no photographic backgrounds or textures, and never a photo behind text.
 - No new fonts. halyard-micro, adobe-aldine, Geist Mono. Nothing else.
 - Never a sans heading over serif body — that inverts the system's signature.
 - No WUBRG color as text, state color, or button fill.
@@ -488,7 +493,7 @@ Only functional transitions: color, border-color, box-shadow, and the 1.1 scale 
 - Never say "penny sleeve", "mark your cards", "stencil", or "jig".
 - No hype words: "game-changing", "revolutionary", "seamless". No filler: "It's important to note that", "In order to", "When it comes to".
 - No large radii (the sleeve graphic excepted), no heavy shadows on cards, no more than two background colors in one view.
-- No decorative animation, and nothing that moves on scroll.
+- No decorative animation, and nothing that moves on scroll. The two home page exceptions are listed under Motion.
 
 **The test for every line of copy:** does it help the player do something, understand something, or feel smart? If not, cut it.
 
