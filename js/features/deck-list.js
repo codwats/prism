@@ -5,7 +5,7 @@
 import { state } from "../core/state.js";
 import { showError, showSuccess } from "../core/notifications.js";
 import { escapeHtml, debugLog, markSingleBatchDone, clickItemsOnKeyboardSelect } from "../core/utils.js";
-import { parseDecklist, validateDecklist, cardsToDecklistText, markingCards, cardRowKey } from "../modules/parser.js";
+import { parseDecklist, validateDecklist, cardsToDecklistText, markingCards, cardRowKey, normalizeCardName } from "../modules/parser.js";
 import {
   processCards,
   commanderNames,
@@ -30,6 +30,7 @@ import {
   unmarkCardsWithNewStripes as unmarkCardsWithNewStripesIn,
   clearReturnedRemovals,
   removalMark,
+  getRemovalStripePosition,
   trackStaleMarks,
   trackStalePoolMarks,
   trackStaleProxyMarks,
@@ -400,17 +401,31 @@ export async function handleEditConfirm() {
   deck.updatedAt = now;
   if (cardsChanged) deck.cardsUpdatedAt = now;
 
+  // The deck moves in this save: a card coming back needs its mark at the new
+  // slot, so its rows at the old one must not count as painted again below.
+  const oldSlotRows = new Set();
+  if (slotMove) {
+    const slot = getRemovalStripePosition(state.currentPrism, deck);
+    const back = new Set(calculateRemovedCards(parseResult.cards, oldCards).map((c) => c.normalizedName));
+    for (const rc of state.currentPrism.removedCards) {
+      if (rc.stripePosition === slot && (rc.deckId === deck.id || rc.deckId === deck.splitGroupId)
+        && back.has(normalizeCardName(rc.cardName))) oldSlotRows.add(rc);
+    }
+    state.currentPrism.removedCards = state.currentPrism.removedCards.filter((rc) => !oldSlotRows.has(rc));
+  }
+
   // A card back in this deck whose stale mark is still on the sleeve keeps
   // its done state (#307).
   const stillPainted = clearReturnedRemovals(state.currentPrism, deck, now);
   const stalePainted = trackStaleMarks(state.currentPrism, beforeCards, now);
-  const autoClearedCount = countAutoCleared(state.currentPrism);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
   const unmarkedCount = unmarkedKeys.length;
 
   state.currentPrism.updatedAt = now;
-  // Last: the Marks to Clear rows above must name the slot that is painted now
+  // Moved last: the Marks to Clear rows above must name the slot that is painted now
+  state.currentPrism.removedCards.push(...oldSlotRows);
   const slotMessage = slotMove ? ` ${applySlotMove(slotMove)}.` : "";
+  const autoClearedCount = countAutoCleared(state.currentPrism);
   savePrism(state.currentPrism, editKind);
   finishListEdit(state.currentPrism, deck, beforeEdit);
   if (current) {

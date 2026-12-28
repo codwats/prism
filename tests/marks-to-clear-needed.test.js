@@ -29,6 +29,7 @@ const { applySwap, listedRemovals, watchListedRemovals, removalKey } = await imp
 const { planSleeveReuse } = await import('../js/modules/sleeve-reuse.js');
 const { state } = await import('../js/core/state.js');
 const { handleClearRemoved, handleDeleteConfirm, handleEditClick, handleEditConfirm, handleUnsplit } = await import('../js/features/deck-list.js');
+const { setPendingSlot } = await import('../js/features/deck-form.js');
 state.elements = new Proxy({}, { get: (t, k) => (t[k] ??= fakeElement()) });
 await ensureAuthReady();
 
@@ -374,4 +375,47 @@ test('sync: an entry no deck needs stays open on both devices', async () => {
 	for (const name of ['A', 'B']) {
 		await on(name, T(5), () => assert.deepEqual(toClear(), [`Sol Ring 1 ${RED} x1`], name));
 	}
+});
+
+// ---------------------------------------------------------------------------
+// A slot picked in Edit deck, saved with the list
+// ---------------------------------------------------------------------------
+
+async function editAndMove(id, list, slot) {
+	handleEditClick(id);
+	state.elements.deckList.value = list;
+	setPendingSlot(slot);
+	await handleEditConfirm();
+}
+
+test('a card back in a deck that moves in the same save keeps its old mark listed and is not Done', async () => {
+	reset();
+	use([deck('A', 1, RED, [card('Sol Ring'), card('Opt')])]);
+	state.currentPrism.markedCards = ['Sol Ring', 'Opt'];
+	save(state.currentPrism);
+	await edit('A', '1 Sol Ring');
+	assert.deepEqual(toClear(), [`Opt 1 ${RED} x1`]);
+	localStorage.removeItem('prism_recent_list_edits'); // a list put back is another path (#565)
+	state.currentPrism.markedCards = ['Sol Ring', 'Opt'];
+	save(state.currentPrism);
+
+	await editAndMove('A', '1 Sol Ring\n1 Opt', 5);
+	assert.equal(state.currentPrism.decks[0].stripePosition, 5);
+	assert.deepEqual(toClear(), [`Opt 1 ${RED} x1`]);
+	assert.deepEqual(state.currentPrism.markedCards, ['Sol Ring']);
+});
+
+test('the same for a dot variant, whose whole group moves: its dot and the group stripe stay listed', async () => {
+	reset();
+	const g = createSplitGroup({ name: 'G', sideAPosition: 1, sideAColor: BLUE, splitStyle: 'dots' });
+	g.childDeckIds = ['V', 'W'];
+	use([deck('V', null, RED, [card('Sol Ring'), card('Opt')], { splitGroupId: g.id }), deck('W', null, '#00FF00', [card('Sol Ring')], { splitGroupId: g.id })], [g]);
+	await edit('V', '1 Sol Ring');
+	const listed = toClear();
+	assert.equal(listed.length, 2, 'dot and stripe');
+	localStorage.removeItem('prism_recent_list_edits');
+
+	await editAndMove('V', '1 Sol Ring\n1 Opt', 5);
+	assert.equal(state.currentPrism.splitGroups[0].sideAPosition, 5);
+	assert.deepEqual(toClear(), listed);
 });
