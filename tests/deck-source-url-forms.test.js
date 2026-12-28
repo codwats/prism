@@ -184,6 +184,7 @@ test('slot row: Add shows the next free slot without Change; Edit opens Move for
 	assert.match(deckFormSlot(prism, 'edit', a.id, 5).hint, /^Now Side A - Slot 1\. Moves when you save/);
 	assert.match(deckFormSlot(prism, 'edit', a.id, 2).hint, /Swaps with "G" when you save/);
 	assert.match(deckFormSlot(prism, 'edit', v.id, 5).hint, /Moves the whole group when you save/);
+	assert.match(deckFormSlot(prism, 'edit', v.id, 1).hint, /Swaps the whole group with "A" when you save/);
 });
 
 test('the open-list button links a saved web URL and hides for anything else', () => {

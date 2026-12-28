@@ -203,7 +203,8 @@ export function deckFormSlot(prism, mode, deckId, pending = null) {
   const slot = savedFormSlot(prism, mode, deckId);
   if (pending === null || !slot.change) return slot;
   const holder = buildSlotMap(prism).get(pending);
-  const moves = holder ? `Swaps with "${holder.name}"` : slot.change.groupId ? "Moves the whole group" : "Moves";
+  const whole = slot.change.groupId ? " the whole group" : "";
+  const moves = holder ? `Swaps${whole} with "${holder.name}"` : `Moves${whole}`;
   return { ...slot, label: formatSlotLabel(pending), hint: `Now ${slot.label}. ${moves} when you save changes.` };
 }
 

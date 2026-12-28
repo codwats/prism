@@ -406,10 +406,10 @@ export async function handleEditConfirm() {
   const oldSlotRows = new Set();
   if (slotMove) {
     const slot = getRemovalStripePosition(state.currentPrism, deck);
-    const back = new Set(calculateRemovedCards(parseResult.cards, oldCards).map((c) => c.normalizedName));
+    const addedNames = new Set(calculateRemovedCards(parseResult.cards, oldCards).map((c) => c.normalizedName));
     for (const rc of state.currentPrism.removedCards) {
       if (rc.stripePosition === slot && (rc.deckId === deck.id || rc.deckId === deck.splitGroupId)
-        && back.has(normalizeCardName(rc.cardName))) oldSlotRows.add(rc);
+        && addedNames.has(normalizeCardName(rc.cardName))) oldSlotRows.add(rc);
     }
     state.currentPrism.removedCards = state.currentPrism.removedCards.filter((rc) => !oldSlotRows.has(rc));
   }
