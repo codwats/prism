@@ -67,7 +67,7 @@
   box-shadow: 0 0 0 2px var(--wa-color-brand-fill-subtle);
 }
 
-/* Custom color: the native picker, sized as one more swatch */
+/* Custom color: the native picker, sized like a swatch, on its own labelled line */
 .deck-color-custom {
   width: 28px;
   height: 28px;

@@ -35,7 +35,7 @@ import {
 } from "./deck-list.js";
 import { resetFileInput, cancelDeckUrlImport, hideImportMessages } from "./deck-import.js";
 import { renderAll } from "./init.js";
-import { openStripeReorderDialog, openGroupReorderDialog } from "./stripe-reorder-dialog.js";
+import { buildSlotMap, openStripeReorderDialog, openGroupReorderDialog } from "./stripe-reorder-dialog.js";
 
 const SLOTS_FULL_MESSAGE = `All ${MAX_STRIPE_SLOTS} slots in this PRISM carry a mark. Remove a deck to free one, or start another PRISM.`;
 
@@ -56,6 +56,7 @@ export function endDeckFormSession() {
   formSession++;
   openedWith = null;
   droppedCommanders = [];
+  pendingSlot = null;
   cancelDeckUrlImport();
   state.deckFormMode = "add";
   state.deckToEdit = null;
@@ -72,7 +73,7 @@ function formValues() {
   return [
     els.deckName, els.deckCommander, els.deckCommander2, els.deckFormat,
     els.deckBracket, els.deckColor, els.deckList, els.deckUrl,
-  ].map((el) => String(el?.value ?? "")).join("\0");
+  ].map((el) => String(el?.value ?? "")).concat(String(pendingSlot)).join("\0");
 }
 
 /** Call once the dialog's fields are filled; closing asks only if they differ from this. */
@@ -116,7 +117,6 @@ export function setDeckFormMode(mode, deckId = null) {
   els.deckDialog?.setAttribute("label", editing ? "Edit deck" : "Add a deck");
   if (els.deckSubmitLabel) els.deckSubmitLabel.textContent = editing ? "Save changes" : "Add deck";
   els.deckSubmitIcon?.setAttribute("name", editing ? "check" : "plus");
-  if (els.btnResetForm) els.btnResetForm.hidden = editing;
   if (els.deckUrlHint) {
     els.deckUrlHint.textContent = editing
       ? "The deck must be public. Import replaces the list and keeps the name and color."
@@ -164,7 +164,9 @@ export function placeDeckForm() {
   const empty = (state.currentPrism?.decks || []).length === 0;
   if (els.addDeckCard) els.addDeckCard.style.display = empty ? "" : "none";
   if (els.addDeckBar) els.addDeckBar.style.display = empty ? "none" : "";
+  // Inline there is nothing to cancel; in the dialog Cancel already clears the form
   if (els.btnCancelDeckForm) els.btnCancelDeckForm.hidden = empty;
+  if (els.btnResetForm) els.btnResetForm.hidden = !empty;
 
   const host = empty ? els.deckFormInlineHost : els.deckDialog;
   if (els.deckForm && host && els.deckForm.parentElement !== host) {
@@ -193,11 +195,19 @@ export function placeDeckForm() {
 
 /**
  * Where the form's deck sits, and what Change opens. Add mode shows the next
- * free slot with Change off: the deck has no id to move until it is added
- * (#450, no logic change). A dot variant owns no slot, so it shows its
- * group's slot and Change moves the group.
+ * free slot without Change: the deck has no id to move until it is added
+ * (#450). A dot variant owns no slot, so it shows its group's slot and Change
+ * moves the group. `pending` is a slot chosen but not saved yet.
  */
-export function deckFormSlot(prism, mode, deckId) {
+export function deckFormSlot(prism, mode, deckId, pending = null) {
+  const slot = savedFormSlot(prism, mode, deckId);
+  if (pending === null || !slot.change) return slot;
+  const holder = buildSlotMap(prism).get(pending);
+  const moves = holder ? `Swaps with "${holder.name}"` : slot.change.groupId ? "Moves the whole group" : "Moves";
+  return { ...slot, label: formatSlotLabel(pending), hint: `Now ${slot.label}. ${moves} when you save changes.` };
+}
+
+function savedFormSlot(prism, mode, deckId) {
   if (mode !== "edit") {
     const next = getNextStripePosition(prism);
     return next === null
@@ -217,22 +227,42 @@ export function deckFormSlot(prism, mode, deckId) {
   return { label: formatSlotLabel(deck.stripePosition), hint: "", change: { deckId: deck.id } };
 }
 
+// The slot picked in Edit, held until the save like every other field.
+let pendingSlot = null;
+
+/** The held move for applySlotMove, or null. Read it before the save awaits: a close clears it. */
+export function pendingSlotMove() {
+  const { change } = deckFormSlot(state.currentPrism, state.deckFormMode, state.deckToEdit);
+  return pendingSlot === null || !change ? null : { ...change, position: pendingSlot };
+}
+
+export function setPendingSlot(position) {
+  pendingSlot = position;
+  renderDeckFormSlot();
+}
+
+export function handleUndoSlot() {
+  setPendingSlot(null);
+  state.elements.btnChangeSlot?.focus(); // Undo just hid itself
+}
+
 export function renderDeckFormSlot() {
   const els = state.elements;
   if (!els?.deckSlotLabel || !state.currentPrism) return;
-  const slot = deckFormSlot(state.currentPrism, state.deckFormMode, state.deckToEdit);
+  const slot = deckFormSlot(state.currentPrism, state.deckFormMode, state.deckToEdit, pendingSlot);
   els.deckSlotLabel.textContent = slot.label;
   if (els.deckSlotHint) {
     els.deckSlotHint.textContent = slot.hint;
     els.deckSlotHint.hidden = !slot.hint;
   }
-  if (els.btnChangeSlot) els.btnChangeSlot.disabled = !slot.change;
+  if (els.btnChangeSlot) els.btnChangeSlot.hidden = !slot.change;
+  if (els.btnUndoSlot) els.btnUndoSlot.hidden = pendingSlot === null;
 }
 
 export function handleChangeSlot() {
   const { change } = deckFormSlot(state.currentPrism, state.deckFormMode, state.deckToEdit);
-  if (change?.groupId) openGroupReorderDialog(change.groupId);
-  else if (change?.deckId) openStripeReorderDialog(change.deckId);
+  if (change?.groupId) openGroupReorderDialog(change.groupId, setPendingSlot);
+  else if (change?.deckId) openStripeReorderDialog(change.deckId, setPendingSlot);
 }
 
 let _saving = false;
@@ -280,8 +310,6 @@ export function initColorSwatches() {
 
     state.elements.colorSwatches.appendChild(swatch);
   });
-  // The custom picker ends the row (the innerHTML reset above detached it)
-  if (state.elements.deckColor) state.elements.colorSwatches.appendChild(state.elements.deckColor);
 
   // Set initial color
   const nextColor = getNextColor(state.currentPrism);

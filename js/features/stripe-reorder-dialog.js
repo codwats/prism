@@ -14,6 +14,8 @@ import { escapeHtml, isCardDone } from '../core/utils.js';
 
 // Module-level state for the currently open dialog session
 let activeGroupId = null;
+// Set when the deck form asks: it gets the chosen slot and saves it with the deck. Else Move saves at once.
+let onPick = null;
 // The deck (or group, as a synthetic deck) being moved, plus what the picker shows.
 const picker = { entity: null, slotMap: null, side: 'a', freeOnly: true, selected: null };
 
@@ -304,7 +306,7 @@ function syncSelection() {
   const move = document.getElementById('stripe-reorder-move');
   if (move) {
     move.toggleAttribute('disabled', sel === null);
-    move.textContent = info ? 'Swap' : 'Move';
+    move.textContent = onPick ? 'Choose' : info ? 'Swap' : 'Move';
   }
   const to = document.getElementById('slot-picker-to');
   if (to) {
@@ -319,8 +321,8 @@ function syncSelection() {
     summary.className = info ? 'stripe-reorder-swap-confirm wa-body-s' : 'wa-caption-m';
     // Today's swap sentence, shown before anything moves.
     summary.innerHTML = sel === null ? ''
-      : info ? `<strong>${target}</strong> is used by <strong>${escapeHtml(info.name)}</strong>. Swap positions?`
-        : `Moves from <strong>${from}</strong> to <strong>${target}</strong>.`;
+      : info ? `<strong>${target}</strong> is used by <strong>${escapeHtml(info.name)}</strong>. ${onPick ? 'They swap when you save changes.' : 'Swap positions?'}`
+        : `Moves from <strong>${from}</strong> to <strong>${target}</strong>${onPick ? ' when you save changes' : ''}.`;
   }
 }
 
@@ -345,7 +347,8 @@ function selectPosition(position) {
 function handleMove() {
   const position = picker.selected;
   if (position === null) return;
-  executeMove(picker.entity.id, position);
+  if (onPick) onPick(position);
+  else executeMove(position);
   state.elements.stripeReorderDialog.removeAttribute('open');
 }
 
@@ -479,24 +482,27 @@ function renderPicker() {
 // Execute the move / swap
 // ============================================================================
 
-function executeMove(id, targetPosition) {
-  const isGroup = !!activeGroupId;
-  const result = isGroup
-    ? moveGroupToPosition(state.currentPrism, id, targetPosition)
-    : moveStripeToPosition(state.currentPrism, id, targetPosition);
-  state.currentPrism = result.prism;
+function executeMove(position) {
+  const message = applySlotMove({ [activeGroupId ? 'groupId' : 'deckId']: picker.entity.id, position });
   savePrism(state.currentPrism);
   renderAll();
+  showSuccess(message);
+}
 
-  const name = isGroup
-    ? result.prism.splitGroups.find(g => g.id === id)?.name
-    : result.prism.decks.find(d => d.id === id)?.name;
-  const displayName = name || (isGroup ? 'Group' : 'Deck');
-  if (result.swapped) {
-    showSuccess(`Swapped "${displayName}" with "${result.swappedWithName}"`);
-  } else {
-    showSuccess(`Moved "${displayName}" to ${formatSlotLabel(targetPosition)}`);
-  }
+/** Move a deck or a group in state.currentPrism, without saving. Returns what happened, for the toast. */
+export function applySlotMove({ groupId, deckId, position }) {
+  const result = groupId
+    ? moveGroupToPosition(state.currentPrism, groupId, position)
+    : moveStripeToPosition(state.currentPrism, deckId, position);
+  state.currentPrism = result.prism;
+
+  const name = groupId
+    ? result.prism.splitGroups.find(g => g.id === groupId)?.name
+    : result.prism.decks.find(d => d.id === deckId)?.name;
+  const displayName = name || (groupId ? 'Group' : 'Deck');
+  return result.swapped
+    ? `Swapped "${displayName}" with "${result.swappedWithName}"`
+    : `Moved "${displayName}" to ${formatSlotLabel(position)}`;
 }
 
 // ============================================================================
@@ -566,8 +572,8 @@ function renderSleeveVisualization(activeDeck, slotMap) {
 // ============================================================================
 // Main entry point
 //
-// openStripeReorderDialog(deckId) opens the picker for any deck by id (the Add
-// form's Change button calls it once the deck exists).
+// Both openers take an optional `pick`: the deck form passes one to hold the
+// chosen slot until the deck is saved. Without it, Move saves at once.
 // ============================================================================
 
 function showPicker(content, prism, entity, deckIds) {
@@ -591,12 +597,13 @@ function showPicker(content, prism, entity, deckIds) {
   renderList();
 }
 
-export function openStripeReorderDialog(deckId) {
+export function openStripeReorderDialog(deckId, pick = null) {
   const prism = state.currentPrism;
   const deck = prism.decks.find(d => d.id === deckId);
   if (!deck) return;
 
   activeGroupId = null;
+  onPick = pick;
 
   const dialog = state.elements.stripeReorderDialog;
   if (!dialog) return;
@@ -610,12 +617,13 @@ export function openStripeReorderDialog(deckId) {
   dialog.setAttribute('open', '');
 }
 
-export function openGroupReorderDialog(groupId) {
+export function openGroupReorderDialog(groupId, pick = null) {
   const prism = state.currentPrism;
   const group = prism.splitGroups?.find(g => g.id === groupId);
   if (!group) return;
 
   activeGroupId = groupId;
+  onPick = pick;
 
   const dialog = state.elements.stripeReorderDialog;
   if (!dialog) return;

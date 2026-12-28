@@ -347,16 +347,19 @@
                           <span id="deck-color-name" class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);"></span>
                         </div>
                         <div id="color-swatches" class="wa-cluster wa-gap-xs" role="group" aria-labelledby="color-swatches-label">
-                          <!-- initColorSwatches() inserts the 22 pens before the custom picker -->
-                          <input type="color" id="deck-color" class="deck-color-custom" value="#EEB41B" title="Pick a custom color" aria-label="Custom color" />
+                          <!-- initColorSwatches() inserts the 22 pens -->
                         </div>
+                        <label class="wa-cluster wa-gap-xs wa-caption-m">
+                          <input type="color" id="deck-color" class="deck-color-custom" value="#EEB41B" />
+                          Custom color
+                        </label>
                         <div id="color-warning" role="alert" class="wa-caption-s" style="color: var(--wa-color-warning-text); display: none;">
                           <wa-icon name="triangle-exclamation" style="font-size: 0.9em;"></wa-icon>
                           <span></span>
                         </div>
                       </div>
 
-                      <div class="wa-stack wa-gap-xs">
+                      <div class="wa-stack wa-gap-xs" aria-live="polite">
                         <span class="wa-caption-m">Slot</span>
                         <div class="wa-cluster wa-gap-s wa-align-items-center">
                           <span id="deck-slot-label"></span>
@@ -364,6 +367,7 @@
                             <wa-icon slot="start" name="up-down-left-right"></wa-icon>
                             Change
                           </wa-button>
+                          <wa-button type="button" id="btn-undo-slot" variant="neutral" appearance="plain" size="s" hidden>Undo</wa-button>
                         </div>
                         <span id="deck-slot-hint" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);"></span>
                       </div>

@@ -64,10 +64,11 @@ import {
   setDeckFormat,
   isConstructedForm,
   rememberOpenedValues,
+  pendingSlotMove,
   skippedLinesNote,
 } from "./deck-form.js";
 import { renderAll } from "./init.js";
-import { openStripeReorderDialog, openGroupReorderDialog } from "./stripe-reorder-dialog.js";
+import { openStripeReorderDialog, openGroupReorderDialog, applySlotMove } from "./stripe-reorder-dialog.js";
 import { toggleWhatIfAnalysis } from "./analysis.js";
 import { renderResults, updateRemovedFilterBadge, updateMarkedProgress } from "./results.js";
 
@@ -334,6 +335,7 @@ export async function handleEditConfirm() {
   // the next form session (its source URL or its open dialog).
   const session = currentFormSession();
   const editSourceUrl = state.editSourceUrl;
+  const slotMove = pendingSlotMove();
   const editKind = state.editImported ? 'import' : 'edit';
 
   // Spinner for the Scryfall round-trip — the only network-bound wait here.
@@ -407,6 +409,8 @@ export async function handleEditConfirm() {
   const unmarkedCount = unmarkedKeys.length;
 
   state.currentPrism.updatedAt = now;
+  // Last: the Marks to Clear rows above must name the slot that is painted now
+  const slotMessage = slotMove ? ` ${applySlotMove(slotMove)}.` : "";
   savePrism(state.currentPrism, editKind);
   finishListEdit(state.currentPrism, deck, beforeEdit);
   if (current) {
@@ -423,7 +427,7 @@ export async function handleEditConfirm() {
     message += ` ${removedCount} card${removedCount > 1 ? "s" : ""} marked for removal.`;
   if (autoClearedCount > 0)
     message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
-  message += skippedLinesNote(parseResult.errors);
+  message += slotMessage + skippedLinesNote(parseResult.errors);
   showSuccess(message);
 }
 
