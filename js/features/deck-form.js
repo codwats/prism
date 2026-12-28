@@ -104,21 +104,6 @@ export function handleDiscardDeck() {
   closeDeckDialog();
 }
 
-/**
- * Add starts from the list, which fills in the rest; Edit starts from the
- * details and ends with the list. Moves the nodes, so Tab follows the screen.
- */
-function arrangeDeckForm(editing) {
-  const els = state.elements;
-  const { deckSectionList: list, deckSectionDetails: details, deckSectionMark: mark } = els;
-  // prepend: inline, the form also holds the actions, which stay last
-  els.deckForm?.prepend(...(editing ? [details, mark, list] : [list, details, mark]));
-  list?.append(...(editing
-    ? [els.deckSourceGroup, els.deckListGroup, els.deckListOr, els.deckUrlGroup]
-    : [els.deckSourceGroup, els.deckUrlGroup, els.deckListOr, els.deckListGroup]));
-  if (els.deckListOr) els.deckListOr.textContent = editing ? "or replace it from a URL" : "or paste a list";
-}
-
 /** Start a session in `mode` ('add' | 'edit'; edit needs deckId) and relabel the form. */
 export function setDeckFormMode(mode, deckId = null) {
   endDeckFormSession();
@@ -128,7 +113,6 @@ export function setDeckFormMode(mode, deckId = null) {
   const els = state.elements;
   const editing = mode === "edit";
   const deck = editing ? state.currentPrism.decks.find((d) => d.id === deckId) : null;
-  arrangeDeckForm(editing);
   els.deckDialog?.setAttribute("label", editing ? "Edit deck" : "Add a deck");
   if (els.deckSubmitLabel) els.deckSubmitLabel.textContent = editing ? "Save changes" : "Add deck";
   els.deckSubmitIcon?.setAttribute("name", editing ? "check" : "plus");
@@ -138,6 +122,8 @@ export function setDeckFormMode(mode, deckId = null) {
       ? "The deck must be public. Import replaces the list and keeps the name and color."
       : "The deck must be public. Import fills in the name, commander, bracket and list.";
   }
+  // One loud link button at a time: Refresh when there is a saved link, else Import
+  if (els.btnImportDeckUrl) els.btnImportDeckUrl.appearance = deck?.sourceUrl ? "outlined" : "accent";
   if (els.btnRefreshSource) {
     els.btnRefreshSource.hidden = !deck?.sourceUrl;
     els.btnRefreshSource.title = deck?.sourceUrl || "";
@@ -148,7 +134,7 @@ export function setDeckFormMode(mode, deckId = null) {
     els.btnOpenSource.hidden = !url;
     els.btnOpenSource.href = url;
   }
-  if (els.deckSourceGroup) els.deckSourceGroup.hidden = !editing;
+  if (els.deckSourceGroup) els.deckSourceGroup.hidden = !(deck?.sourceUrl || deck?.cardsUpdatedAt || deck?.createdAt);
   if (els.deckListUpdated) els.deckListUpdated.hidden = !editing;
   renderDeckFormSlot();
 }

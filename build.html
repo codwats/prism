@@ -225,22 +225,22 @@
                   <h2 class="wa-heading-m" style="margin: 0;">Add a deck</h2>
                 </div>
                 <div id="deck-form-inline-host">
-                  <!-- Three groups. arrangeDeckForm() moves them: Add runs list, details, mark;
-                       Edit runs details, mark, list. -->
+                  <!-- Links come first in both modes: Edit is mostly opened to refresh or open the
+                       saved link, and most decks are added by URL. -->
                   <form id="deck-form" class="wa-stack wa-gap-2xl">
                     <section id="deck-section-list" class="wa-stack wa-gap-m" aria-labelledby="deck-section-list-title">
                       <h3 id="deck-section-list-title" class="wa-heading-m">Card list</h3>
 
                       <div id="deck-source-group" class="wa-stack wa-gap-xs" hidden>
-                        <div class="wa-cluster wa-gap-xs">
-                          <wa-button type="button" id="btn-refresh-source" variant="neutral" appearance="outlined" size="s" hidden>
+                        <div class="wa-cluster wa-gap-s">
+                          <wa-button type="button" id="btn-refresh-source" variant="neutral" hidden>
                             <wa-icon slot="start" name="rotate"></wa-icon>
                             Refresh from saved link
                           </wa-button>
-                          <wa-button id="btn-open-source" variant="neutral" appearance="plain" size="s" target="_blank" hidden>
-                            <wa-icon name="up-right-from-square" label="Open external list"></wa-icon>
+                          <wa-button id="btn-open-source" variant="neutral" appearance="outlined" target="_blank" hidden>
+                            <wa-icon slot="start" name="up-right-from-square"></wa-icon>
+                            Open link
                           </wa-button>
-                          <wa-tooltip for="btn-open-source">Open external list</wa-tooltip>
                         </div>
                         <div id="deck-list-updated" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);" hidden></div>
                       </div>
@@ -266,9 +266,9 @@
                         </div>
                       </div>
 
-                      <p id="deck-list-or" class="wa-caption-m" style="margin: 0; color: var(--wa-color-neutral-text-subtle);">or paste a list</p>
+                      <p class="wa-caption-m" style="margin: 0; color: var(--wa-color-neutral-text-subtle);">or paste a list</p>
 
-                      <div id="deck-list-group" class="wa-stack wa-gap-xs">
+                      <div class="wa-stack wa-gap-xs">
                         <wa-textarea
                           id="deck-list"
                           label="Decklist"
