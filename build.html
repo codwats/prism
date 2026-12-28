@@ -247,11 +247,15 @@
                       <span id="deck-url-hint" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">The deck must be public. Import fills in the name, commander, bracket and list.</span>
                       <div id="deck-url-error" hidden class="wa-caption-s" style="color: var(--wa-color-danger-text);"></div>
                       <div id="deck-url-success" hidden class="wa-caption-s" style="color: var(--wa-color-success-text);"></div>
-                      <div>
+                      <div class="wa-split wa-gap-s">
                         <wa-button type="button" id="btn-refresh-source" variant="neutral" appearance="outlined" size="s" hidden>
                           <wa-icon slot="start" name="rotate"></wa-icon>
                           Refresh from saved link
                         </wa-button>
+                        <wa-button id="btn-open-source" variant="neutral" appearance="plain" size="s" target="_blank" hidden>
+                          <wa-icon name="up-right-from-square" label="Open external list"></wa-icon>
+                        </wa-button>
+                        <wa-tooltip for="btn-open-source">Open external list</wa-tooltip>
                       </div>
                     </div>
 

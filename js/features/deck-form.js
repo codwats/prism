@@ -84,6 +84,12 @@ export function setDeckFormMode(mode, deckId = null) {
     els.btnRefreshSource.hidden = !deck?.sourceUrl;
     els.btnRefreshSource.title = deck?.sourceUrl || "";
   }
+  if (els.btnOpenSource) {
+    // A restored backup can carry any string here, so only web links become an href.
+    const url = /^https?:\/\//i.test(deck?.sourceUrl) ? deck.sourceUrl : "";
+    els.btnOpenSource.hidden = !url;
+    els.btnOpenSource.href = url;
+  }
   if (els.deckListUpdated) els.deckListUpdated.hidden = !editing;
   renderDeckFormSlot();
 }

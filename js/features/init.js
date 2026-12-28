@@ -76,6 +76,7 @@ function getElements() {
     deckUrlHint: document.getElementById('deck-url-hint'),
     btnImportDeckUrl: document.getElementById('btn-import-deck-url'),
     btnRefreshSource: document.getElementById('btn-refresh-source'),
+    btnOpenSource: document.getElementById('btn-open-source'),
     deckUrlError: document.getElementById('deck-url-error'),
     deckUrlSuccess: document.getElementById('deck-url-success'),
 
