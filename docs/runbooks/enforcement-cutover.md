@@ -233,10 +233,9 @@ Payment enforcement is already on (2026-09-25); the changeover does not touch it
      since signup is the path again.
 
 7. **Land the membership section** on `index.html`
-   ([#215](https://github.com/codwats/prism/issues/215), draft PR
-   [#365](https://github.com/codwats/prism/pull/365)) at campaign close, in the
-   same deploy as step 4. Signups reopening early did not move this step: it
-   waits for the campaign block to come out. The membership drawer
+   ([#215](https://github.com/codwats/prism/issues/215),
+   [#365](https://github.com/codwats/prism/pull/365)) — done 2026-12-28, after
+   the campaign closed and the backer codes went out. The membership drawer
    ([#216](https://github.com/codwats/prism/issues/216)) shipped in #249.
 
 The closed-signup window and the campaign-copy window share a start and do not

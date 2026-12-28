@@ -92,7 +92,7 @@ export function membershipPitch({ entitled }) {
   if (entitled) {
     return '<p>Your Membership is included. Your PRISMs sync to every device you sign in to.</p>';
   }
-  return `<p>Everything PRISM does today stays free and stays on this device. A free account adds gallery participation: liking and uploading work. Membership adds sync across devices, PRISM Extras, and a member role in the Discord.</p>
+  return `<p>Your PRISMs work on this device without a Membership. Keep creating, marking and exporting for free. A free account adds gallery participation: liking and uploading work. Membership adds sync across devices, PRISM Extras, and a member role in the Discord.</p>
     <p class="membership-price">${PRICE_LINE}. USD.</p>
     <p class="wa-caption-m">Same price on Stripe or Patreon. ${PATREON_NOT_YET}</p>
     <div class="wa-cluster wa-gap-s wa-justify-content-center">
