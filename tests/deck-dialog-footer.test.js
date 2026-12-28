@@ -12,7 +12,8 @@ globalThis.window = { location: { hash: '' }, addEventListener() {}, removeEvent
 function node() {
 	const n = {
 		parentElement: null, attrs: {}, style: {}, hidden: false, value: '', textContent: '',
-		append(c) { c.parentElement = n; },
+		append(...cs) { for (const c of cs) c.parentElement = n; },
+		prepend(...cs) { n.append(...cs); },
 		contains: () => false,
 		setAttribute(k, v) { n.attrs[k] = v; },
 		removeAttribute(k) { delete n.attrs[k]; },

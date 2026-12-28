@@ -225,67 +225,75 @@
                   <h2 class="wa-heading-m" style="margin: 0;">Add a deck</h2>
                 </div>
                 <div id="deck-form-inline-host">
-                  <form id="deck-form" class="wa-stack wa-gap-l">
-                    <wa-radio-group id="deck-format" label="Format" orientation="horizontal" value="commander">
-                      <wa-radio appearance="button" value="commander">Commander</wa-radio>
-                      <wa-radio appearance="button" value="constructed">Constructed</wa-radio>
-                    </wa-radio-group>
+                  <!-- Three groups. arrangeDeckForm() moves them: Add runs list, details, mark;
+                       Edit runs details, mark, list. -->
+                  <form id="deck-form" class="wa-stack wa-gap-2xl">
+                    <section id="deck-section-list" class="wa-stack wa-gap-m" aria-labelledby="deck-section-list-title">
+                      <h3 id="deck-section-list-title" class="wa-heading-m">Card list</h3>
 
-                    <div class="wa-stack wa-gap-xs">
-                      <div class="wa-cluster wa-gap-s wa-align-items-end">
-                        <wa-input
-                          id="deck-url"
-                          label="Deck URL"
-                          placeholder="A Moxfield, Archidekt, DeckCheck or Commander Template deck URL"
-                          style="flex: 1 1 15rem;"
-                        ></wa-input>
-                        <wa-button type="button" id="btn-import-deck-url" variant="neutral">
-                          <wa-icon slot="start" name="download"></wa-icon>
-                          Import
-                        </wa-button>
+                      <div id="deck-source-group" class="wa-stack wa-gap-xs" hidden>
+                        <div class="wa-cluster wa-gap-xs">
+                          <wa-button type="button" id="btn-refresh-source" variant="neutral" appearance="outlined" size="s" hidden>
+                            <wa-icon slot="start" name="rotate"></wa-icon>
+                            Refresh from saved link
+                          </wa-button>
+                          <wa-button id="btn-open-source" variant="neutral" appearance="plain" size="s" target="_blank" hidden>
+                            <wa-icon name="up-right-from-square" label="Open external list"></wa-icon>
+                          </wa-button>
+                          <wa-tooltip for="btn-open-source">Open external list</wa-tooltip>
+                        </div>
+                        <div id="deck-list-updated" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);" hidden></div>
                       </div>
-                      <span id="deck-url-hint" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">The deck must be public. Import fills in the name, commander, bracket and list.</span>
-                      <div id="deck-url-error" hidden class="wa-caption-s" style="color: var(--wa-color-danger-text);"></div>
-                      <div id="deck-url-success" hidden class="wa-caption-s" style="color: var(--wa-color-success-text);"></div>
-                      <div class="wa-split wa-gap-s">
-                        <wa-button type="button" id="btn-refresh-source" variant="neutral" appearance="outlined" size="s" hidden>
-                          <wa-icon slot="start" name="rotate"></wa-icon>
-                          Refresh from saved link
-                        </wa-button>
-                        <wa-button id="btn-open-source" variant="neutral" appearance="plain" size="s" target="_blank" hidden>
-                          <wa-icon name="up-right-from-square" label="Open external list"></wa-icon>
-                        </wa-button>
-                        <wa-tooltip for="btn-open-source">Open external list</wa-tooltip>
-                      </div>
-                    </div>
 
-                    <wa-divider style="--spacing: 0;"></wa-divider>
-                    <p class="wa-caption-m" style="margin: 0; color: var(--wa-color-neutral-text-subtle);">or paste a list</p>
-
-                    <div class="wa-stack wa-gap-xs">
-                      <wa-textarea
-                        id="deck-list"
-                        label="Decklist"
-                        hint="One card per line, quantity first. Paste from any deck builder."
-                        placeholder="1 Sol Ring&#10;1 Arcane Signet&#10;1 Command Tower&#10;12 Island&#10;..."
-                        rows="8"
-                        required
-                      ></wa-textarea>
-                      <div class="wa-cluster wa-gap-s wa-align-items-center">
-                        <input type="file" id="deck-file-input" accept=".txt,.dec,.dek,.mwDeck" style="display: none;" aria-hidden="true" tabindex="-1" />
-                        <wa-button type="button" id="btn-deck-file" variant="neutral" appearance="outlined" size="s">
-                          <wa-icon slot="start" name="file-arrow-up"></wa-icon>
-                          Upload a file
-                        </wa-button>
-                        <span class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">.txt, .dec, .dek or .mwDeck</span>
+                      <div id="deck-url-group" class="wa-stack wa-gap-xs">
+                        <div class="wa-cluster wa-gap-s wa-align-items-end">
+                          <wa-input
+                            id="deck-url"
+                            label="Deck URL"
+                            placeholder="A Moxfield, Archidekt, DeckCheck or Commander Template deck URL"
+                            style="flex: 1 1 15rem;"
+                          ></wa-input>
+                          <wa-button type="button" id="btn-import-deck-url" variant="neutral">
+                            <wa-icon slot="start" name="download"></wa-icon>
+                            Import
+                          </wa-button>
+                        </div>
+                        <span id="deck-url-hint" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">The deck must be public. Import fills in the name, commander, bracket and list.</span>
+                        <!-- Always rendered, so a message shown inside it is announced -->
+                        <div id="deck-import-messages" aria-live="polite">
+                          <div id="deck-url-error" hidden class="wa-caption-s" style="color: var(--wa-color-danger-text);"></div>
+                          <div id="deck-url-success" hidden class="wa-caption-s" style="color: var(--wa-color-success-text);"></div>
+                        </div>
                       </div>
-                      <div id="deck-list-updated" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);" hidden></div>
-                      <div id="parse-errors" class="wa-stack wa-gap-xs" style="display: none;">
-                        <!-- Parse errors will be shown here -->
-                      </div>
-                    </div>
 
-                    <div class="wa-grid wa-gap-m" style="--min-column-size: 200px;">
+                      <p id="deck-list-or" class="wa-caption-m" style="margin: 0; color: var(--wa-color-neutral-text-subtle);">or paste a list</p>
+
+                      <div id="deck-list-group" class="wa-stack wa-gap-xs">
+                        <wa-textarea
+                          id="deck-list"
+                          label="Decklist"
+                          hint="One card per line, quantity first. Paste from any deck builder."
+                          placeholder="1 Sol Ring&#10;1 Arcane Signet&#10;1 Command Tower&#10;12 Island&#10;..."
+                          rows="8"
+                          required
+                        ></wa-textarea>
+                        <div class="wa-cluster wa-gap-s wa-align-items-center">
+                          <input type="file" id="deck-file-input" accept=".txt,.dec,.dek,.mwDeck" style="display: none;" aria-hidden="true" tabindex="-1" />
+                          <wa-button type="button" id="btn-deck-file" variant="neutral" appearance="outlined" size="s">
+                            <wa-icon slot="start" name="file-arrow-up"></wa-icon>
+                            Upload a file
+                          </wa-button>
+                          <span class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">.txt, .dec, .dek or .mwDeck</span>
+                        </div>
+                        <div id="parse-errors" role="alert" class="wa-stack wa-gap-xs" style="display: none;">
+                          <!-- Parse errors will be shown here -->
+                        </div>
+                      </div>
+                    </section>
+
+                    <section id="deck-section-details" class="wa-stack wa-gap-m" aria-labelledby="deck-section-details-title">
+                      <h3 id="deck-section-details-title" class="wa-heading-m">Deck details</h3>
+
                       <wa-input
                         id="deck-name"
                         label="Deck name"
@@ -293,62 +301,73 @@
                         required
                       ></wa-input>
 
-                      <wa-input
-                        id="deck-commander"
-                        label="Commander"
-                        placeholder="e.g., Alania, Divergent Storm"
-                        required
-                      ></wa-input>
+                      <wa-radio-group id="deck-format" label="Format" orientation="horizontal" value="commander">
+                        <wa-radio appearance="button" value="commander">Commander</wa-radio>
+                        <wa-radio appearance="button" value="constructed">Constructed</wa-radio>
+                      </wa-radio-group>
 
-                      <wa-input
-                        id="deck-commander-2"
-                        label="Second commander"
-                        placeholder="e.g., Partner commander"
-                        hidden
-                      ></wa-input>
-                    </div>
+                      <div id="deck-commander-group" class="wa-stack wa-gap-s">
+                        <wa-input
+                          id="deck-commander"
+                          label="Commander"
+                          placeholder="e.g., Alania, Divergent Storm"
+                          required
+                        ></wa-input>
 
-                    <wa-switch id="deck-two-commanders" size="s">Two commanders</wa-switch>
+                        <wa-switch id="deck-two-commanders" size="s">Two commanders</wa-switch>
 
-                    <wa-radio-group
-                      id="deck-bracket"
-                      label="Bracket (power level)"
-                      orientation="horizontal"
-                      value="2"
-                    >
-                      <wa-radio appearance="button" value="1">1</wa-radio>
-                      <wa-radio appearance="button" value="2">2</wa-radio>
-                      <wa-radio appearance="button" value="3">3</wa-radio>
-                      <wa-radio appearance="button" value="4">4</wa-radio>
-                      <wa-radio appearance="button" value="5">5</wa-radio>
-                    </wa-radio-group>
-
-                    <div class="wa-stack wa-gap-xs">
-                      <div class="wa-cluster wa-gap-xs wa-align-items-baseline">
-                        <span class="wa-caption-m" id="color-swatches-label">Deck color</span>
-                        <span id="deck-color-name" class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);"></span>
+                        <wa-input
+                          id="deck-commander-2"
+                          label="Second commander"
+                          placeholder="e.g., Partner commander"
+                          hidden
+                        ></wa-input>
                       </div>
-                      <div id="color-swatches" class="wa-cluster wa-gap-xs" role="group" aria-labelledby="color-swatches-label">
-                        <!-- initColorSwatches() inserts the 22 pens before the custom picker -->
-                        <input type="color" id="deck-color" class="deck-color-custom" value="#EEB41B" title="Pick a custom color" aria-label="Custom color" />
-                      </div>
-                      <div id="color-warning" class="wa-caption-s" style="color: var(--wa-color-warning-text); display: none;">
-                        <wa-icon name="triangle-exclamation" style="font-size: 0.9em;"></wa-icon>
-                        <span></span>
-                      </div>
-                    </div>
 
-                    <div class="wa-stack wa-gap-xs">
-                      <span class="wa-caption-m">Slot</span>
-                      <div class="wa-cluster wa-gap-s wa-align-items-center">
-                        <span id="deck-slot-label"></span>
-                        <wa-button type="button" id="btn-change-slot" variant="neutral" appearance="outlined" size="s">
-                          <wa-icon slot="start" name="up-down-left-right"></wa-icon>
-                          Change
-                        </wa-button>
+                      <wa-radio-group
+                        id="deck-bracket"
+                        label="Bracket (power level)"
+                        orientation="horizontal"
+                        value="2"
+                      >
+                        <wa-radio appearance="button" value="1">1</wa-radio>
+                        <wa-radio appearance="button" value="2">2</wa-radio>
+                        <wa-radio appearance="button" value="3">3</wa-radio>
+                        <wa-radio appearance="button" value="4">4</wa-radio>
+                        <wa-radio appearance="button" value="5">5</wa-radio>
+                      </wa-radio-group>
+                    </section>
+
+                    <section id="deck-section-mark" class="wa-stack wa-gap-m" aria-labelledby="deck-section-mark-title">
+                      <h3 id="deck-section-mark-title" class="wa-heading-m">Mark</h3>
+
+                      <div class="wa-stack wa-gap-xs">
+                        <div class="wa-cluster wa-gap-xs wa-align-items-baseline">
+                          <span class="wa-caption-m" id="color-swatches-label">Deck color</span>
+                          <span id="deck-color-name" class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);"></span>
+                        </div>
+                        <div id="color-swatches" class="wa-cluster wa-gap-xs" role="group" aria-labelledby="color-swatches-label">
+                          <!-- initColorSwatches() inserts the 22 pens before the custom picker -->
+                          <input type="color" id="deck-color" class="deck-color-custom" value="#EEB41B" title="Pick a custom color" aria-label="Custom color" />
+                        </div>
+                        <div id="color-warning" role="alert" class="wa-caption-s" style="color: var(--wa-color-warning-text); display: none;">
+                          <wa-icon name="triangle-exclamation" style="font-size: 0.9em;"></wa-icon>
+                          <span></span>
+                        </div>
                       </div>
-                      <span id="deck-slot-hint" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);"></span>
-                    </div>
+
+                      <div class="wa-stack wa-gap-xs">
+                        <span class="wa-caption-m">Slot</span>
+                        <div class="wa-cluster wa-gap-s wa-align-items-center">
+                          <span id="deck-slot-label"></span>
+                          <wa-button type="button" id="btn-change-slot" variant="neutral" appearance="outlined" size="s">
+                            <wa-icon slot="start" name="up-down-left-right"></wa-icon>
+                            Change
+                          </wa-button>
+                        </div>
+                        <span id="deck-slot-hint" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);"></span>
+                      </div>
+                    </section>
 
                     <div id="deck-form-actions" class="wa-cluster wa-gap-s deck-form-actions">
                       <wa-button type="submit" id="btn-submit-deck" variant="brand" form="deck-form">
@@ -746,6 +765,15 @@
 
     <!-- Deck dialog: Add and Edit share #deck-form (moved in by placeDeckForm) -->
     <wa-dialog id="deck-dialog" label="Add a deck" style="--width: min(640px, 92vw);"></wa-dialog>
+
+    <!-- Closing the deck dialog with unsaved entries asks here first -->
+    <wa-dialog id="discard-deck-dialog" label="Discard changes?">
+      <p>What you entered for this deck is not saved.</p>
+      <div slot="footer" class="wa-cluster wa-gap-s">
+        <wa-button id="btn-keep-editing" variant="neutral" appearance="outlined">Keep editing</wa-button>
+        <wa-button id="btn-discard-deck" variant="danger">Discard changes</wa-button>
+      </div>
+    </wa-dialog>
 
     <!-- Split Deck Dialog -->
     <wa-dialog id="split-dialog" label="Split deck" style="--width: min(450px, 92vw);">
