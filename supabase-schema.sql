@@ -30,12 +30,19 @@ CREATE TABLE IF NOT EXISTS decks (
   split_group_id UUID,
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now(),
-  cards_updated_at TIMESTAMPTZ
+  cards_updated_at TIMESTAMPTZ,
+  source_url TEXT DEFAULT NULL
 );
 
 -- Migration for existing deployments: tracks when a deck's card list last changed
 -- (distinct from updated_at, which bumps on any deck edit). Nullable; client supplies it.
 ALTER TABLE decks ADD COLUMN IF NOT EXISTS cards_updated_at TIMESTAMPTZ;
+
+-- #594: a save sends an existing deck's row without updated_at. If another device
+-- deleted the deck just before, that upsert inserts it: dated now() it would be
+-- newer than the delete and come back, with no cards, on every device. The epoch
+-- is what the client gives a deck whose cards are not saved yet.
+ALTER TABLE decks ALTER COLUMN updated_at SET DEFAULT 'epoch';
 
 -- ============================================
 -- DECK_CARDS TABLE
@@ -48,6 +55,7 @@ CREATE TABLE IF NOT EXISTS deck_cards (
   is_commander BOOLEAN DEFAULT false,
   is_basic_land BOOLEAN DEFAULT false,
   sleeve TEXT DEFAULT NULL,
+  is_sideboard BOOLEAN DEFAULT false,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
@@ -66,7 +74,7 @@ CREATE INDEX IF NOT EXISTS idx_decks_prism ON decks(prism_id);
 -- ============================================
 CREATE TABLE IF NOT EXISTS app_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
   level TEXT NOT NULL DEFAULT 'info',
   message TEXT NOT NULL,
   metadata JSONB,
@@ -179,19 +187,39 @@ CREATE POLICY "Users can create logs"
 -- RPC: Atomically replace all cards for a deck
 -- Accepts an empty array to clear cards safely.
 -- ============================================
+-- With p_updated_at (#513) it also stamps decks.updated_at in the same
+-- transaction, and writes nothing (returns false) unless the deck still holds
+-- p_expected_updated_at, the value the client staged: another device saved
+-- the deck in between, so the client reports the save failed and retries.
+-- Without it (a client from before #513) it replaces the cards as before.
+-- The 3-argument original is dropped in the same transaction: an old call
+-- (3 named arguments) resolves to this one through the defaults, and two
+-- overloads would make that call ambiguous. Schema-first: run before the client.
+BEGIN;
+DROP FUNCTION IF EXISTS replace_deck_cards(UUID, JSONB, TIMESTAMPTZ);
 CREATE OR REPLACE FUNCTION replace_deck_cards(
   p_deck_id UUID,
   p_cards JSONB,
-  p_created_at TIMESTAMPTZ DEFAULT now()
+  p_created_at TIMESTAMPTZ DEFAULT now(),
+  p_updated_at TIMESTAMPTZ DEFAULT NULL,
+  p_expected_updated_at TIMESTAMPTZ DEFAULT NULL
 )
-RETURNS void
+RETURNS boolean
 LANGUAGE plpgsql
 SECURITY INVOKER
 AS $$
 BEGIN
+  IF p_updated_at IS NOT NULL THEN
+    UPDATE decks SET updated_at = p_updated_at
+      WHERE id = p_deck_id AND updated_at IS NOT DISTINCT FROM p_expected_updated_at;
+    IF NOT FOUND THEN
+      RETURN false;
+    END IF;
+  END IF;
+
   DELETE FROM deck_cards WHERE deck_id = p_deck_id;
 
-  INSERT INTO deck_cards (deck_id, card_name, quantity, is_commander, is_basic_land, sleeve, created_at)
+  INSERT INTO deck_cards (deck_id, card_name, quantity, is_commander, is_basic_land, sleeve, is_sideboard, created_at)
   SELECT
     p_deck_id,
     (c->>'card_name')::TEXT,
@@ -199,15 +227,19 @@ BEGIN
     COALESCE((c->>'is_commander')::BOOLEAN, false),
     COALESCE((c->>'is_basic_land')::BOOLEAN, false),
     c->>'sleeve',
+    COALESCE((c->>'is_sideboard')::BOOLEAN, false),
     p_created_at
   FROM jsonb_array_elements(p_cards) AS c
   WHERE jsonb_array_length(p_cards) > 0;
+
+  RETURN true;
 END;
 $$;
 
 -- SECURITY INVOKER: function runs as the calling user so existing RLS policies
--- on deck_cards apply — users can only replace cards in their own decks.
-GRANT EXECUTE ON FUNCTION replace_deck_cards(UUID, JSONB, TIMESTAMPTZ) TO authenticated;
+-- on decks and deck_cards apply — users can only replace cards in their own decks.
+GRANT EXECUTE ON FUNCTION replace_deck_cards(UUID, JSONB, TIMESTAMPTZ, TIMESTAMPTZ, TIMESTAMPTZ) TO authenticated;
+COMMIT;
 
 -- ============================================
 -- MIGRATION: Widen decks.stripe_position from 1..32 to 1..48
@@ -253,6 +285,19 @@ COMMIT;
 BEGIN;
   ALTER TABLE deck_cards
     ADD COLUMN IF NOT EXISTS sleeve TEXT DEFAULT NULL;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Add decks.source_url (#377)
+-- ============================================
+-- The Moxfield/Archidekt URL a deck was imported from, so "Copy for
+-- Moxfield/Archidekt" can diff against the live site deck. Rides the deck
+-- row's updated_at like the other deck fields. Schema-first: PRISM_SELECT
+-- reads the column, so run this before deploying the client.
+-- Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE decks
+    ADD COLUMN IF NOT EXISTS source_url TEXT DEFAULT NULL;
 COMMIT;
 
 -- ============================================
@@ -411,7 +456,7 @@ CREATE TABLE IF NOT EXISTS gallery_artists (
   avatar_url TEXT,
   links JSONB DEFAULT '[]'::jsonb,      -- [{label, icon, family?, href}]
   is_partner BOOLEAN NOT NULL DEFAULT false,
-  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL, -- a page with approved work outlives its account (privacy.html)
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
@@ -492,23 +537,7 @@ CREATE TRIGGER trg_gallery_likes_counter
   AFTER INSERT OR DELETE ON gallery_likes
   FOR EACH ROW EXECUTE FUNCTION gallery_likes_counter();
 
--- Download counter, login-gated (authenticated only).
-CREATE OR REPLACE FUNCTION increment_gallery_download(p_artwork_id UUID)
-RETURNS void
-LANGUAGE sql
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  UPDATE gallery_artworks
-  SET downloads_count = downloads_count + 1
-  WHERE id = p_artwork_id AND status = 'approved'
-    AND (type <> 'alter' OR downloads_enabled); -- display-only Alters never count (#342)
-$$;
-
--- Supabase grants anon directly, so revoking from public alone leaves it callable (#231, #357).
-REVOKE EXECUTE ON FUNCTION increment_gallery_download(UUID) FROM public;
-REVOKE EXECUTE ON FUNCTION increment_gallery_download(UUID) FROM anon;
-GRANT EXECUTE ON FUNCTION increment_gallery_download(UUID) TO authenticated;
+-- Download counter: see MIGRATION: one counted download per account (#441), near the end of this file.
 
 -- Owner metadata edits. A plain owner-UPDATE policy can't work here: RLS
 -- WITH CHECK can't compare OLD vs NEW, so any policy permissive enough to
@@ -640,6 +669,12 @@ CREATE POLICY "Users submit artworks for review"
     AND downloads_count = 0
     AND reviewed_at IS NULL
     AND reviewed_by IS NULL
+    -- The image must sit in the caller's own folder: an admin deleting the row
+    -- also removes its image, so a borrowed path would delete someone else's.
+    AND (storage.foldername(image_path))[1] = auth.uid()::text
+    -- The 10-pending cap (#437) is the gallery_artworks_pending_cap trigger: a
+    -- count here sees the statement-start snapshot, so one multi-row INSERT
+    -- would pass it whole.
   );
 
 DROP POLICY IF EXISTS "Admins moderate artworks" ON gallery_artworks;
@@ -648,23 +683,9 @@ CREATE POLICY "Admins moderate artworks"
   USING (is_gallery_admin())
   WITH CHECK (is_gallery_admin());
 
--- Owners may resubmit a rejected upload — it must go back to pending and
--- can't pick up privileges on the way.
+-- Owners resubmit a rejected upload through resubmit_own_gallery_artwork
+-- (#392); the owner-UPDATE policy that used to allow it is gone (#393).
 DROP POLICY IF EXISTS "Owners resubmit rejected artworks" ON gallery_artworks;
-CREATE POLICY "Owners resubmit rejected artworks"
-  ON gallery_artworks FOR UPDATE
-  USING (uploader_id = auth.uid() AND status = 'rejected')
-  WITH CHECK (
-    uploader_id = auth.uid()
-    AND status = 'pending'
-    AND highlighted = false
-    AND store_url IS NULL
-    AND artist_id IS NULL
-    AND likes_count = 0
-    AND downloads_count = 0
-    AND reviewed_at IS NULL
-    AND reviewed_by IS NULL
-  );
 
 DROP POLICY IF EXISTS "Owners withdraw own artworks" ON gallery_artworks;
 CREATE POLICY "Owners withdraw own artworks"
@@ -692,8 +713,9 @@ CREATE POLICY "Users unlike artworks"
 
 -- ---- Storage: public bucket, uuid paths ----
 -- Public-read display bucket. Discovery is controlled by table RLS (pending
--- art is never listed and paths are unguessable uuids); there is deliberately
--- NO SELECT policy on storage.objects so the bucket can't be listed via API.
+-- art is never listed and paths are unguessable uuids). The only SELECT policy
+-- on storage.objects is own-folder (or admin), below: a bucket-wide one would let
+-- anyone list the bucket via API.
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES ('gallery-art', 'gallery-art', true, 10485760, ARRAY['image/png', 'image/jpeg', 'image/webp'])
 ON CONFLICT (id) DO UPDATE
@@ -710,12 +732,31 @@ CREATE POLICY "Users upload gallery art to own folder"
     AND (storage.foldername(name))[1] = auth.uid()::text
   );
 
+-- An uploader can't delete an image while an artwork uses it (#433): with the
+-- own-folder INSERT they could swap other art in behind a row that is approved,
+-- or that an admin is looking at. Withdrawing deletes the row first, then the file.
 DROP POLICY IF EXISTS "Users or admins delete gallery art" ON storage.objects;
 CREATE POLICY "Users or admins delete gallery art"
   ON storage.objects FOR DELETE TO authenticated
   USING (
     bucket_id = 'gallery-art'
-    AND ((storage.foldername(name))[1] = auth.uid()::text OR is_gallery_admin())
+    AND (
+      is_gallery_admin()
+      OR ((storage.foldername(name))[1] = auth.uid()::text
+          AND NOT EXISTS (SELECT 1 FROM gallery_artworks a
+                          WHERE a.image_path = storage.objects.name))
+    )
+  );
+
+-- The Storage API removes files with DELETE ... WHERE, and Postgres needs a
+-- SELECT policy on the rows that WHERE reads: without one an owner's remove()
+-- deleted nothing (#443). Own folder only, so other users' files stay unlisted.
+DROP POLICY IF EXISTS "Users or admins read own gallery art rows" ON storage.objects;
+CREATE POLICY "Users or admins read own gallery art rows"
+  ON storage.objects FOR SELECT TO authenticated
+  USING (
+    bucket_id = 'gallery-art'
+    AND (is_gallery_admin() OR (storage.foldername(name))[1] = auth.uid()::text)
   );
 
 -- ============================================
@@ -941,14 +982,11 @@ BEGIN;
     IF v_email IS NOT NULL AND v_email !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' THEN
       RAISE EXCEPTION 'Commission email is not a valid address' USING ERRCODE = 'check_violation';
     END IF;
-    IF nullif(btrim(coalesce(p_avatar_url, '')), '') !~* '^https://' THEN
+    -- Checked one field at a time for the message; the table CHECK (#394) is the backstop.
+    IF NOT gallery_artist_urls_https(p_avatar_url, '[]'::jsonb) THEN
       RAISE EXCEPTION 'Avatar must be an https:// address' USING ERRCODE = 'check_violation';
     END IF;
-    -- CASE, not OR: jsonb_array_elements raises on a non-array, and OR has no evaluation order.
-    -- Parenthesised: PL/pgSQL ends an IF condition at the first bare THEN.
-    IF (CASE WHEN jsonb_typeof(coalesce(p_links, '[]'::jsonb)) <> 'array' THEN true
-             ELSE EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(p_links, '[]'::jsonb)) l
-                          WHERE coalesce(l->>'href', '') !~* '^https://') END) THEN
+    IF NOT gallery_artist_urls_https(NULL, p_links) THEN
       RAISE EXCEPTION 'Every link must be an https:// address' USING ERRCODE = 'check_violation';
     END IF;
     IF coalesce(p_commissions_open, false) AND v_email IS NULL
@@ -979,8 +1017,8 @@ COMMIT;
 -- ============================================
 -- MIGRATION: Commission relay ledger (#325)
 -- ============================================
--- One row per relayed Commission, written by the /api/commission edge function
--- with the service role after Resend accepts the email. It is the rate-limit
+-- One row per relayed Commission, claimed by the /api/commission edge function
+-- through claim_gallery_commission_send (#391) before it emails. It is the rate-limit
 -- ledger (3 per requester per 24 h, 1 per requester per artist per 24 h) and
 -- deliberately keeps no message body or address. Tests: tests/gallery-artists.sql.
 BEGIN;
@@ -1003,8 +1041,9 @@ COMMIT;
 -- MIGRATION: Review notification ledger (#333)
 -- ============================================
 -- One row per upload or claim the admins were emailed about, written by the
--- /api/gallery-notify edge function with the service role after Resend accepts.
--- The primary key is the dedupe: at most one email per item.
+-- /api/gallery-notify edge function with the service role before the email is
+-- sent, and deleted again if Resend refuses it.
+-- The primary key is the dedupe: at most one email per item, even when racing.
 -- Tests: tests/gallery-artists.sql.
 BEGIN;
   CREATE TABLE IF NOT EXISTS gallery_review_notices (
@@ -1271,6 +1310,41 @@ BEGIN;
 COMMIT;
 
 -- ============================================
+-- MIGRATION: Resubmit a rejected artwork through an RPC (#392)
+-- ============================================
+-- Replaces the "Owners resubmit rejected artworks" UPDATE policy, whose WITH
+-- CHECK can't stop other fields (created_at) changing too. Only the review
+-- fields move. The policy was dropped once this client was live (#393).
+-- Errors: P0002 not the caller's rejected upload; 42501 already 10 pending (#437).
+-- Tests: tests/gallery-artists.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION resubmit_own_gallery_artwork(p_artwork_id UUID)
+    RETURNS void
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    -- Same 10-pending cap as the upload INSERT policy (#437).
+    IF (SELECT count(*) FROM gallery_artworks
+          WHERE uploader_id = auth.uid() AND status = 'pending') >= 10 THEN
+      RAISE EXCEPTION 'You already have 10 uploads waiting for review' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    UPDATE gallery_artworks
+      SET status = 'pending', reject_reason = NULL, reviewed_at = NULL, reviewed_by = NULL
+      WHERE id = p_artwork_id AND uploader_id = auth.uid() AND status = 'rejected';
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'No rejected upload of yours to resubmit' USING ERRCODE = 'no_data_found';
+    END IF;
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION resubmit_own_gallery_artwork(UUID) FROM public;
+  REVOKE EXECUTE ON FUNCTION resubmit_own_gallery_artwork(UUID) FROM anon;
+  GRANT EXECUTE ON FUNCTION resubmit_own_gallery_artwork(UUID) TO authenticated;
+COMMIT;
+
+-- ============================================
 -- MIGRATION: Founders and the entitlement predicate
 -- ============================================
 -- Safe to deploy before the cutover: while app_config.payment_enforcement is
@@ -1284,6 +1358,26 @@ BEGIN;
 
   ALTER TABLE founders ENABLE ROW LEVEL SECURITY;
   -- founders: RLS enabled, zero policies — service role and SECURITY DEFINER only.
+
+  -- Printed 1-year codes (#574), here because is_entitled() reads them: its one
+  -- definition is below, so no re-run can take a source of Membership out of it
+  -- (tests/schema-rerun-entitlement.sql). Redeeming is in the #574 block.
+  CREATE TABLE IF NOT EXISTS year_codes (
+    code_hash TEXT PRIMARY KEY,
+    batch TEXT NOT NULL,
+    cancelled_at TIMESTAMPTZ,
+    redeemed_at TIMESTAMPTZ,
+    -- redeemed_at stays when the account is deleted, so a code cannot grant twice.
+    redeemed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    ends_at TIMESTAMPTZ,
+    CHECK ((redeemed_at IS NULL) = (ends_at IS NULL)),
+    CHECK (redeemed_at IS NOT NULL OR redeemed_by IS NULL),
+    CHECK (cancelled_at IS NULL OR redeemed_at IS NULL)
+  );
+  CREATE INDEX IF NOT EXISTS year_codes_redeemed_by ON year_codes (redeemed_by);
+  ALTER TABLE year_codes ENABLE ROW LEVEL SECURITY;
+  -- Zero policies, like backer_codes. The checkout function reads running years.
+  GRANT SELECT ON year_codes TO service_role;
 
   CREATE OR REPLACE FUNCTION is_entitled()
     RETURNS BOOLEAN
@@ -1300,7 +1394,9 @@ BEGIN;
       OR EXISTS (SELECT 1 FROM founders WHERE user_id = auth.uid())
       OR EXISTS (SELECT 1 FROM subscriptions
                   WHERE user_id = auth.uid()
-                    AND status IN ('active', 'trialing', 'past_due', 'unpaid'));
+                    AND status IN ('active', 'trialing', 'past_due', 'unpaid'))
+      OR EXISTS (SELECT 1 FROM year_codes
+                  WHERE redeemed_by = auth.uid() AND ends_at > now());
   $$;
 
   -- Both revokes are needed. Supabase's stock setup grants EXECUTE on public-
@@ -1462,3 +1558,1401 @@ BEGIN
   -- the world that runs at midnight or on the hour.
   PERFORM cron.schedule('prune-app-logs', '17 4 * * *', 'SELECT public.prune_app_logs();');
 END $$;
+
+-- ============================================
+-- MIGRATION: Swap Queue (#364)
+-- ============================================
+-- One row per Planned swap. Deploy before the client that selects it: the
+-- PRISM load embeds planned_swaps, so a missing table fails every cloud read.
+-- Merged by id on updated_at in the client, never with the prism row; the
+-- client supplies updated_at (no trigger, see the trigger migration above).
+-- Owner-only through the prism, like decks. INSERT gated on entitlement (the
+-- queue is an Extra); UPDATE/DELETE/SELECT are not, so a Lapse leaves the rows
+-- where they are and they come back on rejoining.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS planned_swaps (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    prism_id UUID REFERENCES prisms(id) ON DELETE CASCADE NOT NULL,
+    deck_id UUID REFERENCES decks(id) ON DELETE CASCADE NOT NULL,
+    incoming TEXT NOT NULL,
+    outgoing TEXT,
+    copies INTEGER NOT NULL DEFAULT 1 CHECK (copies >= 1),
+    note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_planned_swaps_prism ON planned_swaps(prism_id);
+  CREATE INDEX IF NOT EXISTS idx_planned_swaps_deck ON planned_swaps(deck_id);
+
+  ALTER TABLE planned_swaps ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON planned_swaps FROM anon;
+
+  DROP POLICY IF EXISTS "Users can view planned swaps in own prisms" ON planned_swaps;
+  CREATE POLICY "Users can view planned swaps in own prisms"
+    ON planned_swaps FOR SELECT
+    USING (prism_id IN (SELECT id FROM prisms WHERE user_id = auth.uid()));
+
+  DROP POLICY IF EXISTS "Users can create planned swaps in own prisms" ON planned_swaps;
+  CREATE POLICY "Users can create planned swaps in own prisms"
+    ON planned_swaps FOR INSERT
+    WITH CHECK (
+      prism_id IN (SELECT id FROM prisms WHERE user_id = auth.uid())
+      AND deck_id IN (SELECT id FROM decks WHERE prism_id = planned_swaps.prism_id)
+      AND is_entitled()
+    );
+
+  DROP POLICY IF EXISTS "Users can update planned swaps in own prisms" ON planned_swaps;
+  CREATE POLICY "Users can update planned swaps in own prisms"
+    ON planned_swaps FOR UPDATE
+    USING (prism_id IN (SELECT id FROM prisms WHERE user_id = auth.uid()))
+    WITH CHECK (
+      prism_id IN (SELECT id FROM prisms WHERE user_id = auth.uid())
+      AND deck_id IN (SELECT id FROM decks WHERE prism_id = planned_swaps.prism_id)
+    );
+
+  DROP POLICY IF EXISTS "Users can delete planned swaps in own prisms" ON planned_swaps;
+  CREATE POLICY "Users can delete planned swaps in own prisms"
+    ON planned_swaps FOR DELETE
+    USING (prism_id IN (SELECT id FROM prisms WHERE user_id = auth.uid()));
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Commission relay claims the send before emailing (#391)
+-- ============================================
+-- The /api/commission edge function calls this with the service role before it
+-- emails. It holds a per-requester lock so two racing sends run one at a time,
+-- checks both limits (3 per requester, 1 per requester per Artist, rolling
+-- 24 hours), then records the send. Returns the new ledger row's id, or null
+-- when a limit is hit. On a Resend failure the edge function deletes the row.
+-- The limits live here and nowhere else. Tests: tests/gallery-artists.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION claim_gallery_commission_send(p_user_id UUID, p_artist_id UUID, p_artwork_id UUID DEFAULT NULL)
+    RETURNS uuid
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    v_id UUID;
+  BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('gallery_commission_send:' || p_user_id::text, 0));
+    IF EXISTS (
+      SELECT 1 FROM gallery_commission_sends
+        WHERE user_id = p_user_id AND created_at >= now() - interval '24 hours'
+        HAVING count(*) >= 3 OR bool_or(artist_id = p_artist_id)
+    ) THEN
+      RETURN NULL;
+    END IF;
+    INSERT INTO gallery_commission_sends (user_id, artist_id, artwork_id)
+      VALUES (p_user_id, p_artist_id, p_artwork_id)
+      RETURNING id INTO v_id;
+    RETURN v_id;
+  END;
+  $$;
+
+  -- Service role only (the edge function): the caller names the requester.
+  REVOKE EXECUTE ON FUNCTION claim_gallery_commission_send(UUID, UUID, UUID) FROM public;
+  REVOKE EXECUTE ON FUNCTION claim_gallery_commission_send(UUID, UUID, UUID) FROM anon;
+  REVOKE EXECUTE ON FUNCTION claim_gallery_commission_send(UUID, UUID, UUID) FROM authenticated;
+  GRANT EXECUTE ON FUNCTION claim_gallery_commission_send(UUID, UUID, UUID) TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: https-only artist links on every write (#394)
+-- ============================================
+-- update_own_gallery_artist and the admin-create edge function already refuse
+-- non-https URLs, but an admin Edit is a direct UPDATE under the admin policy.
+-- The CHECK binds every path (23514); the RPC calls the same helper for its messages.
+-- Before the first run on a live database, list the rows that would fail it and fix them:
+--   SELECT id, name, avatar_url, links FROM gallery_artists
+--   WHERE NOT gallery_artist_urls_https(avatar_url, links);
+-- (Create the function below first.) Tests: tests/gallery-artists.sql.
+BEGIN;
+  -- A blank or null avatar is allowed; links must be an array and every href https://.
+  CREATE OR REPLACE FUNCTION gallery_artist_urls_https(p_avatar_url TEXT, p_links JSONB)
+    RETURNS boolean
+    LANGUAGE sql
+    IMMUTABLE
+    SET search_path = public, pg_temp
+  AS $$
+    SELECT coalesce(nullif(btrim(coalesce(p_avatar_url, '')), '') ~* '^https://', true)
+      -- CASE, not AND: jsonb_array_elements raises on a non-array, and AND has no evaluation order.
+      AND CASE WHEN jsonb_typeof(coalesce(p_links, '[]'::jsonb)) <> 'array' THEN false
+               ELSE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(p_links, '[]'::jsonb)) l
+                                WHERE coalesce(l->>'href', '') !~* '^https://') END
+  $$;
+
+  ALTER TABLE gallery_artists DROP CONSTRAINT IF EXISTS gallery_artists_urls_https;
+  ALTER TABLE gallery_artists ADD CONSTRAINT gallery_artists_urls_https
+    CHECK (gallery_artist_urls_https(avatar_url, links));
+COMMIT;
+
+-- ============================================
+-- MIGRATION: site-wide duplicates saved (home page counter)
+-- ============================================
+-- Per card name, the copies every synced PRISM no longer needs: a card in N
+-- logical decks needs its largest deck's copies, not the sum. A split group is
+-- one logical deck (its variants share copies), so it counts its largest
+-- variant. Basic lands are left out. Only synced PRISMs are in the database,
+-- so local-only collections are not counted. Aggregates only; no user, PRISM
+-- or deck is named. Service role only: /api/prism-savings prices the result.
+-- The page is public and members write their own rows, so a deck counts at most
+-- 100 copies of a card and a PRISM saves at most 1,000: one account can't set the
+-- totals with a few huge or negative rows.
+-- Tests: tests/site-card-savings.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION site_card_savings()
+    RETURNS TABLE (card_name TEXT, saved_copies BIGINT)
+    LANGUAGE sql
+    STABLE
+    SET search_path = public, pg_temp
+  AS $$
+    WITH per_deck AS (  -- separate-sleeve rows of one card are summed first
+      SELECT d.prism_id, coalesce(d.split_group_id, d.id) AS logical_id, c.card_name, least(sum(greatest(c.quantity, 0)), 100) AS qty
+      FROM deck_cards c JOIN decks d ON d.id = c.deck_id
+      WHERE NOT c.is_basic_land
+      GROUP BY d.prism_id, d.id, c.card_name
+    ), per_logical AS (
+      SELECT prism_id, logical_id, card_name, max(qty) AS qty
+      FROM per_deck GROUP BY prism_id, logical_id, card_name
+    ), per_prism AS (
+      SELECT card_name, least(sum(qty) - max(qty), 1000) AS saved
+      FROM per_logical GROUP BY prism_id, card_name
+    )
+    SELECT card_name, sum(saved)::bigint
+    FROM per_prism GROUP BY card_name HAVING sum(saved) > 0
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION site_card_savings() FROM public;
+  REVOKE EXECUTE ON FUNCTION site_card_savings() FROM anon;
+  REVOKE EXECUTE ON FUNCTION site_card_savings() FROM authenticated;
+  GRANT EXECUTE ON FUNCTION site_card_savings() TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: deck counts for the public stats page (#515)
+-- ============================================
+-- One row of totals across every synced PRISM. A split group is one logical
+-- deck. The multi_deck_* pair covers only PRISMs with two or more logical
+-- decks: the page's averages skip the rest. Service role only.
+-- Tests: tests/site-card-savings.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION site_deck_stats()
+    RETURNS TABLE (total_decks BIGINT, multi_deck_prisms BIGINT, multi_deck_decks BIGINT)
+    LANGUAGE sql
+    STABLE
+    SET search_path = public, pg_temp
+  AS $$
+    WITH per_prism AS (
+      SELECT count(DISTINCT coalesce(split_group_id, id)) AS n FROM decks GROUP BY prism_id
+    )
+    SELECT coalesce(sum(n), 0)::bigint,
+           count(*) FILTER (WHERE n >= 2),
+           coalesce(sum(n) FILTER (WHERE n >= 2), 0)::bigint
+    FROM per_prism
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION site_deck_stats() FROM public;
+  REVOKE EXECUTE ON FUNCTION site_deck_stats() FROM anon;
+  REVOKE EXECUTE ON FUNCTION site_deck_stats() FROM authenticated;
+  GRANT EXECUTE ON FUNCTION site_deck_stats() TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Gallery artwork text length limits (#437)
+-- ============================================
+-- title 120, description 2000, artist_name 80, original_card_name 200 on every
+-- new write (upload, owner-edit RPC, admin edit). A trigger, not a CHECK: a
+-- CHECK re-tests the whole row on every UPDATE, so an older over-length row
+-- would refuse likes and download counts. Only text a write changes is checked.
+-- Errors: 23514. Tests: tests/gallery-artists.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION gallery_artworks_check_text_lengths()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    -- On INSERT, OLD is NULL, so every non-null field counts as changed.
+    IF (char_length(NEW.title) > 120 AND NEW.title IS DISTINCT FROM OLD.title)
+       OR (char_length(NEW.description) > 2000 AND NEW.description IS DISTINCT FROM OLD.description)
+       OR (char_length(NEW.artist_name) > 80 AND NEW.artist_name IS DISTINCT FROM OLD.artist_name)
+       OR (char_length(NEW.original_card_name) > 200 AND NEW.original_card_name IS DISTINCT FROM OLD.original_card_name) THEN
+      RAISE EXCEPTION 'Gallery artwork text is too long' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS gallery_artworks_text_lengths ON gallery_artworks;
+  CREATE TRIGGER gallery_artworks_text_lengths
+    BEFORE INSERT OR UPDATE OF title, description, artist_name, original_card_name ON gallery_artworks
+    FOR EACH ROW EXECUTE FUNCTION gallery_artworks_check_text_lengths();
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Gallery pending-upload cap (#437)
+-- ============================================
+-- At most 10 pending artworks per uploader; each one emails every admin.
+-- Approved and rejected rows don't count. A row-level BEFORE trigger, not the
+-- INSERT policy: it sees the rows the same statement already inserted, so a
+-- multi-row INSERT past the cap fails and rolls back whole. The resubmit RPC
+-- checks the same cap. shortcut: two concurrent transactions can still
+-- overshoot by a few; fine for a review-email ceiling, add a lock if it matters.
+-- Errors: 42501 (the client shows the cap message). Tests: tests/gallery-artists.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION gallery_artworks_check_pending_cap()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    IF NEW.status = 'pending' AND (
+      SELECT count(*) FROM gallery_artworks a
+      WHERE a.uploader_id = NEW.uploader_id AND a.status = 'pending'
+    ) >= 10 THEN
+      RAISE EXCEPTION 'Already 10 uploads waiting for review' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS gallery_artworks_pending_cap ON gallery_artworks;
+  CREATE TRIGGER gallery_artworks_pending_cap
+    BEFORE INSERT ON gallery_artworks
+    FOR EACH ROW EXECUTE FUNCTION gallery_artworks_check_pending_cap();
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Add deck_cards.is_sideboard (#29)
+-- ============================================
+-- A Constructed deck's Sideboard card: it shares the deck box, so it gets the
+-- deck's mark; the flag only keeps the main/side split for the decklist text
+-- and export. Rides the deck row, so it merges with the deck, like sleeve.
+-- replace_deck_cards writes it. Schema-first: PRISM_SELECT reads the column.
+-- Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE deck_cards
+    ADD COLUMN IF NOT EXISTS is_sideboard BOOLEAN DEFAULT false;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: one counted download per account per artwork (#441)
+-- ============================================
+-- increment_gallery_download used to add one on every call, so any signed-in
+-- user could inflate downloads_count (the downloads sort). The first call by an
+-- account records (user, artwork) here and counts; repeats succeed and change
+-- nothing. Private: RLS on, no policies; only the SECURITY DEFINER RPC touches
+-- it. Existing counts are left as they are. Tests: tests/gallery-artists.sql.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS gallery_downloads (
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+    artwork_id UUID REFERENCES gallery_artworks(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    PRIMARY KEY (user_id, artwork_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gallery_downloads_artwork ON gallery_downloads(artwork_id);
+  ALTER TABLE gallery_downloads ENABLE ROW LEVEL SECURITY;
+
+  -- Login-gated (authenticated only).
+  CREATE OR REPLACE FUNCTION increment_gallery_download(p_artwork_id UUID)
+  RETURNS void
+  LANGUAGE sql
+  SECURITY DEFINER
+  SET search_path = public, pg_temp
+  AS $$
+    WITH first_time AS (
+      INSERT INTO gallery_downloads (user_id, artwork_id)
+      SELECT auth.uid(), id FROM gallery_artworks
+      WHERE id = p_artwork_id AND status = 'approved'
+        AND (type <> 'alter' OR downloads_enabled) -- display-only Alters never count (#342)
+      ON CONFLICT DO NOTHING
+      RETURNING artwork_id
+    )
+    UPDATE gallery_artworks SET downloads_count = downloads_count + 1
+    WHERE id IN (SELECT artwork_id FROM first_time);
+  $$;
+
+  -- Supabase grants anon directly, so revoking from public alone leaves it callable (#231, #357).
+  REVOKE EXECUTE ON FUNCTION increment_gallery_download(UUID) FROM public;
+  REVOKE EXECUTE ON FUNCTION increment_gallery_download(UUID) FROM anon;
+  GRANT EXECUTE ON FUNCTION increment_gallery_download(UUID) TO authenticated;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Token pack choices (#412)
+-- ============================================
+-- One row per (prism, kind, Token type, deck): a hand-added token for one
+-- deck ('added', included false = unticked), one side of a double-sided
+-- pairing ('paired'), or a hide ('hidden'); deck_id is '' off 'added'.
+-- oracle_id is Scryfall's. Deploy before the client that selects it: the
+-- PRISM load embeds token_choices, so a missing table fails every cloud read.
+-- The client merges rows by (kind, oracle_id, deck_id) on updated_at, newer
+-- wins, and only upserts: undoing a choice writes a newer row (included false,
+-- NULL paired_with, hidden false), so no row is deleted except by the PRISM's
+-- cascade. deck_id is TEXT with no foreign key on purpose: a row for a deck
+-- deleted elsewhere must still save, and the client ignores it. The client
+-- supplies updated_at (no trigger, see above). Owner-only through the prism,
+-- like planned_swaps. The Token pack is free, so INSERT has no is_entitled()
+-- gate. Tests: tests/token-choices.sql.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS token_choices (
+    prism_id UUID REFERENCES prisms(id) ON DELETE CASCADE NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('added', 'paired', 'hidden')),
+    oracle_id TEXT NOT NULL CHECK (length(oracle_id) BETWEEN 1 AND 64),
+    deck_id TEXT NOT NULL DEFAULT '' CHECK (length(deck_id) <= 64 AND (kind = 'added') = (deck_id <> '')),
+    name TEXT CHECK (length(name) <= 200),
+    included BOOLEAN,
+    paired_with TEXT CHECK (length(paired_with) <= 64),
+    hidden BOOLEAN,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (prism_id, kind, oracle_id, deck_id)
+  );
+
+  ALTER TABLE token_choices ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON token_choices FROM anon;
+
+  DROP POLICY IF EXISTS "Users can view token choices in own prisms" ON token_choices;
+  CREATE POLICY "Users can view token choices in own prisms"
+    ON token_choices FOR SELECT
+    USING (prism_id IN (SELECT id FROM prisms WHERE user_id = auth.uid()));
+
+  DROP POLICY IF EXISTS "Users can create token choices in own prisms" ON token_choices;
+  CREATE POLICY "Users can create token choices in own prisms"
+    ON token_choices FOR INSERT
+    WITH CHECK (prism_id IN (SELECT id FROM prisms WHERE user_id = auth.uid()));
+
+  DROP POLICY IF EXISTS "Users can update token choices in own prisms" ON token_choices;
+  CREATE POLICY "Users can update token choices in own prisms"
+    ON token_choices FOR UPDATE
+    USING (prism_id IN (SELECT id FROM prisms WHERE user_id = auth.uid()))
+    WITH CHECK (prism_id IN (SELECT id FROM prisms WHERE user_id = auth.uid()));
+
+  DROP POLICY IF EXISTS "Users can delete token choices in own prisms" ON token_choices;
+  CREATE POLICY "Users can delete token choices in own prisms"
+    ON token_choices FOR DELETE
+    USING (prism_id IN (SELECT id FROM prisms WHERE user_id = auth.uid()));
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Add prisms.mark_times (#500)
+-- ============================================
+-- When each marked_cards key was last marked or un-marked, as { key: ISO time }:
+-- a key in marked_cards was marked then, a key not in it was un-marked then.
+-- The client merges marks per key, newer time wins, so an un-mark reaches a
+-- device that still holds the mark and a re-mark beats an older un-mark. Not
+-- pruned: an un-mark must outlive every stale copy that still holds the mark.
+-- Deploy before the client that selects it: PRISM_SELECT reads the column, so
+-- a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS mark_times JSONB NOT NULL DEFAULT '{}'::jsonb;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Add prisms.name_updated_at (#506)
+-- ============================================
+-- When the PRISM was last renamed. The client merges the name on this time,
+-- not on whole-PRISM updated_at, which every mark bumps, so a later mark on
+-- another device no longer reverts a rename. NULL on existing rows: the merge
+-- keeps the old whole-PRISM rule until one side renames.
+-- Deploy before the client that selects it: PRISM_SELECT reads the column, so
+-- a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS name_updated_at TIMESTAMPTZ DEFAULT NULL;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Add prisms proxy columns (#547)
+-- ============================================
+-- proxies: { normalized card name: proxy copies } across the PRISM, never on
+-- deck rows. proxy_times: { name: ISO time } of each count's last change; the
+-- client merges counts per name, newer time wins, like mark_times. The raw
+-- count is kept; the client caps it at the copies the PRISM needs. Both must be
+-- objects, and each count whole copies, at least 1 (no entry is 0), or every
+-- client's read of the PRISM breaks (the backup import keeps the same).
+-- use_proxies: the PRISM menu's Proxies toggle, merged on its own
+-- use_proxies_updated_at, not updated_at, which every mark bumps (like
+-- use_dedicated_commander_copies). Off and NULL on existing rows.
+-- Deploy before the client that selects them: PRISM_SELECT reads the columns,
+-- so a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+-- prisms_merge_proxies runs the client's per-name merge again on every write
+-- of the counts, against the row as it is then: a device whose merge read the
+-- row before another device saved it can't drop or roll back that device's
+-- counts. Ties go to the write, like the client's ties to local.
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS proxies JSONB NOT NULL DEFAULT '{}'::jsonb
+      CHECK (jsonb_typeof(proxies) = 'object'
+        AND NOT jsonb_path_exists(proxies, 'strict $.* ? (@.type() != "number" || @ < 1 || @.floor() != @)')),
+    ADD COLUMN IF NOT EXISTS proxy_times JSONB NOT NULL DEFAULT '{}'::jsonb
+      CHECK (jsonb_typeof(proxy_times) = 'object'),
+    ADD COLUMN IF NOT EXISTS use_proxies BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS use_proxies_updated_at TIMESTAMPTZ DEFAULT NULL;
+
+  CREATE OR REPLACE FUNCTION prisms_merge_proxies()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    -- Not objects: leave the row for the CHECKs to refuse.
+    IF jsonb_typeof(NEW.proxies) <> 'object' OR jsonb_typeof(NEW.proxy_times) <> 'object' THEN
+      RETURN NEW;
+    END IF;
+    -- Per name, the stored side wins only with a newer time (no time is oldest).
+    WITH names AS (
+      SELECT name, COALESCE((OLD.proxy_times->>name)::timestamptz, '-infinity')
+                 > COALESCE((NEW.proxy_times->>name)::timestamptz, '-infinity') AS stored_wins
+      FROM jsonb_object_keys(OLD.proxies || NEW.proxies || OLD.proxy_times || NEW.proxy_times) AS name
+    ), kept AS (
+      SELECT name,
+        CASE WHEN stored_wins THEN OLD.proxies->name ELSE NEW.proxies->name END AS copies,
+        CASE WHEN stored_wins THEN OLD.proxy_times->name ELSE NEW.proxy_times->name END AS changed_at
+      FROM names
+    )
+    SELECT COALESCE(jsonb_object_agg(name, copies) FILTER (WHERE copies IS NOT NULL), '{}'),
+           COALESCE(jsonb_object_agg(name, changed_at) FILTER (WHERE changed_at IS NOT NULL), '{}')
+    INTO NEW.proxies, NEW.proxy_times
+    FROM kept;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS prisms_merge_proxies ON prisms;
+  CREATE TRIGGER prisms_merge_proxies
+    BEFORE UPDATE OF proxies, proxy_times ON prisms
+    FOR EACH ROW EXECUTE FUNCTION prisms_merge_proxies();
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Add prisms Pool marks toggle (#548)
+-- ============================================
+-- use_pool_marks: the PRISM menu's Pool marks toggle, merged on its own
+-- use_pool_marks_updated_at, not updated_at, which every mark bumps (like
+-- use_proxies). Off and NULL on existing rows. The Pool mark's Done ticks are
+-- marked_cards keys (`pool:` + card name or batch key) and its Marks to Clear rows ride
+-- removed_cards, so they need no column.
+-- Deploy before the client that selects them: PRISM_SELECT reads the columns,
+-- so a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS use_pool_marks BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS use_pool_marks_updated_at TIMESTAMPTZ DEFAULT NULL;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Add prisms proxy mark option (#549)
+-- ============================================
+-- use_proxy_marks: "Also paint the proxy mark", nested under Proxies in the
+-- PRISM menu, merged on its own use_proxy_marks_updated_at like use_pool_marks.
+-- Off and NULL on existing rows. Its Done ticks are marked_cards keys
+-- (`proxy:` + card name + `|` + marks painted) and its Marks to Clear rows
+-- ride removed_cards, so they need no column.
+-- Deploy before the client that selects them: PRISM_SELECT reads the columns,
+-- so a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS use_proxy_marks BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS use_proxy_marks_updated_at TIMESTAMPTZ DEFAULT NULL;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Discord account lookup for the ops bot (#556)
+-- ============================================
+-- Discord sign-in and Connect Discord keep the Discord user id in
+-- auth.identities (provider 'discord', provider_id), so no column of ours holds
+-- it. The ops bot asks which PRISM account a Discord user belongs to; NULL
+-- when none is linked. Service role only: a client could map any Discord user
+-- to an account id. Safe to re-run (CREATE OR REPLACE).
+BEGIN;
+  CREATE OR REPLACE FUNCTION user_for_discord(discord_id TEXT)
+    RETURNS UUID
+    LANGUAGE sql
+    STABLE
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+    SELECT user_id FROM auth.identities
+    WHERE provider = 'discord' AND provider_id = discord_id;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION user_for_discord(TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION user_for_discord(TEXT) FROM anon;
+  REVOKE EXECUTE ON FUNCTION user_for_discord(TEXT) FROM authenticated;
+  GRANT EXECUTE ON FUNCTION user_for_discord(TEXT) TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Team ops page (#557)
+-- ============================================
+-- ops.html, team-only: commitments and ideas (ops_items), their comments and
+-- date-move events (ops_comments), vendor and creator records (contacts) and
+-- their communication log (contact_notes). Private business data: every table
+-- is readable and writable only when is_team() is true, and anon holds no
+-- privilege. Add a member with
+--   INSERT INTO team_members (user_id, name) VALUES ('<auth.users uuid>', '<first name>');
+-- The Discord bot (#558) writes as the service role, which bypasses RLS.
+-- "Waits on" for a task that waits on another task is worked out when reading,
+-- never stored; ops_items_guard refuses a cycle. Tests: tests/ops.sql.
+-- Safe to re-run.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS team_members (
+    user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
+  CREATE OR REPLACE FUNCTION is_team()
+  RETURNS BOOLEAN
+  LANGUAGE sql
+  STABLE
+  SECURITY DEFINER
+  SET search_path = public, pg_temp
+  AS $$
+    SELECT EXISTS (SELECT 1 FROM team_members WHERE user_id = auth.uid());
+  $$;
+  REVOKE EXECUTE ON FUNCTION is_team() FROM public;
+  REVOKE EXECUTE ON FUNCTION is_team() FROM anon;
+  GRANT EXECUTE ON FUNCTION is_team() TO authenticated;
+
+  -- The team reads its own roster (names for owners and authors); rows are added by hand.
+  ALTER TABLE team_members ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON team_members FROM anon;
+  DROP POLICY IF EXISTS "Team reads the team" ON team_members;
+  CREATE POLICY "Team reads the team" ON team_members FOR SELECT USING (is_team());
+
+  CREATE TABLE IF NOT EXISTS contacts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    kind TEXT NOT NULL CHECK (kind IN ('vendor', 'creator')),
+    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+    contact_person TEXT CHECK (length(contact_person) <= 200),
+    email TEXT CHECK (length(email) <= 320),
+    phone TEXT CHECK (length(phone) <= 60),
+    website TEXT CHECK (length(website) <= 2000),
+    product_links TEXT CHECK (length(product_links) <= 4000),
+    -- vendor
+    quote TEXT CHECK (length(quote) <= 2000),
+    moq TEXT CHECK (length(moq) <= 200),
+    lead_time TEXT CHECK (length(lead_time) <= 200),
+    payment_terms TEXT CHECK (length(payment_terms) <= 2000),
+    -- creator
+    handle TEXT CHECK (length(handle) <= 200),
+    platform TEXT CHECK (length(platform) <= 200),
+    affiliate TEXT CHECK (length(affiliate) <= 2000),
+    kit_sent DATE,
+    content_links TEXT CHECK (length(content_links) <= 4000),
+    payout_owed NUMERIC(10, 2) CHECK (payout_owed >= 0),
+    payout_paid NUMERIC(10, 2) CHECK (payout_paid >= 0),
+    created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL DEFAULT auth.uid(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
+  CREATE TABLE IF NOT EXISTS ops_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    kind TEXT NOT NULL CHECK (kind IN ('task', 'idea')),
+    -- An idea's tag: Merch, Cons or Other.
+    topic TEXT NOT NULL DEFAULT 'other' CHECK (topic IN ('merch', 'cons', 'other')),
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
+    notes TEXT CHECK (length(notes) <= 8000),
+    owner UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    due DATE,
+    -- One or the other: something outside the team, or another task.
+    waits_on TEXT CHECK (length(waits_on) <= 200),
+    waits_on_item UUID REFERENCES ops_items(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped')),
+    done_at TIMESTAMPTZ,
+    contact UUID REFERENCES contacts(id) ON DELETE SET NULL,
+    source TEXT NOT NULL DEFAULT 'site' CHECK (source IN ('site', 'discord')),
+    source_link TEXT CHECK (length(source_link) <= 2000),
+    created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL DEFAULT auth.uid(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (waits_on IS NULL OR waits_on_item IS NULL),
+    CHECK (waits_on_item IS DISTINCT FROM id)
+  );
+  CREATE INDEX IF NOT EXISTS ops_items_waits_on_item ON ops_items (waits_on_item);
+  -- Why the due date moved: set with the update that moves it, turned into an
+  -- event comment by ops_items_guard and never kept on the row.
+  ALTER TABLE ops_items ADD COLUMN IF NOT EXISTS due_reason TEXT CHECK (length(due_reason) <= 200);
+  -- A commitment has an owner and a due date; an idea needs neither.
+  ALTER TABLE ops_items DROP CONSTRAINT IF EXISTS ops_items_task_has_owner_and_due;
+  ALTER TABLE ops_items ADD CONSTRAINT ops_items_task_has_owner_and_due
+    CHECK (kind <> 'task' OR (owner IS NOT NULL AND due IS NOT NULL));
+
+  CREATE TABLE IF NOT EXISTS ops_comments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    item UUID NOT NULL REFERENCES ops_items(id) ON DELETE CASCADE,
+    author UUID REFERENCES auth.users(id) ON DELETE SET NULL DEFAULT auth.uid(),
+    type TEXT NOT NULL DEFAULT 'comment' CHECK (type IN ('comment', 'event')),
+    body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 4000),
+    link TEXT CHECK (length(link) <= 2000),
+    source TEXT NOT NULL DEFAULT 'site' CHECK (source IN ('site', 'discord')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS ops_comments_item ON ops_comments (item);
+
+  CREATE TABLE IF NOT EXISTS contact_notes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    contact UUID NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    author UUID REFERENCES auth.users(id) ON DELETE SET NULL DEFAULT auth.uid(),
+    body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 4000),
+    link TEXT CHECK (length(link) <= 2000),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS contact_notes_contact ON contact_notes (contact);
+
+  -- Stamps updated_at and done_at (the board's Done this week), writes the
+  -- event line when a commitment's due date moves (in the same statement, from
+  -- the date the update replaces), and refuses a waits-on cycle (A waits on B,
+  -- B waits on A) however long. Invoker: the caller already reads every item.
+  CREATE OR REPLACE FUNCTION ops_items_guard()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    NEW.updated_at := now();
+    IF NEW.status = 'done' AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'done') THEN
+      NEW.done_at := now();
+    ELSIF NEW.status <> 'done' THEN
+      NEW.done_at := NULL;
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.kind = 'task' AND NEW.kind = 'task' AND NEW.due IS DISTINCT FROM OLD.due THEN
+      INSERT INTO ops_comments (item, type, body) VALUES (NEW.id, 'event',
+        'Moved the due date from ' || to_char(OLD.due, 'Mon FMDD') || ' to ' || to_char(NEW.due, 'Mon FMDD') || '.'
+        || coalesce(' Reason: ' || nullif(btrim(NEW.due_reason), ''), ''));
+    END IF;
+    NEW.due_reason := NULL;
+    IF NEW.waits_on_item IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.waits_on_item IS DISTINCT FROM OLD.waits_on_item) THEN
+      -- One waits-on write at a time, so two concurrent edits can't each pass the check and close a cycle.
+      PERFORM pg_advisory_xact_lock(hashtext('ops_items_waits_on'));
+    END IF;
+    IF NEW.waits_on_item IS NOT NULL AND EXISTS (
+      WITH RECURSIVE chain(id) AS (
+        SELECT NEW.waits_on_item
+        UNION
+        SELECT i.waits_on_item FROM ops_items i JOIN chain c ON i.id = c.id
+        WHERE i.waits_on_item IS NOT NULL
+      )
+      SELECT 1 FROM chain WHERE id = NEW.id
+    ) THEN
+      RAISE EXCEPTION 'ops item % would wait on itself', NEW.id USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+  DROP TRIGGER IF EXISTS ops_items_guard ON ops_items;
+  CREATE TRIGGER ops_items_guard BEFORE INSERT OR UPDATE ON ops_items
+    FOR EACH ROW EXECUTE FUNCTION ops_items_guard();
+
+  CREATE OR REPLACE FUNCTION ops_touch_updated_at()
+  RETURNS TRIGGER
+  LANGUAGE plpgsql
+  SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    NEW.updated_at := now();
+    RETURN NEW;
+  END;
+  $$;
+  DROP TRIGGER IF EXISTS contacts_touch ON contacts;
+  CREATE TRIGGER contacts_touch BEFORE UPDATE ON contacts
+    FOR EACH ROW EXECUTE FUNCTION ops_touch_updated_at();
+  DROP TRIGGER IF EXISTS ops_comments_touch ON ops_comments;
+  CREATE TRIGGER ops_comments_touch BEFORE UPDATE ON ops_comments
+    FOR EACH ROW EXECUTE FUNCTION ops_touch_updated_at();
+
+  ALTER TABLE contacts ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE ops_items ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE ops_comments ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE contact_notes ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON contacts, ops_items, ops_comments, contact_notes FROM anon;
+
+  DROP POLICY IF EXISTS "Team only" ON contacts;
+  CREATE POLICY "Team only" ON contacts FOR ALL USING (is_team()) WITH CHECK (is_team());
+  DROP POLICY IF EXISTS "Team only" ON ops_items;
+  CREATE POLICY "Team only" ON ops_items FOR ALL USING (is_team()) WITH CHECK (is_team());
+
+  -- Comments and notes: the team reads and adds; each author edits or deletes only their own.
+  DROP POLICY IF EXISTS "Team reads comments" ON ops_comments;
+  CREATE POLICY "Team reads comments" ON ops_comments FOR SELECT USING (is_team());
+  DROP POLICY IF EXISTS "Team adds own comments" ON ops_comments;
+  CREATE POLICY "Team adds own comments" ON ops_comments FOR INSERT
+    WITH CHECK (is_team() AND author = auth.uid() AND source = 'site');
+  -- No UPDATE policy: WITH CHECK can't compare OLD with NEW, so it would let
+  -- an author change type, source or item. Edits go through edit_own_ops_comment.
+  DROP POLICY IF EXISTS "Authors edit own comments" ON ops_comments;
+  DROP POLICY IF EXISTS "Authors delete own comments" ON ops_comments;
+  CREATE POLICY "Authors delete own comments" ON ops_comments FOR DELETE
+    USING (is_team() AND author = auth.uid());
+
+  DROP POLICY IF EXISTS "Team reads notes" ON contact_notes;
+  CREATE POLICY "Team reads notes" ON contact_notes FOR SELECT USING (is_team());
+  DROP POLICY IF EXISTS "Team adds own notes" ON contact_notes;
+  CREATE POLICY "Team adds own notes" ON contact_notes FOR INSERT
+    WITH CHECK (is_team() AND author = auth.uid());
+  DROP POLICY IF EXISTS "Authors edit own notes" ON contact_notes;
+  DROP POLICY IF EXISTS "Authors delete own notes" ON contact_notes;
+  CREATE POLICY "Authors delete own notes" ON contact_notes FOR DELETE
+    USING (is_team() AND author = auth.uid());
+
+  -- An author rewrites the body of their own comment, nothing else. Events
+  -- (date moves) are history and can't be edited. P0002 when no such comment.
+  CREATE OR REPLACE FUNCTION edit_own_ops_comment(p_id UUID, p_body TEXT)
+  RETURNS VOID
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    UPDATE ops_comments SET body = p_body
+    WHERE id = p_id AND author = auth.uid() AND type = 'comment' AND is_team();
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'no comment of yours to edit' USING ERRCODE = 'P0002';
+    END IF;
+  END;
+  $$;
+  REVOKE EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) FROM anon;
+  GRANT EXECUTE ON FUNCTION edit_own_ops_comment(UUID, TEXT) TO authenticated;
+COMMIT;
+-- ============================================
+-- MIGRATION: Backer claim codes
+-- ============================================
+-- The backer survey never asked for a PRISM email, so the email match above
+-- only works for a backer who signs up with their Kickstarter email. Claim
+-- codes are the other way in, redeemed on any signed-in account (a different
+-- email, or a gift). A backer can hold several codes (seats), one Founder grant
+-- each, for tiers that include more than one lifetime Membership. Seat 1 is the
+-- backer's own and is tied to their allowlist email: the email match and the
+-- seat 1 code consume each other, so it grants once either way. Only the
+-- SHA-256 of a code is stored. Rows are loaded with scripts/backer-codes.mjs
+-- (runbook: enforcement-cutover.md). Safe to re-run.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS backer_codes (
+    code_hash TEXT PRIMARY KEY,
+    backer_number INTEGER NOT NULL,
+    seat INTEGER NOT NULL CHECK (seat >= 1),
+    email TEXT REFERENCES backer_allowlist(email),
+    claimed_at TIMESTAMPTZ,
+    claimed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    UNIQUE (backer_number, seat),
+    CHECK ((seat = 1) = (email IS NOT NULL))
+  );
+  ALTER TABLE backer_codes ENABLE ROW LEVEL SECURITY;
+  -- Zero policies, like backer_allowlist.
+
+  -- Failed redemptions per account, for the rate limit. Zero policies.
+  CREATE TABLE IF NOT EXISTS backer_code_attempts (
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    attempted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS backer_code_attempts_user_time
+    ON backer_code_attempts (user_id, attempted_at);
+  ALTER TABLE backer_code_attempts ENABLE ROW LEVEL SECURITY;
+
+  -- Same as #240, plus: an email claim also uses up that backer's seat 1 code,
+  -- and an existing Founder leaves both unused so the seat can be gifted (as
+  -- redeem_backer_code's already_founder does). Lock order everywhere is
+  -- allowlist row, then code row.
+  CREATE OR REPLACE FUNCTION claim_backer_membership()
+    RETURNS BOOLEAN
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    caller_id UUID := auth.uid();
+    claimed_email TEXT;
+  BEGIN
+    -- Same per-account lock as redeem_backer_code, so the two paths can't each
+    -- pass the Founder check and spend two seats on one account.
+    PERFORM pg_advisory_xact_lock(hashtextextended('backer_claim:' || caller_id::text, 0));
+    IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN RETURN false; END IF;
+
+    UPDATE backer_allowlist
+    SET claimed_at = now(), claimed_by = caller_id
+    WHERE email = (
+      SELECT lower(btrim(u.email)) FROM auth.users u
+      WHERE u.id = caller_id AND u.email_confirmed_at IS NOT NULL
+    ) AND claimed_at IS NULL
+    RETURNING email INTO claimed_email;
+
+    IF NOT FOUND THEN RETURN false; END IF;
+
+    UPDATE backer_codes SET claimed_at = now(), claimed_by = caller_id
+    WHERE email = claimed_email AND claimed_at IS NULL;
+    INSERT INTO founders (user_id) VALUES (caller_id)
+    ON CONFLICT (user_id) DO NOTHING;
+    RETURN true;
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION claim_backer_membership() FROM public;
+  REVOKE EXECUTE ON FUNCTION claim_backer_membership() FROM anon;
+  GRANT EXECUTE ON FUNCTION claim_backer_membership() TO authenticated;
+
+  -- Returns 'claimed', 'yours' (this account already holds the seat),
+  -- 'already_founder' (code left unused, so it can be gifted), 'used',
+  -- 'invalid' or 'rate_limited'. Must match normalizeClaimCode in
+  -- scripts/backer-codes.mjs: drop separators and the PRISM prefix, read O as 0
+  -- and I or L as 1.
+  CREATE OR REPLACE FUNCTION redeem_backer_code(p_code TEXT)
+    RETURNS TEXT
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    caller_id UUID := auth.uid();
+    body TEXT := regexp_replace(upper(coalesce(p_code, '')), '[^0-9A-Z]', '', 'g');
+    hashed TEXT;
+    seat_email TEXT;
+    seat_claimed TIMESTAMPTZ;
+    seat_holder UUID;
+  BEGIN
+    IF caller_id IS NULL THEN RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501'; END IF;
+    IF body LIKE 'PRISM%' THEN body := substr(body, 6); END IF;
+    body := translate(body, 'OIL', '011');
+
+    -- 10 wrong codes an hour per account. A code is 40 random bits, so this
+    -- only has to stop a script, not a patient guesser. The lock (shared with
+    -- claim_backer_membership) stops parallel calls from all reading the count
+    -- before any of them inserts, and from both paths granting one account.
+    PERFORM pg_advisory_xact_lock(hashtextextended('backer_claim:' || caller_id::text, 0));
+    IF (SELECT count(*) FROM backer_code_attempts
+        WHERE user_id = caller_id AND attempted_at > now() - interval '1 hour') >= 10 THEN
+      RETURN 'rate_limited';
+    END IF;
+
+    hashed := encode(sha256(convert_to(body, 'UTF8')), 'hex');
+    -- Seat 1 also counts as spent when its allowlist row is, in case a load
+    -- raced an email claim and left the code row unmarked.
+    SELECT c.email, coalesce(c.claimed_at, a.claimed_at), coalesce(c.claimed_by, a.claimed_by)
+      INTO seat_email, seat_claimed, seat_holder
+    FROM backer_codes c LEFT JOIN backer_allowlist a ON a.email = c.email
+    WHERE c.code_hash = hashed;
+    IF NOT FOUND THEN
+      DELETE FROM backer_code_attempts
+      WHERE user_id = caller_id AND attempted_at < now() - interval '1 day';
+      INSERT INTO backer_code_attempts (user_id) VALUES (caller_id);
+      RETURN 'invalid';
+    END IF;
+
+    -- After the lookup, so already_founder only ever names a real, unused code.
+    -- 'yours': the email match already put this seat on this account.
+    IF seat_claimed IS NOT NULL THEN
+      RETURN CASE WHEN seat_holder = caller_id THEN 'yours' ELSE 'used' END;
+    END IF;
+    IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN
+      RETURN 'already_founder';
+    END IF;
+
+    -- Seat 1: take the allowlist row first (same lock order as the email claim).
+    IF seat_email IS NOT NULL THEN
+      UPDATE backer_allowlist SET claimed_at = now(), claimed_by = caller_id
+      WHERE email = seat_email AND claimed_at IS NULL;
+      IF NOT FOUND THEN RETURN 'used'; END IF;
+    END IF;
+
+    UPDATE backer_codes SET claimed_at = now(), claimed_by = caller_id
+    WHERE code_hash = hashed AND claimed_at IS NULL;
+    IF NOT FOUND THEN
+      -- Only reachable for seats 2+; seat 1 was settled by the allowlist lock.
+      IF seat_email IS NOT NULL THEN RAISE EXCEPTION 'seat 1 code and allowlist disagree'; END IF;
+      RETURN 'used';
+    END IF;
+
+    INSERT INTO founders (user_id) VALUES (caller_id) ON CONFLICT (user_id) DO NOTHING;
+    RETURN 'claimed';
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION redeem_backer_code(TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION redeem_backer_code(TEXT) FROM anon;
+  GRANT EXECUTE ON FUNCTION redeem_backer_code(TEXT) TO authenticated;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Delete a user's app_logs with the account
+-- ============================================
+-- Account deletion promises the logs go (privacy.html), and some carry the
+-- email. The edge function deletes them before the auth user, but a tab still
+-- signed in could write one after that; SET NULL kept it, unlinked. Cascade
+-- takes it with the user. Undo: re-add with ON DELETE SET NULL.
+BEGIN;
+  ALTER TABLE app_logs
+    DROP CONSTRAINT IF EXISTS app_logs_user_id_fkey,
+    ADD CONSTRAINT app_logs_user_id_fkey
+      FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Membership panel on the ops page (#580)
+-- ============================================
+-- billing_interval ('month' or 'year', Stripe's price.recurring.interval) is
+-- written by the webhook, so the panel can split monthly from yearly: the
+-- price ids live only in Netlify env. Rows written before this column fill in
+-- at their next subscription event, or by hand from the two price ids.
+-- The panel's counts, ops_membership_counts(), are in the #574 block below.
+-- Safe to re-run.
+BEGIN;
+  ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS billing_interval TEXT;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Discord Founder role (#207)
+-- ============================================
+-- The Discord ids of Founders who linked Discord, for the scheduled
+-- founder-roles function (netlify/functions/founder-roles.mts), which gives
+-- each the Founder role on the server. Ids only, no emails. Service role only:
+-- a client could list who is a Founder. Test: tests/founder-discord.sql.
+-- Safe to re-run (CREATE OR REPLACE).
+BEGIN;
+  CREATE OR REPLACE FUNCTION founder_discord_ids()
+    RETURNS TABLE (discord_id TEXT)
+    LANGUAGE sql
+    STABLE
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+    SELECT i.provider_id FROM founders f
+    JOIN auth.identities i ON i.user_id = f.user_id AND i.provider = 'discord';
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION founder_discord_ids() FROM public;
+  REVOKE EXECUTE ON FUNCTION founder_discord_ids() FROM anon;
+  REVOKE EXECUTE ON FUNCTION founder_discord_ids() FROM authenticated;
+  GRANT EXECUTE ON FUNCTION founder_discord_ids() TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Printed 1-year Membership codes (#574)
+-- ============================================
+-- One year of Membership from redemption, on any signed-in account. Nothing is
+-- billed, so Stripe has no part in it and subscriptions, which the webhook owns,
+-- is never written here. The grant is the code's own row: redeemed_by and
+-- ends_at. When it ends, is_entitled() turns false: an ordinary Lapse. Unused
+-- codes never expire; a batch's unused codes are cancelled by hand (runbook:
+-- enforcement-cutover.md). Only the SHA-256 of a code is stored, loaded with
+-- scripts/year-codes.mjs. A code has 12 characters after PRISM and a lifetime
+-- code 8, so the two can never be the same.
+-- The year_codes table and is_entitled() are in the "Founders and the
+-- entitlement predicate" block above: run that one first, or this one fails.
+-- Tests: tests/year-codes.sql, tests/year-codes-parallel.sql. Safe to re-run.
+BEGIN;
+  -- When the caller's running year ends, for the profile. NULL without one, and
+  -- for a Founder, whose Membership does not end.
+  CREATE OR REPLACE FUNCTION year_membership_ends_at()
+    RETURNS TIMESTAMPTZ
+    LANGUAGE sql
+    STABLE
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+    SELECT max(ends_at) FROM year_codes
+    WHERE redeemed_by = auth.uid() AND ends_at > now()
+      AND NOT EXISTS (SELECT 1 FROM founders WHERE user_id = auth.uid());
+  $$;
+  REVOKE EXECUTE ON FUNCTION year_membership_ends_at() FROM public;
+  REVOKE EXECUTE ON FUNCTION year_membership_ends_at() FROM anon;
+  GRANT EXECUTE ON FUNCTION year_membership_ends_at() TO authenticated;
+
+  -- Returns 'claimed', 'yours' (this account redeemed it before), 'used',
+  -- 'cancelled', 'invalid', 'rate_limited', or a refusal that leaves the code
+  -- unused: 'already_founder', 'already_member' (paying) or 'already_running'
+  -- (another 1-year code). Reads a code, locks the account and limits wrong
+  -- tries exactly as redeem_backer_code does; the two share the lock and the
+  -- attempts, so change them together.
+  CREATE OR REPLACE FUNCTION redeem_year_code(p_code TEXT)
+    RETURNS TEXT
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    caller_id UUID := auth.uid();
+    body TEXT := regexp_replace(upper(coalesce(p_code, '')), '[^0-9A-Z]', '', 'g');
+    code year_codes%ROWTYPE;
+  BEGIN
+    IF caller_id IS NULL THEN RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501'; END IF;
+    IF body LIKE 'PRISM%' THEN body := substr(body, 6); END IF;
+    body := translate(body, 'OIL', '011');
+
+    PERFORM pg_advisory_xact_lock(hashtextextended('backer_claim:' || caller_id::text, 0));
+    IF (SELECT count(*) FROM backer_code_attempts
+        WHERE user_id = caller_id AND attempted_at > now() - interval '1 hour') >= 10 THEN
+      RETURN 'rate_limited';
+    END IF;
+
+    -- The row lock makes a second account, or a batch being cancelled, wait and
+    -- then see what this call wrote.
+    SELECT * INTO code FROM year_codes
+    WHERE code_hash = encode(sha256(convert_to(body, 'UTF8')), 'hex') FOR UPDATE;
+    IF NOT FOUND THEN
+      DELETE FROM backer_code_attempts
+      WHERE user_id = caller_id AND attempted_at < now() - interval '1 day';
+      INSERT INTO backer_code_attempts (user_id) VALUES (caller_id);
+      RETURN 'invalid';
+    END IF;
+
+    -- Spent and cancelled first, so a refusal only ever names a code that can be given away.
+    IF code.redeemed_at IS NOT NULL THEN
+      RETURN CASE WHEN code.redeemed_by = caller_id THEN 'yours' ELSE 'used' END;
+    END IF;
+    IF code.cancelled_at IS NOT NULL THEN RETURN 'cancelled'; END IF;
+    IF EXISTS (SELECT 1 FROM founders WHERE user_id = caller_id) THEN
+      RETURN 'already_founder';
+    END IF;
+    IF EXISTS (SELECT 1 FROM subscriptions WHERE user_id = caller_id
+                AND status IN ('active', 'trialing', 'past_due', 'unpaid')) THEN
+      RETURN 'already_member';
+    END IF;
+    IF EXISTS (SELECT 1 FROM year_codes WHERE redeemed_by = caller_id AND ends_at > now()) THEN
+      RETURN 'already_running';
+    END IF;
+
+    UPDATE year_codes
+    SET redeemed_at = now(), redeemed_by = caller_id, ends_at = now() + interval '1 year'
+    WHERE code_hash = code.code_hash;
+    RETURN 'claimed';
+  END;
+  $$;
+  REVOKE EXECUTE ON FUNCTION redeem_year_code(TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION redeem_year_code(TEXT) FROM anon;
+  GRANT EXECUTE ON FUNCTION redeem_year_code(TEXT) TO authenticated;
+
+  -- The ops page's Membership panel (#580): counts only, never an email or a
+  -- per-account row, and raises unless is_team(). Tests: tests/ops.sql.
+  CREATE OR REPLACE FUNCTION ops_membership_counts()
+  RETURNS JSONB
+  LANGUAGE plpgsql
+  STABLE
+  SECURITY DEFINER
+  SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    result JSONB;
+  BEGIN
+    IF NOT is_team() THEN
+      RAISE EXCEPTION 'team only' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    -- The entitled statuses, and what counts as a running year, are
+    -- is_entitled()'s; keep them in step.
+    WITH entitled AS (
+      SELECT user_id, cancel_at_period_end, current_period_end FROM subscriptions
+      WHERE status IN ('active', 'trialing', 'past_due', 'unpaid')
+    ), years AS (
+      SELECT DISTINCT redeemed_by AS user_id FROM year_codes
+      WHERE redeemed_by IS NOT NULL AND ends_at > now()
+    ), members AS (
+      SELECT f.user_id IS NOT NULL AS founder, e.user_id IS NOT NULL AS subscribed
+      FROM founders f FULL JOIN entitled e USING (user_id) FULL JOIN years y USING (user_id)
+    ), by_status AS (
+      SELECT status,
+             count(*) FILTER (WHERE billing_interval = 'month') AS monthly,
+             count(*) FILTER (WHERE billing_interval = 'year') AS yearly,
+             count(*) FILTER (WHERE billing_interval IS DISTINCT FROM 'month'
+                                AND billing_interval IS DISTINCT FROM 'year') AS other
+      FROM subscriptions GROUP BY status
+    )
+    SELECT jsonb_build_object(
+      'members', (SELECT jsonb_build_object(
+          'founders_only', count(*) FILTER (WHERE founder AND NOT subscribed),
+          'subscription_only', count(*) FILTER (WHERE subscribed AND NOT founder),
+          'both', count(*) FILTER (WHERE founder AND subscribed),
+          'year_code_only', count(*) FILTER (WHERE NOT founder AND NOT subscribed),
+          'total', count(*)) FROM members),
+      'subscriptions', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+          'status', status, 'monthly', monthly, 'yearly', yearly, 'other', other) ORDER BY status)
+        FROM by_status), '[]'::jsonb),
+      'backer_seats', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_codes),
+      'backer_emails', (SELECT jsonb_build_object('claimed', count(claimed_at), 'total', count(*)) FROM backer_allowlist),
+      'attention', jsonb_build_object(
+        -- A Founder already has Membership for life, so a renewing subscription charges them for nothing.
+        'founders_renewing', (SELECT count(*) FROM entitled e JOIN founders f USING (user_id)
+                              WHERE NOT e.cancel_at_period_end),
+        -- Past its period end yet still entitled: the webhook may have missed an event.
+        'stale_periods', (SELECT count(*) FROM entitled WHERE current_period_end < now()))
+    ) INTO result;
+    RETURN result;
+  END;
+  $$;
+  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM public;
+  REVOKE EXECUTE ON FUNCTION ops_membership_counts() FROM anon;
+  GRANT EXECUTE ON FUNCTION ops_membership_counts() TO authenticated;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Deck history (#495)
+-- ============================================
+-- One row per save that changed a deck's cards: changes is a list of lines
+-- like "+1 Sol Ring", kind says what the save was. id and changed_at are the
+-- client's. A row never changes, so there is no UPDATE policy: the client adds
+-- the rows the cloud lacks (ON CONFLICT DO NOTHING) and deletes the ones past
+-- the deck's latest 100. Rows go with their deck. Keyed by deck first, which
+-- also serves the per-deck read. Owner-only through the deck, like deck_cards;
+-- history is free, so INSERT has no is_entitled() gate (the client pauses its
+-- writes on a Lapse). The client reads it in a query of its own, not in
+-- PRISM_SELECT: without this table decks sync as usual and history stays on
+-- each device until it exists. The deploy schema check does not cover it.
+-- Tests: tests/deck-history.sql.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS deck_history (
+    deck_id UUID REFERENCES decks(id) ON DELETE CASCADE NOT NULL,
+    id UUID NOT NULL,
+    changed_at TIMESTAMPTZ NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('added', 'edit', 'import', 'swap')),
+    changes JSONB NOT NULL CHECK (jsonb_typeof(changes) = 'array'),
+    PRIMARY KEY (deck_id, id)
+  );
+
+  ALTER TABLE deck_history ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON deck_history FROM anon;
+
+  DROP POLICY IF EXISTS "Users can view history of own decks" ON deck_history;
+  CREATE POLICY "Users can view history of own decks"
+    ON deck_history FOR SELECT
+    USING (deck_id IN (SELECT d.id FROM decks d JOIN prisms p ON d.prism_id = p.id WHERE p.user_id = auth.uid()));
+
+  DROP POLICY IF EXISTS "Users can add history to own decks" ON deck_history;
+  CREATE POLICY "Users can add history to own decks"
+    ON deck_history FOR INSERT
+    WITH CHECK (deck_id IN (SELECT d.id FROM decks d JOIN prisms p ON d.prism_id = p.id WHERE p.user_id = auth.uid()));
+
+  DROP POLICY IF EXISTS "Users can delete history of own decks" ON deck_history;
+  CREATE POLICY "Users can delete history of own decks"
+    ON deck_history FOR DELETE
+    USING (deck_id IN (SELECT d.id FROM decks d JOIN prisms p ON d.prism_id = p.id WHERE p.user_id = auth.uid()));
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Surplus list (#514)
+-- ============================================
+-- Cards a player owns outside their decks: one row per card and account, beside
+-- `prisms`, not under one. card_key is the client's normalized card name.
+-- quantity 0 is a removed card, kept so the removal reaches every device, which
+-- is why there is no DELETE policy (rows go with the account). updated_at is
+-- the client's time of the change: surplus_cards_keep_newest runs the client's
+-- merge again, so a device that has not read a newer change can't undo it.
+-- INSERT is gated on is_entitled(), which an upsert's updates pass through too;
+-- reading never is. The client reads it in a query of its own, not in
+-- PRISM_SELECT: without this table PRISMs sync as usual and the list stays on
+-- each device until it exists. The deploy schema check does not cover it.
+-- Tests: tests/surplus-cards.sql.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS surplus_cards (
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+    card_key TEXT NOT NULL CHECK (char_length(card_key) BETWEEN 1 AND 400), -- lowercasing can lengthen a name
+    name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 200),
+    quantity INTEGER NOT NULL CHECK (quantity BETWEEN 0 AND 9999),
+    updated_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (user_id, card_key)
+  );
+
+  ALTER TABLE surplus_cards ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON surplus_cards FROM anon;
+
+  DROP POLICY IF EXISTS "Users can view own surplus list" ON surplus_cards;
+  CREATE POLICY "Users can view own surplus list"
+    ON surplus_cards FOR SELECT
+    USING (user_id = (SELECT auth.uid()));
+
+  DROP POLICY IF EXISTS "Members can add to own surplus list" ON surplus_cards;
+  CREATE POLICY "Members can add to own surplus list"
+    ON surplus_cards FOR INSERT
+    WITH CHECK (user_id = (SELECT auth.uid()) AND (SELECT is_entitled()));
+
+  DROP POLICY IF EXISTS "Users can update own surplus list" ON surplus_cards;
+  CREATE POLICY "Users can update own surplus list"
+    ON surplus_cards FOR UPDATE
+    USING (user_id = (SELECT auth.uid()))
+    WITH CHECK (user_id = (SELECT auth.uid()));
+
+  CREATE OR REPLACE FUNCTION surplus_cards_keep_newest()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    IF NEW.updated_at < OLD.updated_at THEN
+      RETURN NULL; -- leaves the row as it is
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS surplus_cards_keep_newest ON surplus_cards;
+  CREATE TRIGGER surplus_cards_keep_newest
+    BEFORE UPDATE ON surplus_cards
+    FOR EACH ROW EXECUTE FUNCTION surplus_cards_keep_newest();
+COMMIT;
+
+-- ============================================
+-- MIGRATION: A password set before the address was confirmed is dropped
+-- ============================================
+-- Anyone can sign up with someone else's address. Supabase Auth keeps that first
+-- password when the owner signs up again, accepts an invite or resets, so the
+-- stranger could sign in to the owner's account, with its backer Membership or
+-- artist page. The first confirmation therefore clears it, and the page the
+-- mailed link opens asks for a password (askAboutLanding in auth.js).
+-- Run it only once that client is live: an older one never asks, and a new user
+-- would have to reset their password to sign in again.
+-- confirmation_sent_at: an account made already confirmed (Discord, the admin
+-- API, or "Confirm email" switched off) got no such link, so it keeps its password.
+-- Tests: tests/unproven-password.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION drop_unproven_password()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    NEW.encrypted_password := '';
+    RETURN NEW;
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION drop_unproven_password() FROM public;
+  REVOKE EXECUTE ON FUNCTION drop_unproven_password() FROM anon;
+  REVOKE EXECUTE ON FUNCTION drop_unproven_password() FROM authenticated;
+
+  DROP TRIGGER IF EXISTS drop_unproven_password ON auth.users;
+  CREATE TRIGGER drop_unproven_password
+    BEFORE UPDATE ON auth.users
+    FOR EACH ROW
+    WHEN (OLD.email_confirmed_at IS NULL AND NEW.email_confirmed_at IS NOT NULL
+          AND NEW.confirmation_sent_at IS NOT NULL)
+    EXECUTE FUNCTION drop_unproven_password();
+COMMIT;
+
+-- ============================================
+-- MIGRATION: One canonical image path per artwork
+-- ============================================
+-- The storage DELETE policy (#433) compares image_path with the file's name, and
+-- pages use it as a URL. A path such as '<uid>/x.png?a' shows x.png but matches no
+-- file, and two rows on one path let deleting one free the other's file: either
+-- way unreviewed art could replace an approved image. So a path has exactly the
+-- form gallery.js writes, and belongs to one row.
+-- Both statements refuse to run while a live row breaks the rule. List those first:
+--   SELECT id, status, image_path FROM gallery_artworks a
+--   WHERE image_path !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(png|jpg|webp)$'
+--      OR EXISTS (SELECT 1 FROM gallery_artworks b WHERE b.image_path = a.image_path AND b.id <> a.id);
+-- Tests: tests/gallery-artists.sql.
+BEGIN;
+  ALTER TABLE gallery_artworks DROP CONSTRAINT IF EXISTS gallery_artworks_image_path_canonical;
+  ALTER TABLE gallery_artworks ADD CONSTRAINT gallery_artworks_image_path_canonical
+    CHECK (image_path ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(png|jpg|webp)$');
+  CREATE UNIQUE INDEX IF NOT EXISTS gallery_artworks_image_path_key ON gallery_artworks (image_path);
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Review emails have a per-account limit
+-- ============================================
+-- The pending-upload cap (#437) frees a slot when an upload is withdrawn, so
+-- upload, notify, withdraw in a loop emailed every admin without end. The
+-- /api/gallery-notify edge function now claims each notice here with the service
+-- role: at most 10 per account in a rolling 24 hours, under a per-account lock.
+-- Past that the item still waits in the queue, just without an email. Returns
+-- false at the limit or when the item was already notified. The limit lives here
+-- and nowhere else. The user id outlives the item, not the account.
+-- Tests: tests/gallery-artists.sql.
+BEGIN;
+  ALTER TABLE gallery_review_notices
+    ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL;
+  CREATE INDEX IF NOT EXISTS gallery_review_notices_user_recent
+    ON gallery_review_notices (user_id, sent_at DESC);
+
+  CREATE OR REPLACE FUNCTION claim_gallery_review_notice(p_user_id UUID, p_kind TEXT, p_item_id UUID)
+    RETURNS boolean
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('gallery_review_notice:' || p_user_id::text, 0));
+    IF (SELECT count(*) FROM gallery_review_notices
+        WHERE user_id = p_user_id AND sent_at >= now() - interval '24 hours') >= 10 THEN
+      RETURN false;
+    END IF;
+    INSERT INTO gallery_review_notices (kind, item_id, user_id)
+      VALUES (p_kind, p_item_id, p_user_id)
+      ON CONFLICT DO NOTHING;
+    RETURN FOUND;
+  END;
+  $$;
+
+  -- Service role only (the edge function): the caller names the user.
+  REVOKE EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) FROM public;
+  REVOKE EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) FROM anon;
+  REVOKE EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) FROM authenticated;
+  GRANT EXECUTE ON FUNCTION claim_gallery_review_notice(UUID, TEXT, UUID) TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: The server dates uploads and logs, and limits logs
+-- ============================================
+-- gallery_artworks: an admin's approval matches created_at (asReviewed in
+-- gallery.js), so a row deleted and inserted again under the same id is not the
+-- one reviewed. A chosen date also pinned an upload to the top of Newest.
+-- app_logs: any account can insert, so a row is cut to size and an account's
+-- rows past 1,000 in 24 hours are dropped without an error (the busiest had about
+-- 100). A chosen date also kept a row past the nightly prune.
+-- Only rows a client writes: the SQL editor and the service role set their own.
+-- shortcut: concurrent inserts can overshoot the 1,000 by a few, add a lock if it matters.
+-- Tests: tests/app-logs-retention.sql, tests/gallery-artists.sql.
+BEGIN;
+  CREATE INDEX IF NOT EXISTS idx_app_logs_user_created ON app_logs (user_id, created_at DESC);
+
+  CREATE OR REPLACE FUNCTION gallery_artworks_stamp_created_at()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    IF current_user IN ('anon', 'authenticated') THEN
+      NEW.created_at := now();
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS gallery_artworks_stamp_created_at ON gallery_artworks;
+  CREATE TRIGGER gallery_artworks_stamp_created_at
+    BEFORE INSERT ON gallery_artworks
+    FOR EACH ROW EXECUTE FUNCTION gallery_artworks_stamp_created_at();
+
+  CREATE OR REPLACE FUNCTION app_logs_limit()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    IF current_user NOT IN ('anon', 'authenticated') THEN
+      RETURN NEW;
+    END IF;
+    IF (SELECT count(*) FROM app_logs
+        WHERE user_id = NEW.user_id AND created_at >= now() - interval '24 hours') >= 1000 THEN
+      RETURN NULL;
+    END IF;
+    NEW.created_at := now();
+    NEW.level := left(NEW.level, 20);
+    NEW.message := left(NEW.message, 200);
+    IF octet_length(NEW.metadata::text) > 8000 THEN
+      NEW.metadata := jsonb_build_object('too_large', octet_length(NEW.metadata::text));
+    END IF;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS app_logs_limit ON app_logs;
+  CREATE TRIGGER app_logs_limit
+    BEFORE INSERT ON app_logs
+    FOR EACH ROW EXECUTE FUNCTION app_logs_limit();
+COMMIT;

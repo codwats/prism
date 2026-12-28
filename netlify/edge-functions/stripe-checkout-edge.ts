@@ -10,27 +10,11 @@
  * SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
  */
 
-import { isMissingCustomer, missingEnv, safeReturnPath } from './lib/stripe-helpers.js';
+import { isLiveKey, isMissingCustomer, missingEnv, safeReturnPath } from './lib/stripe-helpers.js';
+import { stripeRequest } from './lib/stripe-api.js';
+import { corsHelpers } from './lib/cors.js';
 
-function getCorsHeaders(request: Request): Record<string, string> {
-  const origin = request.headers.get('origin') || 'https://prismmtg.com';
-  const allowedOrigin = Deno.env.get('CONTEXT') === 'production'
-    ? 'https://prismmtg.com'
-    : origin;
-  return {
-    'Access-Control-Allow-Origin': allowedOrigin,
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Vary': 'Origin',
-  };
-}
-
-function jsonResponse(request: Request, status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...getCorsHeaders(request), 'Content-Type': 'application/json' }
-  });
-}
+const { getCorsHeaders, jsonResponse } = corsHelpers({ allowMethods: 'POST, OPTIONS', allowHeaders: 'Content-Type, Authorization' });
 
 function serviceHeaders(): Record<string, string> {
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
@@ -41,27 +25,9 @@ function serviceHeaders(): Record<string, string> {
   };
 }
 
-async function stripePost(path: string, params: Record<string, string>): Promise<Record<string, unknown>> {
-  const res = await fetch(`https://api.stripe.com/v1/${path}`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${Deno.env.get('STRIPE_SECRET_KEY')}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: new URLSearchParams(params),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    console.error(`Stripe ${path} error:`, res.status, JSON.stringify(data?.error || data));
-    // Keep Stripe's error object so callers can branch on code/param.
-    throw Object.assign(new Error(data?.error?.message || `Stripe API error ${res.status}`), { stripeError: data?.error });
-  }
-  return data;
-}
-
-// Create a Stripe customer for the user and store its id. With staleId, the
-// row is swapped only while it still holds staleId: if a concurrent checkout
-// already replaced it, that winner's id is returned instead, so every
+// Create a Stripe customer for the user and store its id, only while there is
+// none yet or, with staleId, while the row still holds staleId. If a concurrent
+// checkout stored one first, that winner's id is returned instead, so every
 // session lands on the customer the webhook will resolve. Returns null when
 // the id could not be stored or read back.
 async function createCustomer(
@@ -69,7 +35,7 @@ async function createCustomer(
   user: { id: string; email?: string },
   staleId?: string
 ): Promise<string | null> {
-  const customer = await stripePost('customers', {
+  const customer = await stripeRequest('POST', 'customers', {
     'email': user.email || '',
     'metadata[supabase_user_id]': user.id,
   });
@@ -85,16 +51,16 @@ async function createCustomer(
       )
     : await fetch(`${supabaseUrl}/rest/v1/stripe_customers`, {
         method: 'POST',
-        headers: { ...serviceHeaders(), 'Prefer': 'resolution=merge-duplicates' },
+        headers: { ...serviceHeaders(), 'Prefer': 'resolution=ignore-duplicates,return=representation' },
         body: JSON.stringify({ user_id: user.id, stripe_customer_id: customerId }),
       });
   if (!storeRes.ok) {
     console.error('Failed to store stripe customer:', storeRes.status, await storeRes.text());
     return null;
   }
-  if (!staleId || (await storeRes.json()).length > 0) return customerId;
+  if ((await storeRes.json()).length > 0) return customerId;
 
-  // Lost the swap. The customer just created has nothing attached.
+  // A concurrent checkout stored its customer first. The customer just created has nothing attached.
   const winnerRes = await fetch(
     `${supabaseUrl}/rest/v1/stripe_customers?user_id=eq.${user.id}&select=stripe_customer_id`,
     { headers: serviceHeaders() }
@@ -151,6 +117,37 @@ export default async function handler(request: Request): Promise<Response> {
     const returnPath = safeReturnPath(body?.returnUrl) || '/profile.html';
     const siteOrigin = new URL(request.url).origin;
 
+    // Refuse a second subscription (#436): `subscriptions` holds one row per
+    // user, so cancelling either of two would write `canceled` over the row
+    // while the other still bills. Same statuses is_entitled() counts.
+    const subRes = await fetch(
+      `${supabaseUrl}/rest/v1/subscriptions?user_id=eq.${user.id}&select=status`,
+      { headers: serviceHeaders() }
+    );
+    if (!subRes.ok) {
+      // Must not fall through to "no subscription": that starts the second one.
+      console.error('Failed to look up subscription:', subRes.status, await subRes.text());
+      return jsonResponse(request, 500, { error: 'Failed to start checkout' });
+    }
+    const liveStatuses = ['active', 'trialing', 'past_due', 'unpaid'];
+    if (liveStatuses.includes((await subRes.json())[0]?.status)) {
+      return jsonResponse(request, 409, { error: 'You already have a Membership. You can manage it from your profile.' });
+    }
+
+    // A running 1-year code (#574) already is a Membership, so don't charge for
+    // a second one. A 404 is the table not being applied yet: no codes exist.
+    const yearRes = await fetch(
+      `${supabaseUrl}/rest/v1/year_codes?redeemed_by=eq.${user.id}&ends_at=gt.${new Date().toISOString()}&select=ends_at&limit=1`,
+      { headers: serviceHeaders() }
+    );
+    if (!yearRes.ok && yearRes.status !== 404) {
+      console.error('Failed to look up 1-year codes:', yearRes.status, await yearRes.text());
+      return jsonResponse(request, 500, { error: 'Failed to start checkout' });
+    }
+    if (yearRes.ok && (await yearRes.json()).length > 0) {
+      return jsonResponse(request, 409, { error: 'You already have a Membership from a 1-year code. You can join once it ends. Your profile shows the date.' });
+    }
+
     // Reuse the user's Stripe customer, or create one
     const lookupRes = await fetch(
       `${supabaseUrl}/rest/v1/stripe_customers?user_id=eq.${user.id}&select=stripe_customer_id`,
@@ -171,7 +168,7 @@ export default async function handler(request: Request): Promise<Response> {
       if (!customerId) return jsonResponse(request, 500, { error: 'Failed to start checkout' });
     }
 
-    const startSession = (customer: string) => stripePost('checkout/sessions', {
+    const startSession = (customer: string) => stripeRequest('POST', 'checkout/sessions', {
       'mode': 'subscription',
       'customer': customer,
       'client_reference_id': user.id,
@@ -185,9 +182,10 @@ export default async function handler(request: Request): Promise<Response> {
     try {
       session = await startSession(customerId);
     } catch (error) {
-      if (!isMissingCustomer((error as { stripeError?: unknown }).stripeError)) throw error;
-      // The stored id does not exist under this key (#258), so overwriting it
-      // orphans nothing — unlike the lookup failure above. Retry once only.
+      if (!isLiveKey(Deno.env.get('STRIPE_SECRET_KEY')) || !isMissingCustomer((error as { stripeError?: unknown }).stripeError)) throw error;
+      // The stored id does not exist under this live key (#258), so overwriting it
+      // orphans nothing — unlike the lookup failure above. Under a sandbox key it
+      // may be a live customer, so it is kept. Retry once only.
       const staleId = customerId;
       customerId = await createCustomer(supabaseUrl, user, staleId);
       if (!customerId) return jsonResponse(request, 500, { error: 'Failed to start checkout' });

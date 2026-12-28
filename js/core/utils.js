@@ -27,9 +27,39 @@ export function debugLog(...args) {
   }
 }
 
+/**
+ * structuredClone of a PRISM that keeps its Symbol keys, as a spread does:
+ * structuredClone drops them, and storage's read stamp is one (#499), so
+ * savePrism can rebase a clone of a stale copy instead of saving it as is.
+ */
+export function clonePrism(prism) {
+  const next = structuredClone(prism);
+  for (const key of Object.getOwnPropertySymbols(prism)) next[key] = prism[key];
+  return next;
+}
+
+/** Text as a search compares it: no case, accents or curly quotes. */
+export const foldText = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').toLowerCase();
+
 export function debounce(fn, ms = 150) {
   let t;
   return function(...args) { const ctx = this; clearTimeout(t); t = setTimeout(() => fn.apply(ctx, args), ms); };
+}
+
+/**
+ * A wa-dropdown item chosen from the keyboard emits only `wa-select`, never
+ * `click`, and menu actions here are click listeners on their items. Replay a
+ * click for those. Links navigate and checkbox items toggle on their own, and
+ * a pointer choice already clicked, so neither is replayed.
+ */
+export function clickItemsOnKeyboardSelect(dropdown) {
+  let clicked = null;
+  dropdown.addEventListener('click', (e) => { clicked = e.target.closest?.('wa-dropdown-item') || null; }, true);
+  dropdown.addEventListener('wa-select', (e) => {
+    const item = e.detail?.item;
+    if (item && item !== clicked && !item.href && item.type !== 'checkbox') item.click();
+    clicked = null;
+  });
 }
 
 // Slots per side (Side A = 1-24, Side B = 25-48).
@@ -72,14 +102,15 @@ export function stripePositionLabel(position) {
 }
 
 /**
- * Count a card's visible marks (stripes + dots), excluding invisible
- * 'membership' anchors which only carry deckId for deck-filter matching.
+ * Count a card's visible slot marks (stripes + dots), excluding invisible
+ * 'membership' anchors which only carry deckId for deck-filter matching, and
+ * the Pool (#548) and proxy (#549) marks, which have no slot to number.
  * @param {Array} stripes - card.stripes
  * @returns {number}
  */
 export function countVisibleMarks(stripes) {
   if (!Array.isArray(stripes)) return 0;
-  return stripes.reduce((n, s) => (s.markType !== 'membership' ? n + 1 : n), 0);
+  return stripes.reduce((n, s) => (!['membership', 'pool', 'proxy'].includes(s.markType) ? n + 1 : n), 0);
 }
 
 /**
@@ -115,14 +146,32 @@ export function passKeysForCard(card) {
 }
 
 /**
+ * The markedCards key of a row with one Done tick: a token row's `token:` key
+ * (#412), a pass row's `<name>|<deckName>` (#151), else the card name. A
+ * batch screen's key is its batchKey (SCRY) or batch.key (table).
+ * @param {Object} card - Processed card, token row or pass row
+ * @returns {string}
+ */
+export const rowDoneKey = (card) =>
+  card.doneKey || (card.isPassRow ? `${card.displayName}|${card.deckName}` : card.name);
+
+/**
+ * The name a row's image is fetched and previewed by: a token row's
+ * `token:<oracleId>` (#412), a pass row's card name, else the card name.
+ * @param {Object} card
+ * @returns {string}
+ */
+export const rowImageName = (card) => card.imageName || (card.isPassRow ? card.displayName : card.name);
+
+/**
  * Whether a processed card is fully marked ("done"), per #151:
  * - single-batch card: plain name key (unchanged legacy path)
  * - multi-batch card: every batch key marked. A legacy plain-name mark is
  *   deliberately NOT honored here — the old single checkbox never said which
  *   copies got which pen, so those cards present as undone.
  * - OR every pass key marked (one-mark-at-a-time view)
- * - OR, for basics, every legacy per-deck Side A key marked (pre-batch shape,
- *   retained so existing Forest|DeckName marks keep counting)
+ * - OR, for basics with no pass keys, every legacy per-deck Side A key marked
+ *   (pre-batch shape, retained so existing Forest|DeckName marks keep counting)
  * Shared by the Marked progress stat and the undone-list exports so all
  * surfaces agree on what "done" means.
  * @param {Object} card - Processed card ({ name, isBasicLand, stripes, batches })
@@ -130,19 +179,50 @@ export function passKeysForCard(card) {
  * @returns {boolean}
  */
 export function isCardDone(card, markedSet) {
+  // A token row (#412) has one `token:` key, re-keyed whenever its decks or pairing change.
+  if (card.isToken) return markedSet.has(rowDoneKey(card));
   const batches = card.batches || [];
   const multiBatch = batches.length > 1;
   if (!multiBatch && markedSet.has(card.name)) return true;
   if (multiBatch && batches.every(b => markedSet.has(b.key))) return true;
   const passKeys = passKeysForCard(card);
   if (passKeys.length > 0 && passKeys.every(k => markedSet.has(k))) return true;
-  if (card.isBasicLand) {
+  // Pass keys, when present, already cover every legacy Side A key plus any
+  // child-mark pass the Side A keys would miss (#418).
+  if (card.isBasicLand && passKeys.length === 0) {
     const sideAKeys = (card.stripes || [])
       .filter(s => s.side === 'a')
       .map(s => `${card.name}|${s.deckName}`);
     if (sideAKeys.length > 0 && sideAKeys.every(k => markedSet.has(k))) return true;
   }
   return false;
+}
+
+/**
+ * Done batches over total batches ("1/4") for a multi-batch card's parent row
+ * (#452). Derived from batch keys only, never clickable, never a mark union.
+ * @param {Object} card - Processed card with `batches`
+ * @param {Set<string>} markedSet
+ * @returns {{ done: number, total: number }}
+ */
+export function batchTally(card, markedSet) {
+  const batches = card.batches || [];
+  return { done: batches.filter(b => markedSet.has(b.key)).length, total: batches.length };
+}
+
+/**
+ * Mark a single-batch card Done: its plain name plus its batch key (#382), so
+ * Sleeve up can tell when the card later gains copies. The card's other batch
+ * keys are dropped: they would count as sleeves in hand on top of this one.
+ * @returns {{ markedCards: string[], unmarkedKeys: string[] }} unmarkedKeys:
+ *   the keys dropped (savePrism records the un-mark for sync, #500).
+ */
+export function markSingleBatchDone(markedCards, name, batchKey) {
+  const stale = (k) => k.startsWith(`${name}|#b|`) && k !== batchKey;
+  return {
+    markedCards: [...new Set([...markedCards.filter((k) => !stale(k)), name, batchKey])],
+    unmarkedKeys: markedCards.filter(stale),
+  };
 }
 
 export function escapeHtml(text) {
@@ -178,3 +258,46 @@ function formatSyncDate(isoDate) {
 export function pausedSyncDetail(isoDate) {
   return `Your collection is safe; the last synced copy is from ${formatSyncDate(isoDate)}.`;
 }
+
+/**
+ * Clamp an untrusted color to strict #RRGGBB: colors reach inline style
+ * strings. Anything else becomes grey (#572).
+ */
+export function clampHex(c) {
+  return typeof c === 'string' && /^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#888888';
+}
+
+/** Most copies of one card a list, a removal row or a loop over copies counts. */
+export const MAX_COPIES = 9999;
+
+/** A slot is a whole number from 1 to 48. Anything else is undefined: slots reach markup (#435). */
+export const validSlot = (n) => (Number.isInteger(n) && isValidPosition(n) ? n : undefined);
+
+/**
+ * A removedCards row from a file or the cloud, with its slots, colors and copy
+ * counts made safe to render and to loop over. Adds no field the row lacks.
+ */
+export function cleanRemovedCard(row) {
+  const clean = { ...row };
+  if ('stripePosition' in row) clean.stripePosition = validSlot(row.stripePosition) ?? null;
+  if ('deckColor' in row) clean.deckColor = clampHex(row.deckColor);
+  for (const key of ['previousQuantity', 'newQuantity', 'clearedQuantity']) {
+    if (key in row) clean[key] = Number.isInteger(row[key]) ? Math.min(Math.max(row[key], 0), MAX_COPIES) : undefined;
+  }
+  if (row.splitGroup) {
+    clean.splitGroup = {
+      ...row.splitGroup,
+      sideAPosition: validSlot(row.splitGroup.sideAPosition) ?? null,
+      sideAColor: clampHex(row.splitGroup.sideAColor),
+      variants: (Array.isArray(row.splitGroup.variants) ? row.splitGroup.variants : []).filter(isObject)
+        .map((v) => ({ ...v, stripePosition: validSlot(v.stripePosition) ?? null, color: clampHex(v.color) })),
+    };
+  }
+  return clean;
+}
+
+/** A null or non-object entry in a saved or imported list is dropped, not read (#587). */
+export const isObject = (row) => typeof row === 'object' && row !== null;
+
+/** A removedCards row without a card name is malformed: merge and import skip it. */
+export const isRemovedCardRow = (row) => typeof row?.cardName === 'string' && row.cardName !== '';

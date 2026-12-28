@@ -7,7 +7,8 @@
  * gallery admin once per item that is waiting for review.
  *
  * Checks, in order: token → item exists, is the caller's, is pending and was
- * created ≤ 10 minutes ago → the ledger row is claimed. Any failure is a bare
+ * created ≤ 10 minutes ago → the notice is claimed, which also enforces the
+ * daily limit per account (claim_gallery_review_notice). Any failure is a bare
  * 204 with no email, so a probe learns nothing. The ledger row is claimed before
  * sending, so two racing requests send at most one email; a Resend failure
  * deletes the claim and is a 502. Each admin gets their own email, so no admin
@@ -17,24 +18,15 @@
  */
 
 import { missingEnv } from './lib/stripe-helpers.js';
+import { corsHelpers, SITE } from './lib/cors.js';
+
+const { getCorsHeaders } = corsHelpers({ allowMethods: 'POST, OPTIONS', allowHeaders: 'Content-Type, Authorization' });
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SITE = 'https://prismmtg.com';
 const FROM = 'PRISM Gallery <gallery@relay.prismmtg.com>';
 const ADMIN_LINK = `${SITE}/gallery.html?view=admin`;
 const MAX_AGE_MS = 10 * 60 * 1000;
 const SUBJECTS = { upload: 'New gallery upload to review', claim: 'New artist claim to review' } as const;
-
-function getCorsHeaders(request: Request): Record<string, string> {
-  const origin = request.headers.get('origin') || SITE;
-  const allowedOrigin = Deno.env.get('CONTEXT') === 'production' ? SITE : origin;
-  return {
-    'Access-Control-Allow-Origin': allowedOrigin,
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Vary': 'Origin',
-  };
-}
 
 function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -101,14 +93,15 @@ export default async function handler(request: Request): Promise<Response> {
     const whatHtml = kind === 'upload'
       ? `A new ${escapeHtml(String(item.type))} upload, “${escapeHtml(name)}”,`
       : `A claim on the artist page “${escapeHtml(name)}”`;
-    // Claim the ledger row first: of two racing requests only one gets a row back.
-    const ledgerRes = await fetch(`${supabaseUrl}/rest/v1/gallery_review_notices`, {
+    // Claim first: of two racing requests only one gets true. An account past its
+    // daily limit, which lives in the RPC, gets false.
+    const ledgerRes = await fetch(`${supabaseUrl}/rest/v1/rpc/claim_gallery_review_notice`, {
       method: 'POST',
-      headers: { ...service, 'Prefer': 'resolution=ignore-duplicates,return=representation' },
-      body: JSON.stringify({ kind, item_id: id }),
+      headers: service,
+      body: JSON.stringify({ p_user_id: user.id, p_kind: kind, p_item_id: id }),
     });
-    if (!ledgerRes.ok) throw new Error(`Supabase gallery_review_notices claim failed: ${ledgerRes.status}`);
-    if ((await ledgerRes.json()).length === 0) return done();
+    if (!ledgerRes.ok) throw new Error(`Supabase claim_gallery_review_notice failed: ${ledgerRes.status}`);
+    if ((await ledgerRes.json()) !== true) return done();
 
     const sendRes = await fetch('https://api.resend.com/emails/batch', {
       method: 'POST',
@@ -120,9 +113,13 @@ export default async function handler(request: Request): Promise<Response> {
         text: `${what} is waiting for review.\n\nReview it in the Admin view: ${ADMIN_LINK}`,
         html: `<p>${whatHtml} is waiting for review.</p>\n<p><a href="${ADMIN_LINK}">Open the Admin view</a></p>`,
       }))),
+    }).catch(error => {
+      // A network throw must release the claim below, same as a non-2xx.
+      console.error('Gallery notify: Resend unreachable', error);
+      return null;
     });
-    if (!sendRes.ok) {
-      console.error('Gallery notify: Resend error', sendRes.status, await sendRes.text());
+    if (!sendRes?.ok) {
+      if (sendRes) console.error('Gallery notify: Resend error', sendRes.status, await sendRes.text());
       // Release the claim so a retry can send; no email went out.
       const undo = await fetch(`${supabaseUrl}/rest/v1/gallery_review_notices?kind=eq.${kind}&item_id=eq.${id}`, { method: 'DELETE', headers: service });
       if (!undo.ok) console.error('Gallery notify: ledger release failed', undo.status);

@@ -4,6 +4,14 @@
 -- Run the whole file in one submission; any failed assertion aborts it.
 -- Gallery artists, Alter Alley and commissions (#321). Each ticket's section
 -- is self-contained: its own fixtures (distinct uuids), its own role switch.
+
+-- A canonical image path from two readable names: <folder>/<uuid>.png, where a
+-- folder that is not a uuid becomes one.
+CREATE FUNCTION pg_temp.art_path(folder TEXT, name TEXT) RETURNS TEXT LANGUAGE sql AS $$
+  SELECT CASE WHEN folder ~ '^[0-9a-f-]{36}$' THEN folder ELSE md5(folder)::uuid::text END
+    || '/' || md5(name)::uuid || '.png';
+$$;
+
 BEGIN;
 
 -- ---- Alter Alley (#322): 'alter' is an artwork type; unknown types are refused ----
@@ -16,14 +24,14 @@ DO $$
 BEGIN
   INSERT INTO public.gallery_artworks (title, type, original_card_name, artist_name, uploader_id, image_path)
   VALUES ('Painted Sol Ring', 'alter', 'Sol Ring', 'Alter Hand',
-          '32200000-0000-0000-0000-000000000001', '32200000-0000-0000-0000-000000000001/a.png');
+          '32200000-0000-0000-0000-000000000001', pg_temp.art_path('32200000-0000-0000-0000-000000000001', 'a'));
   ASSERT (SELECT type FROM public.gallery_artworks WHERE title = 'Painted Sol Ring') = 'alter',
     'an uploader must be able to submit an alter';
 
   BEGIN
     INSERT INTO public.gallery_artworks (title, type, artist_name, uploader_id, image_path)
     VALUES ('Mystery', 'sculpture', 'Alter Hand',
-            '32200000-0000-0000-0000-000000000001', '32200000-0000-0000-0000-000000000001/b.png');
+            '32200000-0000-0000-0000-000000000001', pg_temp.art_path('32200000-0000-0000-0000-000000000001', 'b'));
     RAISE EXCEPTION 'an unknown artwork type was accepted';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
@@ -308,7 +316,8 @@ BEGIN
   BEGIN
     PERFORM public.update_own_gallery_artist('bio', '[]'::jsonb, 'http://p.example/me.png', false, '', '');
     RAISE EXCEPTION 'accepted a non-https avatar';
-  EXCEPTION WHEN check_violation THEN NULL;
+  EXCEPTION WHEN check_violation THEN
+    ASSERT SQLERRM = 'Avatar must be an https:// address', 'avatar message changed: ' || SQLERRM;
   END;
   BEGIN
     PERFORM public.update_own_gallery_artist('bio', '[]'::jsonb, 'javascript:alert(1)', false, '', '');
@@ -324,7 +333,8 @@ BEGIN
   BEGIN
     PERFORM public.update_own_gallery_artist('bio', '[{"label":"Plain","href":"http://p.example"}]'::jsonb, NULL, false, '', '');
     RAISE EXCEPTION 'accepted a non-https link';
-  EXCEPTION WHEN check_violation THEN NULL;
+  EXCEPTION WHEN check_violation THEN
+    ASSERT SQLERRM = 'Every link must be an https:// address', 'link message changed: ' || SQLERRM;
   END;
   BEGIN
     PERFORM public.update_own_gallery_artist('bio', '[{"label":"No href"}]'::jsonb, NULL, false, '', '');
@@ -334,7 +344,8 @@ BEGIN
   BEGIN
     PERFORM public.update_own_gallery_artist('bio', '{"href":"https://p.example"}'::jsonb, NULL, false, '', '');
     RAISE EXCEPTION 'accepted links that are not an array';
-  EXCEPTION WHEN check_violation THEN NULL;
+  EXCEPTION WHEN check_violation THEN
+    ASSERT SQLERRM = 'Every link must be an https:// address', 'non-array message changed: ' || SQLERRM;
   END;
   ASSERT (SELECT bio FROM public.gallery_artists WHERE id = '32400000-0000-0000-0001-000000000001') = '',
     'a refused update must change nothing';
@@ -410,6 +421,35 @@ BEGIN
     WHERE id = '32400000-0000-0000-0001-000000000002';
   ASSERT (SELECT bio FROM public.gallery_artists WHERE id = '32400000-0000-0000-0001-000000000002') = 'fixed by admin';
   ASSERT (SELECT is_partner FROM public.gallery_artists WHERE id = '32400000-0000-0000-0001-000000000002') = true;
+
+  -- ...but the https-only rule binds them too (#394): the table refuses it, not just the browser.
+  BEGIN
+    UPDATE public.gallery_artists SET avatar_url = 'http://q.example/me.png'
+      WHERE id = '32400000-0000-0000-0001-000000000002';
+    RAISE EXCEPTION 'an admin set a non-https avatar';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.gallery_artists SET links = '[{"label":"Plain","href":"http://q.example"}]'::jsonb
+      WHERE id = '32400000-0000-0000-0001-000000000002';
+    RAISE EXCEPTION 'an admin set a non-https link';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.gallery_artists SET links = '{"href":"https://q.example"}'::jsonb
+      WHERE id = '32400000-0000-0000-0001-000000000002';
+    RAISE EXCEPTION 'an admin set links that are not an array';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.gallery_artists (name, avatar_url) VALUES ('Artist R', 'http://r.example/me.png');
+    RAISE EXCEPTION 'an admin inserted a non-https avatar';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  UPDATE public.gallery_artists SET avatar_url = '', links = '[{"label":"Site","href":"HTTPS://q.example"}]'::jsonb
+    WHERE id = '32400000-0000-0000-0001-000000000002';
+  ASSERT (SELECT avatar_url FROM public.gallery_artists WHERE id = '32400000-0000-0000-0001-000000000002') = '',
+    'a blank avatar and an upper-case HTTPS link must be accepted';
 END $$;
 RESET ROLE;
 
@@ -508,6 +548,92 @@ END $$;
 ROLLBACK;
 
 -- ============================================
+-- Commission claim RPC (#391): both limits, record before send, service role only
+-- ============================================
+BEGIN;
+
+INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+  ('39100000-0000-0000-0000-00000000000a', 'claim-requester@example.invalid', now()),
+  ('39100000-0000-0000-0000-00000000000b', 'claim-other@example.invalid', now());
+INSERT INTO public.gallery_artists (id, name, commissions_open) VALUES
+  ('39100000-0000-0000-0001-000000000001', 'Claim Artist 1', true),
+  ('39100000-0000-0000-0001-000000000002', 'Claim Artist 2', true),
+  ('39100000-0000-0000-0001-000000000003', 'Claim Artist 3', true),
+  ('39100000-0000-0000-0001-000000000004', 'Claim Artist 4', true);
+
+-- postgres stands in for the service role (the edge function).
+DO $$
+DECLARE
+  u UUID := '39100000-0000-0000-0000-00000000000a';
+  v_id UUID;
+BEGIN
+  v_id := public.claim_gallery_commission_send(u, '39100000-0000-0000-0001-000000000001', NULL);
+  ASSERT v_id IS NOT NULL, 'a first send must be recorded';
+  ASSERT EXISTS (SELECT 1 FROM public.gallery_commission_sends WHERE id = v_id AND user_id = u
+                   AND artist_id = '39100000-0000-0000-0001-000000000001'),
+    'the returned id must be the new ledger row';
+
+  ASSERT public.claim_gallery_commission_send(u, '39100000-0000-0000-0001-000000000001', NULL) IS NULL,
+    'a second send to the same Artist within 24 hours must be refused';
+
+  ASSERT public.claim_gallery_commission_send(u, '39100000-0000-0000-0001-000000000002', NULL) IS NOT NULL,
+    'a second Artist must be allowed';
+  ASSERT public.claim_gallery_commission_send(u, '39100000-0000-0000-0001-000000000003', NULL) IS NOT NULL,
+    'a third Artist must be allowed';
+  ASSERT public.claim_gallery_commission_send(u, '39100000-0000-0000-0001-000000000004', NULL) IS NULL,
+    'the fourth send in 24 hours (MAX_SENDS_PER_DAY + 1) must be refused';
+  ASSERT (SELECT count(*) FROM public.gallery_commission_sends WHERE user_id = u) = 3,
+    'a refused send must write no row';
+
+  ASSERT public.claim_gallery_commission_send('39100000-0000-0000-0000-00000000000b',
+           '39100000-0000-0000-0001-000000000001', NULL) IS NOT NULL,
+    'another requester has their own limits';
+
+  -- Sends older than 24 hours don't count, for either limit.
+  UPDATE public.gallery_commission_sends SET created_at = now() - interval '25 hours' WHERE user_id = u;
+  ASSERT public.claim_gallery_commission_send(u, '39100000-0000-0000-0001-000000000001', NULL) IS NOT NULL,
+    'a send older than 24 hours must not count';
+END $$;
+
+-- ---- Only the server can call it ----
+DO $$
+BEGIN
+  ASSERT NOT has_function_privilege('anon', 'public.claim_gallery_commission_send(uuid, uuid, uuid)', 'EXECUTE'),
+    'anon must not execute claim_gallery_commission_send';
+  ASSERT NOT has_function_privilege('authenticated', 'public.claim_gallery_commission_send(uuid, uuid, uuid)', 'EXECUTE'),
+    'authenticated must not execute claim_gallery_commission_send';
+  ASSERT has_function_privilege('service_role', 'public.claim_gallery_commission_send(uuid, uuid, uuid)', 'EXECUTE'),
+    'the service role must execute claim_gallery_commission_send';
+END $$;
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '39100000-0000-0000-0000-00000000000a', true);
+DO $$
+BEGIN
+  BEGIN
+    PERFORM public.claim_gallery_commission_send('39100000-0000-0000-0000-00000000000a',
+      '39100000-0000-0000-0001-000000000002', NULL);
+    RAISE EXCEPTION 'authenticated called claim_gallery_commission_send';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+SET LOCAL ROLE anon;
+SELECT set_config('request.jwt.claim.sub', '', true);
+DO $$
+BEGIN
+  BEGIN
+    PERFORM public.claim_gallery_commission_send('39100000-0000-0000-0000-00000000000a',
+      '39100000-0000-0000-0001-000000000002', NULL);
+    RAISE EXCEPTION 'anon called claim_gallery_commission_send';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ============================================
 -- Review notification ledger (#333): service role only
 -- ============================================
 BEGIN;
@@ -603,6 +729,33 @@ BEGIN
           WHERE item_id::text LIKE '33300000-%') = 1,
     'only the service role may change the notification ledger';
 END $$;
+
+-- ---- The claim: one per item, 10 per account in 24 hours, service role only ----
+DO $$
+DECLARE
+  u CONSTANT UUID := '33300000-0000-0000-0000-00000000000a';
+  other CONSTANT UUID := '33300000-0000-0000-0000-00000000000d';
+  first CONSTANT UUID := gen_random_uuid();
+BEGIN
+  ASSERT public.claim_gallery_review_notice(u, 'upload', first), 'a first notice must be claimed';
+  ASSERT NOT public.claim_gallery_review_notice(u, 'upload', first), 'an item is notified once';
+  FOR i IN 2..10 LOOP
+    ASSERT public.claim_gallery_review_notice(u, CASE WHEN i % 2 = 0 THEN 'claim' ELSE 'upload' END, gen_random_uuid());
+  END LOOP;
+  ASSERT NOT public.claim_gallery_review_notice(u, 'upload', gen_random_uuid()), 'uploads and claims share the limit of 10';
+  ASSERT public.claim_gallery_review_notice(other, 'upload', gen_random_uuid()), 'another account has its own limit';
+
+  UPDATE public.gallery_review_notices SET sent_at = now() - interval '25 hours' WHERE item_id = first;
+  ASSERT public.claim_gallery_review_notice(u, 'upload', gen_random_uuid()), 'the window rolls';
+
+  ASSERT NOT has_function_privilege('anon', 'public.claim_gallery_review_notice(uuid, text, uuid)', 'EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated', 'public.claim_gallery_review_notice(uuid, text, uuid)', 'EXECUTE');
+  ASSERT has_function_privilege('service_role', 'public.claim_gallery_review_notice(uuid, text, uuid)', 'EXECUTE');
+
+  DELETE FROM auth.users WHERE id = u;
+  ASSERT EXISTS (SELECT 1 FROM public.gallery_review_notices WHERE item_id = first AND user_id IS NULL),
+    'deleting the account keeps the notice without the account';
+END $$;
 ROLLBACK;
 
 -- ============================================
@@ -622,15 +775,15 @@ INSERT INTO public.gallery_artists (id, name, user_id) VALUES
   ('32700000-0000-0000-0001-000000000002', 'Lu Ink', NULL);
 INSERT INTO public.gallery_artworks (id, title, type, artist_name, uploader_id, image_path, status) VALUES
   -- A's own work (credit matches, case/space-insensitive), blank credit, and someone else's work.
-  ('32700000-0000-0000-0002-000000000001', 'Own', 'proxy', ' kay brush ', '32700000-0000-0000-0000-00000000000a', 'a/1.png', 'pending'),
-  ('32700000-0000-0000-0002-000000000002', 'Blank', 'token', NULL, '32700000-0000-0000-0000-00000000000a', 'a/2.png', 'pending'),
-  ('32700000-0000-0000-0002-000000000003', 'Friend', 'proxy', 'Someone Else', '32700000-0000-0000-0000-00000000000a', 'a/3.png', 'pending'),
+  ('32700000-0000-0000-0002-000000000001', 'Own', 'proxy', ' kay brush ', '32700000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '1'), 'pending'),
+  ('32700000-0000-0000-0002-000000000002', 'Blank', 'token', NULL, '32700000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '2'), 'pending'),
+  ('32700000-0000-0000-0002-000000000003', 'Friend', 'proxy', 'Someone Else', '32700000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '3'), 'pending'),
   -- C owns no artist page.
-  ('32700000-0000-0000-0002-000000000004', 'Plain', 'proxy', 'Cee', '32700000-0000-0000-0000-00000000000c', 'c/1.png', 'pending'),
+  ('32700000-0000-0000-0002-000000000004', 'Plain', 'proxy', 'Cee', '32700000-0000-0000-0000-00000000000c', pg_temp.art_path('c', '1'), 'pending'),
   -- B uploaded before claiming L: one approved, one still pending, one credited elsewhere.
-  ('32700000-0000-0000-0002-000000000005', 'Early', 'proxy', 'Lu Ink', '32700000-0000-0000-0000-00000000000b', 'b/1.png', 'approved'),
-  ('32700000-0000-0000-0002-000000000006', 'Queued', 'alter', 'Lu Ink', '32700000-0000-0000-0000-00000000000b', 'b/2.png', 'pending'),
-  ('32700000-0000-0000-0002-000000000007', 'Theirs', 'proxy', 'Other Hand', '32700000-0000-0000-0000-00000000000b', 'b/3.png', 'approved');
+  ('32700000-0000-0000-0002-000000000005', 'Early', 'proxy', 'Lu Ink', '32700000-0000-0000-0000-00000000000b', pg_temp.art_path('b', '1'), 'approved'),
+  ('32700000-0000-0000-0002-000000000006', 'Queued', 'alter', 'Lu Ink', '32700000-0000-0000-0000-00000000000b', pg_temp.art_path('b', '2'), 'pending'),
+  ('32700000-0000-0000-0002-000000000007', 'Theirs', 'proxy', 'Other Hand', '32700000-0000-0000-0000-00000000000b', pg_temp.art_path('b', '3'), 'approved');
 INSERT INTO public.gallery_artist_claims (id, artist_id, user_id) VALUES
   ('32700000-0000-0000-0003-000000000001', '32700000-0000-0000-0001-000000000002', '32700000-0000-0000-0000-00000000000b');
 
@@ -704,8 +857,8 @@ UPDATE public.gallery_artists SET user_id = '33100000-0000-0000-0000-00000000001
   WHERE id = '33100000-0000-0000-0001-000000000007';
 -- The invited artist uploaded before claiming: matching credit joins, someone else's work doesn't.
 INSERT INTO public.gallery_artworks (id, title, type, artist_name, uploader_id, image_path, status) VALUES
-  ('33100000-0000-0000-0002-000000000001', 'Early', 'proxy', 'Pia Paint', '33100000-0000-0000-0000-00000000000a', 'a/1.png', 'approved'),
-  ('33100000-0000-0000-0002-000000000002', 'Theirs', 'proxy', 'Other Hand', '33100000-0000-0000-0000-00000000000a', 'a/2.png', 'pending');
+  ('33100000-0000-0000-0002-000000000001', 'Early', 'proxy', 'Pia Paint', '33100000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '1'), 'approved'),
+  ('33100000-0000-0000-0002-000000000002', 'Theirs', 'proxy', 'Other Hand', '33100000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '2'), 'pending');
 
 DO $$
 BEGIN
@@ -876,8 +1029,8 @@ INSERT INTO public.gallery_artist_contacts (artist_id, commission_email, invited
   ('33800000-0000-0000-0001-000000000002', 'owner-338@example.invalid', 'owner-338@example.invalid'),
   ('33800000-0000-0000-0001-000000000004', 'holder-338@example.invalid', 'late-338@example.invalid');
 INSERT INTO public.gallery_artworks (id, title, type, artist_name, uploader_id, image_path, status) VALUES
-  ('33800000-0000-0000-0002-000000000001', 'Early', 'proxy', 'Ivy Invite', '33800000-0000-0000-0000-00000000000a', 'a/1.png', 'approved'),
-  ('33800000-0000-0000-0002-000000000002', 'Theirs', 'proxy', 'Other Hand', '33800000-0000-0000-0000-00000000000a', 'a/2.png', 'approved');
+  ('33800000-0000-0000-0002-000000000001', 'Early', 'proxy', 'Ivy Invite', '33800000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '1'), 'approved'),
+  ('33800000-0000-0000-0002-000000000002', 'Theirs', 'proxy', 'Other Hand', '33800000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '2'), 'approved');
 -- A rival's pending claim on P1, filed before the invite is accepted.
 INSERT INTO public.gallery_artist_claims (artist_id, user_id) VALUES
   ('33800000-0000-0000-0001-000000000001', '33800000-0000-0000-0000-00000000000b');
@@ -1054,7 +1207,7 @@ INSERT INTO public.gallery_artists (id, name, user_id) VALUES
   ('34000000-0000-0000-0001-000000000003', 'Holder Page', '34000000-0000-0000-0000-00000000000c'),
   ('34000000-0000-0000-0001-000000000004', 'Second Holder', NULL);
 INSERT INTO public.gallery_artworks (id, title, type, artist_name, uploader_id, image_path, status) VALUES
-  ('34000000-0000-0000-0002-000000000001', 'Earlier', 'proxy', 'existing hand', '34000000-0000-0000-0000-00000000000a', 'a/1.png', 'approved');
+  ('34000000-0000-0000-0002-000000000001', 'Earlier', 'proxy', 'existing hand', '34000000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '1'), 'approved');
 
 DO $$
 BEGIN
@@ -1178,10 +1331,10 @@ INSERT INTO public.gallery_artists (id, name, user_id) VALUES
   ('33900000-0000-0000-0001-000000000001', 'Jay Smith', '33900000-0000-0000-0000-00000000000a'),
   ('33900000-0000-0000-0001-000000000002', 'Other Page', '33900000-0000-0000-0000-00000000000b');
 INSERT INTO public.gallery_artworks (id, title, type, artist_name, uploader_id, image_path, status) VALUES
-  ('33900000-0000-0000-0002-000000000001', 'Near miss', 'proxy', 'J. Smith', '33900000-0000-0000-0000-00000000000a', 'a/1.png', 'approved'),
-  ('33900000-0000-0000-0002-000000000002', 'Pending one', 'token', 'J Smith', '33900000-0000-0000-0000-00000000000a', 'a/2.png', 'pending'),
-  ('33900000-0000-0000-0002-000000000003', 'B''s work', 'proxy', 'Jay Smith', '33900000-0000-0000-0000-00000000000b', 'b/1.png', 'approved'),
-  ('33900000-0000-0000-0002-000000000004', 'C''s work', 'proxy', 'Cee', '33900000-0000-0000-0000-00000000000c', 'c/1.png', 'approved');
+  ('33900000-0000-0000-0002-000000000001', 'Near miss', 'proxy', 'J. Smith', '33900000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '1'), 'approved'),
+  ('33900000-0000-0000-0002-000000000002', 'Pending one', 'token', 'J Smith', '33900000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '2'), 'pending'),
+  ('33900000-0000-0000-0002-000000000003', 'B''s work', 'proxy', 'Jay Smith', '33900000-0000-0000-0000-00000000000b', pg_temp.art_path('b', '1'), 'approved'),
+  ('33900000-0000-0000-0002-000000000004', 'C''s work', 'proxy', 'Cee', '33900000-0000-0000-0000-00000000000c', pg_temp.art_path('c', '1'), 'approved');
 
 DO $$
 BEGIN
@@ -1248,7 +1401,7 @@ INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
   ('34200000-0000-0000-0000-00000000000d', 'admin-342@example.invalid', now());
 INSERT INTO public.gallery_admins (user_id) VALUES ('34200000-0000-0000-0000-00000000000d');
 INSERT INTO public.gallery_artworks (id, title, type, artist_name, uploader_id, image_path, status) VALUES
-  ('34200000-0000-0000-0002-000000000001', 'Painted', 'alter', 'Alterist', '34200000-0000-0000-0000-00000000000a', 'a/1.png', 'approved');
+  ('34200000-0000-0000-0002-000000000001', 'Painted', 'alter', 'Alterist', '34200000-0000-0000-0000-00000000000a', pg_temp.art_path('a', '1'), 'approved');
 
 DO $$
 BEGIN
@@ -1294,10 +1447,10 @@ BEGIN
     'the uploader must be able to turn downloads on';
   -- And upload a new Alter with downloads on: their own row, still pending.
   INSERT INTO public.gallery_artworks (title, type, artist_name, uploader_id, image_path, downloads_enabled)
-  VALUES ('Second', 'alter', 'Alterist', '34200000-0000-0000-0000-00000000000a', 'a/2.png', true);
+  VALUES ('Second', 'alter', 'Alterist', '34200000-0000-0000-0000-00000000000a', pg_temp.art_path('34200000-0000-0000-0000-00000000000a', '2'), true);
   BEGIN
     INSERT INTO public.gallery_artworks (title, type, artist_name, uploader_id, image_path, downloads_enabled)
-    VALUES ('Forged', 'alter', 'Other', '34200000-0000-0000-0000-00000000000b', 'b/1.png', true);
+    VALUES ('Forged', 'alter', 'Other', '34200000-0000-0000-0000-00000000000b', pg_temp.art_path('b', '1'), true);
     RAISE EXCEPTION 'an upload was filed under someone else''s id';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
@@ -1351,7 +1504,7 @@ BEGIN;
 INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
   ('35700000-0000-0000-0000-00000000000a', 'liker@example.invalid', now());
 INSERT INTO public.gallery_artworks (id, title, type, artist_name, image_path, status) VALUES
-  ('35700000-0000-0000-0001-000000000001', 'Liked Piece', 'proxy', 'Some Artist', 'x/liked.png', 'approved');
+  ('35700000-0000-0000-0001-000000000001', 'Liked Piece', 'proxy', 'Some Artist', pg_temp.art_path('x', 'liked'), 'approved');
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '35700000-0000-0000-0000-00000000000a', true);
@@ -1371,6 +1524,525 @@ BEGIN
     RAISE EXCEPTION 'a client called gallery_likes_counter() directly';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+END $$;
+RESET ROLE;
+
+-- ---- image_path must sit in the uploader's own folder ----
+-- An admin delete removes the row's image, so a borrowed path would delete
+-- another uploader's file.
+INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+  ('38600000-0000-0000-0000-000000000001', 'path-owner@example.invalid', now());
+INSERT INTO public.gallery_artworks (id, title, type, artist_name, uploader_id, image_path, status) VALUES
+  ('38600000-0000-0000-0001-000000000001', 'Rejected', 'proxy', 'Path Owner',
+   '38600000-0000-0000-0000-000000000001', pg_temp.art_path('38600000-0000-0000-0000-000000000001', 'r'), 'rejected');
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '38600000-0000-0000-0000-000000000001', true);
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.gallery_artworks (title, type, artist_name, uploader_id, image_path)
+    VALUES ('Borrowed', 'proxy', 'Path Owner',
+            '38600000-0000-0000-0000-000000000001', 'someone-else/victim.png');
+    RAISE EXCEPTION 'an upload pointing at another folder was accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- #393: no owner UPDATE policy, so a direct resubmit matches no row.
+  UPDATE public.gallery_artworks SET status = 'pending', image_path = 'someone-else/victim.png'
+  WHERE id = '38600000-0000-0000-0001-000000000001';
+  ASSERT (SELECT status FROM public.gallery_artworks WHERE id = '38600000-0000-0000-0001-000000000001') = 'rejected',
+    'an owner''s direct UPDATE of a rejected upload must be refused';
+
+  -- The RPC moves only review fields, so the path can't be borrowed on the way back.
+  PERFORM public.resubmit_own_gallery_artwork('38600000-0000-0000-0001-000000000001');
+  ASSERT (SELECT image_path FROM public.gallery_artworks WHERE id = '38600000-0000-0000-0001-000000000001')
+    = pg_temp.art_path('38600000-0000-0000-0000-000000000001', 'r'), 'a resubmit must keep its own path';
+END $$;
+RESET ROLE;
+
+-- ---- The server dates an upload: approval matches on it, and Newest sorts by it ----
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '38600000-0000-0000-0000-000000000001', true);
+INSERT INTO public.gallery_artworks (id, title, type, artist_name, uploader_id, image_path, created_at) VALUES
+  ('38600000-0000-0000-0001-000000000002', 'Dated', 'proxy', 'Path Owner', '38600000-0000-0000-0000-000000000001',
+   pg_temp.art_path('38600000-0000-0000-0000-000000000001', 'dated'), '2099-01-01');
+RESET ROLE;
+DO $$
+BEGIN
+  ASSERT (SELECT created_at FROM public.gallery_artworks WHERE id = '38600000-0000-0000-0001-000000000002') = now(),
+    'an uploader must not choose created_at';
+END $$;
+
+-- ---- Deleting the account keeps an artist page that has approved work ----
+INSERT INTO public.gallery_artists (id, name, user_id) VALUES
+  ('38600000-0000-0000-0002-000000000001', 'Leaving Artist', '38600000-0000-0000-0000-000000000001');
+UPDATE public.gallery_artworks SET status = 'approved', artist_id = '38600000-0000-0000-0002-000000000001'
+  WHERE id = '38600000-0000-0000-0001-000000000002';
+SAVEPOINT before_delete;
+DELETE FROM auth.users WHERE id = '38600000-0000-0000-0000-000000000001';
+DO $$
+BEGIN
+  ASSERT (SELECT user_id IS NULL FROM public.gallery_artists WHERE id = '38600000-0000-0000-0002-000000000001'),
+    'the page must stay, without the account';
+  ASSERT (SELECT artist_id FROM public.gallery_artworks WHERE id = '38600000-0000-0000-0001-000000000002')
+    = '38600000-0000-0000-0002-000000000001', 'and keep its artwork';
+END $$;
+ROLLBACK TO before_delete;
+
+-- ---- and have the one canonical form, used by one artwork ----
+-- Another form, or a second row on the same path, breaks the link between the
+-- approved artwork and the file the storage policy protects.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '38600000-0000-0000-0000-000000000001', true);
+DO $$
+DECLARE
+  own CONSTANT TEXT := pg_temp.art_path('38600000-0000-0000-0000-000000000001', 'new');
+  bad TEXT;
+BEGIN
+  FOREACH bad IN ARRAY ARRAY[own || '?a', own || '#a', own || E'\n', replace(own, '/', '/./'), replace(own, '/', '//'),
+                             upper(own), replace(own, '.png', '.svg'), '38600000-0000-0000-0000-000000000001/x.png'] LOOP
+    BEGIN
+      INSERT INTO public.gallery_artworks (title, type, artist_name, uploader_id, image_path)
+      VALUES ('Odd path', 'proxy', 'Path Owner', '38600000-0000-0000-0000-000000000001', bad);
+      RAISE EXCEPTION 'accepted image_path %', bad;
+    EXCEPTION WHEN check_violation OR insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  INSERT INTO public.gallery_artworks (title, type, artist_name, uploader_id, image_path)
+  VALUES ('First', 'proxy', 'Path Owner', '38600000-0000-0000-0000-000000000001', own);
+  BEGIN
+    INSERT INTO public.gallery_artworks (title, type, artist_name, uploader_id, image_path)
+    VALUES ('Second', 'proxy', 'Path Owner', '38600000-0000-0000-0000-000000000001', own);
+    RAISE EXCEPTION 'two artworks share one image';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+ROLLBACK;
+
+-- ============================================
+-- Resubmit RPC (#392): resubmit_own_gallery_artwork changes only the review
+-- fields, only on the caller's own rejected upload
+-- ============================================
+BEGIN;
+
+INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+  ('39200000-0000-0000-0000-00000000000a', 'resubmitter@example.invalid', now()),
+  ('39200000-0000-0000-0000-00000000000b', 'stranger@example.invalid', now()),
+  ('39200000-0000-0000-0000-00000000000d', 'reviewer@example.invalid', now());
+-- Admin-set fields are non-default so "nothing else changed" is observable.
+INSERT INTO public.gallery_artworks
+  (id, title, type, artist_name, uploader_id, image_path, status, reject_reason,
+   highlighted, store_url, likes_count, downloads_count, created_at, reviewed_at, reviewed_by) VALUES
+  ('39200000-0000-0000-0001-000000000001', 'Rejected Piece', 'proxy', 'Resub Artist',
+   '39200000-0000-0000-0000-00000000000a', pg_temp.art_path('39200000-0000-0000-0000-00000000000a', 'r'),
+   'rejected', 'blurry', true, 'https://store.example.invalid/r', 7, 3,
+   '2020-01-01T00:00:00Z', '2020-02-01T00:00:00Z', '39200000-0000-0000-0000-00000000000d'),
+  ('39200000-0000-0000-0001-000000000002', 'Approved Piece', 'proxy', 'Resub Artist',
+   '39200000-0000-0000-0000-00000000000a', pg_temp.art_path('39200000-0000-0000-0000-00000000000a', 'a'),
+   'approved', NULL, false, NULL, 0, 0, now(), now(), '39200000-0000-0000-0000-00000000000d');
+
+CREATE TEMP TABLE resubmit_before ON COMMIT DROP AS
+  SELECT to_jsonb(a) - ARRAY['status', 'reject_reason', 'reviewed_at', 'reviewed_by'] AS row
+  FROM public.gallery_artworks a WHERE id = '39200000-0000-0000-0001-000000000001';
+GRANT SELECT ON resubmit_before TO authenticated;
+
+DO $$
+BEGIN
+  ASSERT has_function_privilege('authenticated', 'public.resubmit_own_gallery_artwork(uuid)', 'EXECUTE'),
+    'authenticated must be able to resubmit';
+  ASSERT NOT has_function_privilege('anon', 'public.resubmit_own_gallery_artwork(uuid)', 'EXECUTE'),
+    'anon must not be able to resubmit';
+END $$;
+
+SET LOCAL ROLE anon;
+DO $$
+BEGIN
+  PERFORM public.resubmit_own_gallery_artwork('39200000-0000-0000-0001-000000000001');
+  RAISE EXCEPTION 'anon resubmitted an artwork';
+EXCEPTION WHEN insufficient_privilege THEN NULL;
+END $$;
+RESET ROLE;
+
+-- ---- A stranger can't resubmit someone else's rejected upload ----
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '39200000-0000-0000-0000-00000000000b', true);
+DO $$
+BEGIN
+  BEGIN
+    PERFORM public.resubmit_own_gallery_artwork('39200000-0000-0000-0001-000000000001');
+    RAISE EXCEPTION 'a non-owner resubmitted an artwork';
+  EXCEPTION WHEN no_data_found THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+  ASSERT (SELECT status FROM public.gallery_artworks WHERE id = '39200000-0000-0000-0001-000000000001') = 'rejected',
+    'a refused resubmit must leave the row rejected';
+END $$;
+
+-- ---- The owner resubmits: back to pending, review fields cleared, nothing else ----
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '39200000-0000-0000-0000-00000000000a', true);
+DO $$
+DECLARE r public.gallery_artworks;
+BEGIN
+  BEGIN
+    PERFORM public.resubmit_own_gallery_artwork('39200000-0000-0000-0001-000000000002');
+    RAISE EXCEPTION 'an approved artwork was resubmitted';
+  EXCEPTION WHEN no_data_found THEN NULL;
+  END;
+
+  PERFORM public.resubmit_own_gallery_artwork('39200000-0000-0000-0001-000000000001');
+  SELECT * INTO r FROM public.gallery_artworks WHERE id = '39200000-0000-0000-0001-000000000001';
+  ASSERT r.status = 'pending', 'a resubmit must set pending';
+  ASSERT r.reject_reason IS NULL AND r.reviewed_at IS NULL AND r.reviewed_by IS NULL,
+    'a resubmit must clear the review fields';
+  ASSERT to_jsonb(r) - ARRAY['status', 'reject_reason', 'reviewed_at', 'reviewed_by']
+         = (SELECT row FROM resubmit_before),
+    'a resubmit must change nothing but the review fields';
+
+  BEGIN
+    PERFORM public.resubmit_own_gallery_artwork('39200000-0000-0000-0001-000000000001');
+    RAISE EXCEPTION 'a pending artwork was resubmitted';
+  EXCEPTION WHEN no_data_found THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  ASSERT (SELECT status FROM public.gallery_artworks WHERE id = '39200000-0000-0000-0001-000000000002') = 'approved',
+    'a refused resubmit must leave an approved row approved';
+END $$;
+
+ROLLBACK;
+
+-- ============================================
+-- Gallery art delete (#433): an uploader can't delete the image behind an
+-- artwork (and re-upload different art at the same path); admins can.
+-- DELETE without WHERE so only the DELETE policy applies (the WHERE shape is #443's section below).
+-- ============================================
+BEGIN;
+
+INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+  ('43300000-0000-0000-0000-00000000000a', 'art-uploader@example.invalid', now()),
+  ('43300000-0000-0000-0000-00000000000d', 'art-admin@example.invalid', now());
+INSERT INTO public.gallery_admins (user_id) VALUES ('43300000-0000-0000-0000-00000000000d');
+INSERT INTO public.gallery_artworks (title, type, artist_name, uploader_id, image_path, status) VALUES
+  ('Approved', 'proxy', 'Up', '43300000-0000-0000-0000-00000000000a', pg_temp.art_path('43300000-0000-0000-0000-00000000000a', 'approved'), 'approved'),
+  ('Pending', 'proxy', 'Up', '43300000-0000-0000-0000-00000000000a', pg_temp.art_path('43300000-0000-0000-0000-00000000000a', 'pending'), 'pending'),
+  ('Rejected', 'proxy', 'Up', '43300000-0000-0000-0000-00000000000a', pg_temp.art_path('43300000-0000-0000-0000-00000000000a', 'rejected'), 'rejected');
+INSERT INTO storage.objects (bucket_id, name) VALUES
+  ('gallery-art', pg_temp.art_path('43300000-0000-0000-0000-00000000000a', 'approved')),
+  ('gallery-art', pg_temp.art_path('43300000-0000-0000-0000-00000000000a', 'pending')),
+  ('gallery-art', pg_temp.art_path('43300000-0000-0000-0000-00000000000a', 'rejected')),
+  ('gallery-art', pg_temp.art_path('43300000-0000-0000-0000-00000000000a', 'orphan'));
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '43300000-0000-0000-0000-00000000000a', true);
+DELETE FROM storage.objects;
+RESET ROLE;
+
+DO $$
+BEGIN
+  ASSERT (SELECT array_agg(name ORDER BY name) FROM storage.objects WHERE bucket_id = 'gallery-art')
+         = (SELECT array_agg(image_path ORDER BY image_path) FROM public.gallery_artworks
+            WHERE uploader_id = '43300000-0000-0000-0000-00000000000a'),
+    'an uploader must delete an unreferenced file but not one an artwork uses, whatever its status';
+END $$;
+
+-- Withdrawing deletes the row, which frees the file.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '43300000-0000-0000-0000-00000000000a', true);
+DELETE FROM public.gallery_artworks WHERE title = 'Pending';
+DELETE FROM storage.objects;
+RESET ROLE;
+DO $$
+BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM storage.objects WHERE name = pg_temp.art_path('43300000-0000-0000-0000-00000000000a', 'pending')),
+    'a withdrawn upload''s file can be deleted';
+  ASSERT (SELECT count(*) FROM storage.objects WHERE bucket_id = 'gallery-art') = 2, 'the other files stay';
+END $$;
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '43300000-0000-0000-0000-00000000000d', true);
+DELETE FROM storage.objects;
+RESET ROLE;
+
+DO $$
+BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM storage.objects WHERE bucket_id = 'gallery-art'),
+    'an admin must delete any gallery file, an approved artwork''s included';
+END $$;
+
+ROLLBACK;
+
+-- ============================================
+-- Storage API delete shape (#443): remove() is DELETE ... WHERE, which needs a
+-- SELECT policy on the rows it reads. Owners see only their own folder.
+-- ============================================
+BEGIN;
+
+INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+  ('44300000-0000-0000-0000-00000000000a', 'sel-owner@example.invalid', now()),
+  ('44300000-0000-0000-0000-00000000000b', 'sel-other@example.invalid', now()),
+  ('44300000-0000-0000-0000-00000000000d', 'sel-admin@example.invalid', now());
+INSERT INTO public.gallery_admins (user_id) VALUES ('44300000-0000-0000-0000-00000000000d');
+INSERT INTO storage.objects (bucket_id, name) VALUES
+  ('gallery-art', pg_temp.art_path('44300000-0000-0000-0000-00000000000a', 'mine')),
+  ('gallery-art', pg_temp.art_path('44300000-0000-0000-0000-00000000000b', 'theirs')),
+  ('gallery-art', pg_temp.art_path('44300000-0000-0000-0000-00000000000b', 'theirs2'));
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '44300000-0000-0000-0000-00000000000a', true);
+DO $$
+BEGIN
+  ASSERT (SELECT count(*) FROM storage.objects WHERE bucket_id = 'gallery-art') = 1,
+    'an owner must see only their own folder, never another user''s files';
+END $$;
+DELETE FROM storage.objects
+  WHERE bucket_id = 'gallery-art'
+    AND name = ANY (ARRAY[pg_temp.art_path('44300000-0000-0000-0000-00000000000a', 'mine'),
+                          pg_temp.art_path('44300000-0000-0000-0000-00000000000b', 'theirs')]);
+RESET ROLE;
+
+DO $$
+BEGIN
+  ASSERT (SELECT array_agg(name ORDER BY name) FROM storage.objects WHERE bucket_id = 'gallery-art')
+         = ARRAY[pg_temp.art_path('44300000-0000-0000-0000-00000000000b', 'theirs2'),
+                 pg_temp.art_path('44300000-0000-0000-0000-00000000000b', 'theirs')],
+    'a WHERE delete must remove the owner''s file and nobody else''s';
+END $$;
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '44300000-0000-0000-0000-00000000000d', true);
+DELETE FROM storage.objects WHERE bucket_id = 'gallery-art' AND name = pg_temp.art_path('44300000-0000-0000-0000-00000000000b', 'theirs');
+RESET ROLE;
+
+DO $$
+BEGIN
+  ASSERT (SELECT array_agg(name) FROM storage.objects WHERE bucket_id = 'gallery-art')
+         = ARRAY[pg_temp.art_path('44300000-0000-0000-0000-00000000000b', 'theirs2')],
+    'an admin must be able to delete any file with a WHERE delete';
+END $$;
+
+ROLLBACK;
+
+-- ============================================
+-- Upload limits (#437): at most 10 pending uploads per account; title,
+-- description, artist_name and original_card_name are length-bounded on new
+-- writes only, so older long rows stay valid and keep taking likes.
+-- ============================================
+BEGIN;
+
+INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+  ('43700000-0000-0000-0000-00000000000a', 'cap-a@example.invalid', now()),
+  ('43700000-0000-0000-0000-00000000000b', 'cap-b@example.invalid', now()),
+  ('43700000-0000-0000-0000-00000000000d', 'cap-admin@example.invalid', now());
+INSERT INTO public.gallery_admins (user_id) VALUES ('43700000-0000-0000-0000-00000000000d');
+
+-- A legacy over-length row, written before the limits existed (trigger off).
+ALTER TABLE public.gallery_artworks DISABLE TRIGGER gallery_artworks_text_lengths;
+INSERT INTO public.gallery_artworks (id, title, type, description, uploader_id, image_path, status)
+VALUES ('43700000-0000-0000-0002-000000000001', 'Legacy', 'proxy', repeat('d', 2500),
+        '43700000-0000-0000-0000-00000000000b', pg_temp.art_path('43700000-0000-0000-0000-00000000000b', 'legacy'), 'approved');
+ALTER TABLE public.gallery_artworks ENABLE TRIGGER gallery_artworks_text_lengths;
+
+-- ---- A fills the queue ----
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '43700000-0000-0000-0000-00000000000a', true);
+DO $$
+BEGIN
+  FOR i IN 1..10 LOOP
+    INSERT INTO public.gallery_artworks (title, type, uploader_id, image_path)
+    VALUES ('cap ' || i, 'proxy', '43700000-0000-0000-0000-00000000000a',
+            pg_temp.art_path('43700000-0000-0000-0000-00000000000a', i::text));
+  END LOOP;
+
+  BEGIN
+    INSERT INTO public.gallery_artworks (title, type, uploader_id, image_path)
+    VALUES ('cap 11', 'proxy', '43700000-0000-0000-0000-00000000000a', pg_temp.art_path('43700000-0000-0000-0000-00000000000a', '11'));
+    RAISE EXCEPTION 'an 11th pending upload was accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- ---- B is unaffected, and likes the legacy long row ----
+SELECT set_config('request.jwt.claim.sub', '43700000-0000-0000-0000-00000000000b', true);
+DO $$
+BEGIN
+  INSERT INTO public.gallery_artworks (title, type, uploader_id, image_path)
+  VALUES ('other account', 'proxy', '43700000-0000-0000-0000-00000000000b', pg_temp.art_path('43700000-0000-0000-0000-00000000000b', '1'));
+  INSERT INTO public.gallery_likes (artwork_id, user_id)
+  VALUES ('43700000-0000-0000-0002-000000000001', '43700000-0000-0000-0000-00000000000b');
+END $$;
+
+-- ---- Admin approves cap 1 and rejects cap 2: two slots free ----
+SELECT set_config('request.jwt.claim.sub', '43700000-0000-0000-0000-00000000000d', true);
+UPDATE public.gallery_artworks SET status = 'approved'
+  WHERE uploader_id = '43700000-0000-0000-0000-00000000000a' AND title = 'cap 1';
+UPDATE public.gallery_artworks SET status = 'rejected'
+  WHERE uploader_id = '43700000-0000-0000-0000-00000000000a' AND title = 'cap 2';
+
+SELECT set_config('request.jwt.claim.sub', '43700000-0000-0000-0000-00000000000a', true);
+DO $$
+BEGIN
+  INSERT INTO public.gallery_artworks (title, type, uploader_id, image_path)
+  VALUES ('cap 11', 'proxy', '43700000-0000-0000-0000-00000000000a', pg_temp.art_path('43700000-0000-0000-0000-00000000000a', '11'));
+  -- Title limit: 121 refused, 120 accepted (this fills the 10th slot again).
+  BEGIN
+    INSERT INTO public.gallery_artworks (title, type, uploader_id, image_path)
+    VALUES (repeat('t', 121), 'proxy', '43700000-0000-0000-0000-00000000000a', pg_temp.art_path('43700000-0000-0000-0000-00000000000a', 'long'));
+    RAISE EXCEPTION 'a 121-character title was accepted on insert';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  INSERT INTO public.gallery_artworks (title, type, uploader_id, image_path)
+  VALUES (repeat('t', 120), 'proxy', '43700000-0000-0000-0000-00000000000a', pg_temp.art_path('43700000-0000-0000-0000-00000000000a', '12'));
+
+  -- 10 pending again: resubmitting the rejected cap 2 is refused.
+  BEGIN
+    PERFORM public.resubmit_own_gallery_artwork(
+      (SELECT id FROM public.gallery_artworks WHERE uploader_id = auth.uid() AND title = 'cap 2'));
+    RAISE EXCEPTION 'a resubmit past 10 pending was accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  ASSERT (SELECT status FROM public.gallery_artworks WHERE uploader_id = auth.uid() AND title = 'cap 2') = 'rejected',
+    'a refused resubmit must leave the upload rejected';
+
+  -- Owner edit RPC: 121 refused, 120 accepted.
+  BEGIN
+    PERFORM public.update_own_gallery_artwork(
+      (SELECT id FROM public.gallery_artworks WHERE uploader_id = auth.uid() AND title = 'cap 3'),
+      repeat('e', 121), 'proxy', NULL, NULL, '', false, NULL, false);
+    RAISE EXCEPTION 'a 121-character title was accepted by the owner edit RPC';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  PERFORM public.update_own_gallery_artwork(
+    (SELECT id FROM public.gallery_artworks WHERE uploader_id = auth.uid() AND title = 'cap 3'),
+    repeat('e', 120), 'proxy', NULL, NULL, '', false, NULL, false);
+END $$;
+
+-- ---- Admin edits are bound too; rejecting frees the slot for the resubmit ----
+SELECT set_config('request.jwt.claim.sub', '43700000-0000-0000-0000-00000000000d', true);
+DO $$
+BEGIN
+  BEGIN
+    UPDATE public.gallery_artworks SET title = repeat('a', 121)
+      WHERE uploader_id = '43700000-0000-0000-0000-00000000000a' AND title = 'cap 4';
+    RAISE EXCEPTION 'a 121-character title was accepted from an admin edit';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  UPDATE public.gallery_artworks SET status = 'rejected'
+    WHERE uploader_id = '43700000-0000-0000-0000-00000000000a' AND title = 'cap 4';
+  -- Other fields of a legacy long row still change: only written text is checked.
+  UPDATE public.gallery_artworks SET highlighted = true WHERE id = '43700000-0000-0000-0002-000000000001';
+END $$;
+
+SELECT set_config('request.jwt.claim.sub', '43700000-0000-0000-0000-00000000000a', true);
+DO $$
+BEGIN
+  PERFORM public.resubmit_own_gallery_artwork(
+    (SELECT id FROM public.gallery_artworks WHERE uploader_id = auth.uid() AND title = 'cap 2'));
+  ASSERT (SELECT count(*) FROM public.gallery_artworks WHERE uploader_id = auth.uid() AND status = 'pending') = 10,
+    'with a slot free, a rejected upload must resubmit';
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  ASSERT (SELECT likes_count FROM public.gallery_artworks WHERE id = '43700000-0000-0000-0002-000000000001') = 1,
+    'a legacy over-length row must still take likes';
+END $$;
+
+-- ---- One multi-row INSERT: 10 fit, 11 roll back whole ----
+INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+  ('43700000-0000-0000-0000-00000000000c', 'cap-c@example.invalid', now()),
+  ('43700000-0000-0000-0000-00000000000e', 'cap-e@example.invalid', now());
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '43700000-0000-0000-0000-00000000000c', true);
+DO $$
+BEGIN
+  INSERT INTO public.gallery_artworks (title, type, uploader_id, image_path)
+  SELECT 'bulk ' || i, 'proxy', auth.uid(), pg_temp.art_path(auth.uid()::text, 'bulk' || i)
+  FROM generate_series(1, 10) AS i;
+  ASSERT (SELECT count(*) FROM public.gallery_artworks WHERE uploader_id = auth.uid() AND status = 'pending') = 10,
+    'one statement of 10 uploads must fit an empty queue';
+END $$;
+
+SELECT set_config('request.jwt.claim.sub', '43700000-0000-0000-0000-00000000000e', true);
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.gallery_artworks (title, type, uploader_id, image_path)
+    SELECT 'bulk ' || i, 'proxy', auth.uid(), pg_temp.art_path(auth.uid()::text, 'bulk' || i)
+    FROM generate_series(1, 11) AS i;
+    RAISE EXCEPTION 'one statement of 11 uploads was accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  ASSERT (SELECT count(*) FROM public.gallery_artworks WHERE uploader_id = auth.uid()) = 0,
+    'a refused multi-row upload must insert nothing';
+END $$;
+RESET ROLE;
+
+ROLLBACK;
+
+-- ============================================
+-- Downloads (#441): one counted download per account per artwork; the record
+-- is private (gallery_downloads: RLS on, no policies)
+-- ============================================
+BEGIN;
+
+INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+  ('44100000-0000-0000-0000-00000000000a', 'dl-a@example.invalid', now()),
+  ('44100000-0000-0000-0000-00000000000b', 'dl-b@example.invalid', now());
+INSERT INTO public.gallery_artworks (id, title, type, artist_name, image_path, status) VALUES
+  ('44100000-0000-0000-0001-000000000001', 'Downloaded Piece', 'proxy', 'Some Artist', pg_temp.art_path('x', 'dl'), 'approved');
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '44100000-0000-0000-0000-00000000000a', true);
+SELECT public.increment_gallery_download('44100000-0000-0000-0001-000000000001');
+SELECT public.increment_gallery_download('44100000-0000-0000-0001-000000000001');
+DO $$
+BEGIN
+  ASSERT (SELECT downloads_count FROM public.gallery_artworks WHERE id = '44100000-0000-0000-0001-000000000001') = 1,
+    'two calls by one account must raise downloads_count by exactly one';
+
+  -- The record is private: no select, no insert.
+  BEGIN
+    -- RLS with no policy hides rows rather than raising; a revoked grant raises.
+    ASSERT (SELECT count(*) FROM public.gallery_downloads) = 0, 'a client read gallery_downloads';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.gallery_downloads (user_id, artwork_id)
+    VALUES ('44100000-0000-0000-0000-00000000000a', '44100000-0000-0000-0001-000000000001');
+    RAISE EXCEPTION 'a client wrote gallery_downloads';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+SELECT set_config('request.jwt.claim.sub', '44100000-0000-0000-0000-00000000000b', true);
+SELECT public.increment_gallery_download('44100000-0000-0000-0001-000000000001');
+RESET ROLE;
+
+DO $$
+BEGIN
+  ASSERT (SELECT downloads_count FROM public.gallery_artworks WHERE id = '44100000-0000-0000-0001-000000000001') = 2,
+    'a second account must raise downloads_count to two';
+END $$;
+
+-- anon still cannot call the RPC.
+SET LOCAL ROLE anon;
+DO $$
+BEGIN
+  PERFORM public.increment_gallery_download('44100000-0000-0000-0001-000000000001');
+  RAISE EXCEPTION 'anon called increment_gallery_download';
+EXCEPTION WHEN insufficient_privilege THEN NULL;
 END $$;
 RESET ROLE;
 

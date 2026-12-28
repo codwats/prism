@@ -3,21 +3,9 @@
  * Runs on Deno at the edge
  */
 
-function getCorsHeaders(request: Request): Record<string, string> {
-  const origin = request.headers.get('origin') || 'https://prismmtg.com';
-  const allowedOrigin = Deno.env.get('CONTEXT') === 'production'
-    ? 'https://prismmtg.com'
-    : origin;
-  return {
-    'Access-Control-Allow-Origin': allowedOrigin,
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    // Responses are publicly cacheable and ACAO echoes the request Origin in
-    // non-production contexts — without Vary, a cache could serve one origin's
-    // ACAO header to a different origin.
-    'Vary': 'Origin',
-  };
-}
+import { corsHelpers } from './lib/cors.js';
+
+const { getCorsHeaders } = corsHelpers({ allowMethods: 'GET, POST, OPTIONS', allowHeaders: 'Content-Type' });
 
 export default async function handler(request: Request): Promise<Response> {
   // Handle CORS preflight
@@ -88,8 +76,7 @@ export default async function handler(request: Request): Promise<Response> {
       status: 200,
       headers: {
         ...getCorsHeaders(request),
-        'Content-Type': 'application/json',
-        'Cache-Control': 'public, max-age=3600'
+        'Content-Type': 'application/json'
       }
     });
 
@@ -103,5 +90,6 @@ export default async function handler(request: Request): Promise<Response> {
 }
 
 export const config = {
-  path: '/api/archidekt-edge'
+  path: '/api/archidekt-edge',
+  rateLimit: { windowLimit: 30, windowSize: 60, aggregateBy: ['ip', 'domain'] }
 };

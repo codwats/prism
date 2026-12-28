@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the SQL tests against a throwaway Supabase Postgres: applies
 # supabase-schema.sql twice (the second pass proves every migration block is
-# idempotent), then each tests/*.sql. Needs only docker; psql runs in the container.
+# idempotent), then each tests/*.sql. Needs only docker; psql runs in the container,
+# where /schema.sql is the schema, for the test that re-runs its blocks.
 #   npm run test:sql                 # every tests/*.sql
 #   npm run test:sql -- tests/x.sql  # just these
 set -euo pipefail
@@ -10,7 +11,7 @@ cd "$(dirname "$0")/.."
 IMAGE=supabase/postgres:17.11.0.002
 NAME="prism-sql-test-$$"
 
-docker run -d --rm --name "$NAME" -e POSTGRES_PASSWORD=postgres "$IMAGE" >/dev/null
+docker run -d --rm --name "$NAME" -e POSTGRES_PASSWORD=postgres -v "$PWD/supabase-schema.sql:/schema.sql:ro" "$IMAGE" >/dev/null
 trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
 
 psql_as() { local user=$1; shift; docker exec -i -e PGPASSWORD=postgres -e PGOPTIONS=-cclient_min_messages=warning "$NAME" psql -h localhost -U "$user" -d postgres -v ON_ERROR_STOP=1 -q "$@"; }

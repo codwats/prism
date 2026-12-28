@@ -1,14 +1,8 @@
 <!DOCTYPE html>
 <html lang="en" class="wa-cloak">
   <head>
-    <!-- Google tag (gtag.js) -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-VHXCWY6VT9"></script>
-    <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-      gtag('config', 'G-VHXCWY6VT9');
-    </script>
+    <!-- Cookieless analytics (docs/adr/0006). data-exclude-hash keeps login tokens and claim codes out. -->
+    <script defer src="https://cloud.umami.is/script.js" data-website-id="04a6739f-fbf6-4601-ab8b-a8e385e2502c" data-exclude-hash="true" data-domains="prismmtg.com,www.prismmtg.com"></script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Build Your PRISM - MTG Deck Sleeve Marking Tool</title>
@@ -18,7 +12,7 @@
          path resolves against the scraper, not the site. They therefore resolve
          only once prismmtg.com serves the site; until the domain points here a
          shared link previews as it does today, with no card. One card serves
-         every page: assets/og-card.png, rebuilt by scripts/build-og-card.mjs. -->
+         every page: assets/og-card.png (1200x630), made by hand. -->
     <link rel="canonical" href="https://prismmtg.com/build.html" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="PRISM" />
@@ -28,7 +22,7 @@
     <meta property="og:image" content="https://prismmtg.com/assets/og-card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="The PRISM wordmark above a row of the twenty-two deck marking colors" />
+    <meta property="og:image:alt" content="The PRISM wordmark under the tagline “One Card. Every Deck.”, above five colored stripes" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Build Your PRISM" />
     <meta name="twitter:description" content="Import your Commander decklists and PRISM works out which cards they share, how few copies you actually need, and exactly where to mark every sleeve." />
@@ -59,34 +53,98 @@
     <link rel="preconnect" href="https://use.typekit.net" crossorigin />
     <!-- Web Awesome, fonts, and app CSS as static tags so the browser preload scanner
          starts them immediately; layout.js injectHeadResources skips tags already present -->
-    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.14.0/styles/themes/default.css" />
-    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.14.0/styles/native.css" />
-    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.14.0/styles/utilities.css" />
-    <script type="module" src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.14.0/webawesome.loader.js"></script>
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/themes/default.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/native.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/utilities.css" />
+    <script type="module" src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/webawesome.loader.js"></script>
     <link rel="stylesheet" href="https://fonts.bunny.net/css2?family=Geist+Mono:wght@100..900&display=swap" />
     <link rel="stylesheet" href="https://use.typekit.net/gbw6ibc.css" />
     <link rel="stylesheet" href="css/custom.css" />
   </head>
   <body>
-    <wa-page mobile-breakpoint="768">
-      <main class="wa-stack wa-gap-xl">
-        <!-- The page's real title. The visible PRISM name is an editable input,
-             so without this the document outline started at an <h3> stat label. -->
-        <h1 class="visually-hidden">Build Your PRISM</h1>
-
-        <!-- PRISM Name -->
+    <wa-page mobile-breakpoint="1000">
+      <main class="wa-stack wa-gap-xl build-main">
+        <!-- PRISM name: the page title and the PRISM menu trigger. Rename swaps
+             the menu for #prism-name in place (startRename in features/events.js). -->
         <section class="wa-stack wa-gap-s">
           <div class="wa-split wa-align-items-center">
-            <div class="wa-cluster wa-gap-s wa-align-items-center">
+            <div class="prism-title-row wa-cluster wa-gap-s wa-align-items-center">
             <img src="./assets/Prism-Small-Icon-Invert.svg" alt="Prism Logo" style="height:1.5em;" class="wa-border-radius-square theme-logo-dark">
             <img src="./assets/Prism-Icon-Main.svg" alt="Prism Logo" style="height:1.5em;" class="wa-border-radius-square theme-logo-light">
+              <!-- Named by the title text alone, so the menu's items never join the heading's name -->
+              <h1 class="prism-title" aria-labelledby="prism-title-text">
+                <wa-dropdown id="prism-overflow" placement="bottom-start">
+                  <wa-button slot="trigger" class="prism-title-trigger" appearance="plain" variant="neutral" with-caret>
+                    <span id="prism-title-text">My PRISM</span>
+                  </wa-button>
+                  <!-- Switch-PRISM entries are injected before this divider by
+                       renderPrismSwitcher() in features/init.js. Without them a
+                       logged-out user has no route back to an earlier PRISM. -->
+                  <wa-divider id="prism-switch-divider"></wa-divider>
+                  <wa-dropdown-item id="btn-new-prism">
+                    <wa-icon slot="icon" name="plus"></wa-icon>
+                    New PRISM
+                  </wa-dropdown-item>
+                  <wa-dropdown-item id="btn-import-cube">
+                    <wa-icon slot="icon" name="cubes"></wa-icon>
+                    Import CubeCobra cube
+                  </wa-dropdown-item>
+                  <wa-divider></wa-divider>
+                  <wa-dropdown-item id="btn-rename-prism">
+                    <wa-icon slot="icon" name="pen"></wa-icon>
+                    Rename
+                  </wa-dropdown-item>
+                  <!-- Per-PRISM, synced (#145). Write path in features/events.js -->
+                  <wa-dropdown-item id="dedicated-commander-copies" type="checkbox">
+                    Dedicated commander copies
+                  </wa-dropdown-item>
+                  <p class="prism-menu-note wa-caption-s">
+                    Sleeve a dedicated copy of each commander instead of sharing it with other decks. Synced with this PRISM.
+                  </p>
+                  <!-- Per-PRISM, synced (#547). Write path in features/events.js -->
+                  <wa-dropdown-item id="use-proxies" type="checkbox">
+                    Proxies
+                  </wa-dropdown-item>
+                  <p class="prism-menu-note wa-caption-s">
+                    Count the proxy copies of each card, and leave them out of what this PRISM saved. Synced with this PRISM.
+                  </p>
+                  <!-- Nested under Proxies, shown while it's on (#549). Write path in features/events.js -->
+                  <wa-dropdown-item id="use-proxy-marks" class="proxies-only prism-menu-nested" type="checkbox" hidden>
+                    Also paint the proxy mark
+                  </wa-dropdown-item>
+                  <p class="prism-menu-note prism-menu-nested wa-caption-s proxies-only" hidden>
+                    A navy dot on each proxy's sleeve. Synced with this PRISM.
+                  </p>
+                  <!-- Per-PRISM, synced (#548). Write path in features/events.js -->
+                  <wa-dropdown-item id="use-pool-marks" type="checkbox">
+                    Pool marks
+                  </wa-dropdown-item>
+                  <p class="prism-menu-note wa-caption-s">
+                    Paint a white dot on every Pool sleeve, so a deck comes apart quickly. Synced with this PRISM.
+                  </p>
+                  <wa-divider></wa-divider>
+                  <wa-dropdown-item id="btn-export-json">
+                    <wa-icon slot="icon" name="file-code"></wa-icon>
+                    Download backup (.json)
+                  </wa-dropdown-item>
+                  <wa-dropdown-item id="btn-import-backup">
+                    <wa-icon slot="icon" name="file-import"></wa-icon>
+                    Import backup (.json)
+                  </wa-dropdown-item>
+                  <!-- Members-only Extra (#446): unhidden by updateNavForMembership in layout.js -->
+                  <wa-dropdown-item id="btn-compare-prisms" hidden>
+                    <wa-icon slot="icon" name="code-compare"></wa-icon>
+                    Compare PRISMs…
+                  </wa-dropdown-item>
+                </wa-dropdown>
+              </h1>
               <wa-input
                 id="prism-name"
                 label="PRISM name"
-                class="wa-visually-hidden-label"
+                class="wa-visually-hidden-label prism-name-input"
                 placeholder="My PRISM"
                 size="l"
-                style="--wa-input-border-width: 0; font-weight: 600;"
+                hidden
               ></wa-input>
             </div>
             <div class="wa-cluster wa-gap-s wa-align-items-center">
@@ -94,44 +152,11 @@
               <wa-button id="btn-sync-now" size="s" appearance="plain" variant="neutral" title="Sync now" aria-label="Sync now" style="display: none;">
                 <wa-icon name="arrows-rotate"></wa-icon>
               </wa-button>
-              <wa-tag id="deck-count-tag" variant="neutral" size="s">0 decks</wa-tag>
-              <wa-dropdown id="prism-overflow" placement="bottom-end">
-                <wa-button slot="trigger" appearance="plain" variant="neutral" size="s" aria-label="More actions">
-                  <wa-icon name="ellipsis"></wa-icon>
-                </wa-button>
-                <!-- Switch-PRISM entries are injected before this divider by
-                     renderPrismSwitcher() in features/init.js. Without them a
-                     logged-out user has no route back to an earlier PRISM. -->
-                <wa-divider id="prism-switch-divider"></wa-divider>
-                <wa-dropdown-item id="btn-new-prism">
-                  <wa-icon slot="icon" name="plus"></wa-icon>
-                  New PRISM
-                </wa-dropdown-item>
-                <wa-divider></wa-divider>
-                <wa-dropdown-item id="btn-export-json">
-                  <wa-icon slot="icon" name="file-code"></wa-icon>
-                  Download backup (.json)
-                </wa-dropdown-item>
-                <wa-dropdown-item id="btn-import-backup">
-                  <wa-icon slot="icon" name="file-import"></wa-icon>
-                  Import backup (.json)
-                </wa-dropdown-item>
-                <wa-dropdown-item data-open-membership hidden>
-                  <wa-icon slot="icon" name="gem"></wa-icon>
-                  Membership and Extras
-                </wa-dropdown-item>
-                <wa-dropdown-item data-extras-link="mpc-stripes.html" hidden>
-                  <wa-icon slot="icon" name="wand-magic-sparkles"></wa-icon>
-                  MPC Stripe Compositor
-                </wa-dropdown-item>
-                <wa-dropdown-item data-extras-link="swap-planner.html" hidden>
-                  <wa-icon slot="icon" name="right-left"></wa-icon>
-                  Swap Planner
-                </wa-dropdown-item>
-              </wa-dropdown>
+              <span id="deck-count-tag" class="deck-count wa-caption-m">0 decks</span>
             </div>
           </div>
-          <p class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">
+          <!-- Explainer shows only while the PRISM has no decks (renderPrismHeader) -->
+          <p id="prism-explainer" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">
             A PRISM is one named container of decks and their marks. You can keep more than one.
           </p>
         </section>
@@ -145,27 +170,197 @@
           <span id="sync-paused-detail"></span>
         </wa-callout>
 
-        <!-- Over the 25-cloud-PRISM cap (#209): the create succeeded locally.
-             Shown by renderLocalOnlyNotice() in features/init.js. -->
+        <!-- Refused a cloud copy: over the 25-cloud-PRISM cap (#209), or another
+             account's (#579). It is kept locally. Shown by
+             renderLocalOnlyNotice() in features/init.js, which gives the reason. -->
         <wa-callout id="local-only-notice" variant="neutral" style="display: none;">
           <wa-icon slot="icon" name="hard-drive"></wa-icon>
-          This PRISM is saved on this device only. You have 25 cloud PRISMs.
+          This PRISM is saved on this device only. <span id="local-only-reason"></span>
         </wa-callout>
 
         <!-- Tab Navigation -->
         <wa-tab-group id="main-tabs">
           <wa-tab slot="nav" panel="decks">
-            <wa-icon name="layer-group" style="margin-right: 0.5em;"></wa-icon>
+            <wa-icon class="tab-icon" name="layer-group" style="margin-right: 0.5em;"></wa-icon>
             Decks
           </wa-tab>
           <wa-tab slot="nav" panel="results">
-            <wa-icon name="table" style="margin-right: 0.5em;"></wa-icon>
-            Results
+            <wa-icon class="tab-icon" name="table" style="margin-right: 0.5em;"></wa-icon>
+            Mark sleeves
           </wa-tab>
 
           <!-- Decks Panel -->
           <wa-tab-panel name="decks">
             <div class="wa-stack wa-gap-xl">
+
+              <!-- Shown once the PRISM has a deck; opens the deck form in #deck-dialog -->
+              <div id="add-deck-bar" class="wa-cluster" style="display: none;">
+                <wa-button id="btn-open-add-deck" variant="brand">
+                  <wa-icon slot="start" name="plus"></wa-icon>
+                  Add deck
+                </wa-button>
+              </div>
+
+              <!-- Existing Decks List -->
+              <h2 class="visually-hidden">Your Decks</h2>
+              <section id="decks-list" class="wa-stack wa-gap-m" aria-label="Your decks">
+                <!-- Loading skeletons — replaced by the first renderDecksList() -->
+                <div class="skeleton-deck-card">
+                  <wa-skeleton effect="pulse" class="skeleton-line-title"></wa-skeleton>
+                  <wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton>
+                  <wa-skeleton effect="pulse" class="skeleton-line-short"></wa-skeleton>
+                </div>
+                <div class="skeleton-deck-card">
+                  <wa-skeleton effect="pulse" class="skeleton-line-title"></wa-skeleton>
+                  <wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton>
+                  <wa-skeleton effect="pulse" class="skeleton-line-short"></wa-skeleton>
+                </div>
+              </section>
+
+              <!-- Empty state: the deck form sits here inline. Once the PRISM
+                   has a deck, placeDeckForm() moves #deck-form into #deck-dialog. -->
+              <wa-card id="add-deck-card" style="display: none;">
+                <div slot="header" class="wa-cluster wa-gap-s wa-align-items-center">
+                  <wa-icon name="plus-circle" style="color: var(--wa-color-brand-fill);"></wa-icon>
+                  <h2 class="wa-heading-m" style="margin: 0;">Add a deck</h2>
+                </div>
+                <div id="deck-form-inline-host">
+                  <form id="deck-form" class="wa-stack wa-gap-l">
+                    <wa-radio-group id="deck-format" label="Format" orientation="horizontal" value="commander">
+                      <wa-radio appearance="button" value="commander">Commander</wa-radio>
+                      <wa-radio appearance="button" value="constructed">Constructed</wa-radio>
+                    </wa-radio-group>
+
+                    <div class="wa-stack wa-gap-xs">
+                      <div class="wa-cluster wa-gap-s wa-align-items-end">
+                        <wa-input
+                          id="deck-url"
+                          label="Deck URL"
+                          placeholder="A Moxfield, Archidekt, DeckCheck or Commander Template deck URL"
+                          style="flex: 1 1 15rem;"
+                        ></wa-input>
+                        <wa-button type="button" id="btn-import-deck-url" variant="neutral">
+                          <wa-icon slot="start" name="download"></wa-icon>
+                          Import
+                        </wa-button>
+                      </div>
+                      <span id="deck-url-hint" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">The deck must be public. Import fills in the name, commander, bracket and list.</span>
+                      <div id="deck-url-error" hidden class="wa-caption-s" style="color: var(--wa-color-danger-text);"></div>
+                      <div id="deck-url-success" hidden class="wa-caption-s" style="color: var(--wa-color-success-text);"></div>
+                      <div>
+                        <wa-button type="button" id="btn-refresh-source" variant="neutral" appearance="outlined" size="s" hidden>
+                          <wa-icon slot="start" name="rotate"></wa-icon>
+                          Refresh from saved link
+                        </wa-button>
+                      </div>
+                    </div>
+
+                    <wa-divider style="--spacing: 0;"></wa-divider>
+                    <p class="wa-caption-m" style="margin: 0; color: var(--wa-color-neutral-text-subtle);">or paste a list</p>
+
+                    <div class="wa-stack wa-gap-xs">
+                      <wa-textarea
+                        id="deck-list"
+                        label="Decklist"
+                        hint="One card per line, quantity first. Paste from any deck builder."
+                        placeholder="1 Sol Ring&#10;1 Arcane Signet&#10;1 Command Tower&#10;12 Island&#10;..."
+                        rows="8"
+                        required
+                      ></wa-textarea>
+                      <div class="wa-cluster wa-gap-s wa-align-items-center">
+                        <input type="file" id="deck-file-input" accept=".txt,.dec,.dek,.mwDeck" style="display: none;" aria-hidden="true" tabindex="-1" />
+                        <wa-button type="button" id="btn-deck-file" variant="neutral" appearance="outlined" size="s">
+                          <wa-icon slot="start" name="file-arrow-up"></wa-icon>
+                          Upload a file
+                        </wa-button>
+                        <span class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">.txt, .dec, .dek or .mwDeck</span>
+                      </div>
+                      <div id="deck-list-updated" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);" hidden></div>
+                      <div id="parse-errors" class="wa-stack wa-gap-xs" style="display: none;">
+                        <!-- Parse errors will be shown here -->
+                      </div>
+                    </div>
+
+                    <div class="wa-grid wa-gap-m" style="--min-column-size: 200px;">
+                      <wa-input
+                        id="deck-name"
+                        label="Deck name"
+                        placeholder="e.g., Izzet Spellslinger"
+                        required
+                      ></wa-input>
+
+                      <wa-input
+                        id="deck-commander"
+                        label="Commander"
+                        placeholder="e.g., Alania, Divergent Storm"
+                        required
+                      ></wa-input>
+
+                      <wa-input
+                        id="deck-commander-2"
+                        label="Second commander"
+                        placeholder="e.g., Partner commander"
+                        hidden
+                      ></wa-input>
+                    </div>
+
+                    <wa-switch id="deck-two-commanders" size="s">Two commanders</wa-switch>
+
+                    <wa-radio-group
+                      id="deck-bracket"
+                      label="Bracket (power level)"
+                      orientation="horizontal"
+                      value="2"
+                    >
+                      <wa-radio appearance="button" value="1">1</wa-radio>
+                      <wa-radio appearance="button" value="2">2</wa-radio>
+                      <wa-radio appearance="button" value="3">3</wa-radio>
+                      <wa-radio appearance="button" value="4">4</wa-radio>
+                      <wa-radio appearance="button" value="5">5</wa-radio>
+                    </wa-radio-group>
+
+                    <div class="wa-stack wa-gap-xs">
+                      <div class="wa-cluster wa-gap-xs wa-align-items-baseline">
+                        <span class="wa-caption-m" id="color-swatches-label">Deck color</span>
+                        <span id="deck-color-name" class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);"></span>
+                      </div>
+                      <div id="color-swatches" class="wa-cluster wa-gap-xs" role="group" aria-labelledby="color-swatches-label">
+                        <!-- initColorSwatches() inserts the 22 pens before the custom picker -->
+                        <input type="color" id="deck-color" class="deck-color-custom" value="#EEB41B" title="Pick a custom color" aria-label="Custom color" />
+                      </div>
+                      <div id="color-warning" class="wa-caption-s" style="color: var(--wa-color-warning-text); display: none;">
+                        <wa-icon name="triangle-exclamation" style="font-size: 0.9em;"></wa-icon>
+                        <span></span>
+                      </div>
+                    </div>
+
+                    <div class="wa-stack wa-gap-xs">
+                      <span class="wa-caption-m">Slot</span>
+                      <div class="wa-cluster wa-gap-s wa-align-items-center">
+                        <span id="deck-slot-label"></span>
+                        <wa-button type="button" id="btn-change-slot" variant="neutral" appearance="outlined" size="s">
+                          <wa-icon slot="start" name="up-down-left-right"></wa-icon>
+                          Change
+                        </wa-button>
+                      </div>
+                      <span id="deck-slot-hint" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);"></span>
+                    </div>
+
+                    <div id="deck-form-actions" class="wa-cluster wa-gap-s deck-form-actions">
+                      <wa-button type="submit" id="btn-submit-deck" variant="brand" form="deck-form">
+                        <wa-icon slot="start" name="plus" id="deck-submit-icon"></wa-icon>
+                        <span id="deck-submit-label">Add deck</span>
+                      </wa-button>
+                      <wa-button type="button" id="btn-reset-form" variant="neutral" appearance="outlined">
+                        Reset
+                      </wa-button>
+                      <wa-button type="button" id="btn-cancel-deck-form" variant="neutral" appearance="outlined" hidden>
+                        Cancel
+                      </wa-button>
+                    </div>
+                  </form>
+                </div>
+              </wa-card>
 
               <!-- First-run orientation (dismissal persisted in localStorage,
                    wired by the inline onboarding script at the end of body) -->
@@ -185,333 +380,252 @@
                 </div>
               </wa-card>
 
-              <!-- Per-PRISM marking settings -->
-              <div class="wa-stack wa-gap-2xs">
-                <wa-switch id="dedicated-commander-copies" size="s">Dedicated commander copies</wa-switch>
-                <p class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">
-                  Sleeve a dedicated copy of each commander instead of sharing it with other decks. Synced with this PRISM.
-                </p>
-              </div>
-
-              <!-- Existing Decks List -->
-              <h2 class="visually-hidden">Your Decks</h2>
-              <section id="decks-list" class="wa-stack wa-gap-m" aria-label="Your decks">
-                <!-- Loading skeletons — replaced by the first renderDecksList() -->
-                <div class="skeleton-deck-card">
-                  <wa-skeleton effect="pulse" class="skeleton-line-title"></wa-skeleton>
-                  <wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton>
-                  <wa-skeleton effect="pulse" class="skeleton-line-short"></wa-skeleton>
-                </div>
-                <div class="skeleton-deck-card">
-                  <wa-skeleton effect="pulse" class="skeleton-line-title"></wa-skeleton>
-                  <wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton>
-                  <wa-skeleton effect="pulse" class="skeleton-line-short"></wa-skeleton>
-                </div>
-              </section>
-
-              <!-- Add Deck Form -->
-              <wa-card id="add-deck-card">
-                <div slot="header" class="wa-cluster wa-gap-s wa-align-items-center">
-                  <wa-icon name="plus-circle" style="color: var(--wa-color-brand-fill);"></wa-icon>
-                  <h2 class="wa-heading-m" style="margin: 0;">Add a Deck</h2>
-                </div>
-
-                <form id="deck-form" class="wa-stack wa-gap-l">
-                  <div class="wa-grid wa-gap-m" style="--min-column-size: 200px;">
-                    <wa-input
-                      id="deck-name"
-                      label="Deck Name"
-                      placeholder="e.g., Izzet Spellslinger"
-                      required
-                    ></wa-input>
-
-                    <wa-input
-                      id="deck-commander"
-                      label="Commander"
-                      placeholder="e.g., Alania, Divergent Storm"
-                      required
-                    ></wa-input>
-
-                    <wa-input
-                      id="deck-commander-2"
-                      label="Second Commander"
-                      placeholder="e.g., Partner commander"
-                      hidden
-                    ></wa-input>
-                  </div>
-
-                  <wa-switch id="deck-two-commanders" size="s">Two commanders</wa-switch>
-
-                  <wa-radio-group
-                    id="deck-bracket"
-                    label="Bracket (Power Level)"
-                    orientation="horizontal"
-                    value="2"
-                  >
-                    <wa-radio appearance="button" value="1">1</wa-radio>
-                    <wa-radio appearance="button" value="2">2</wa-radio>
-                    <wa-radio appearance="button" value="3">3</wa-radio>
-                    <wa-radio appearance="button" value="4">4</wa-radio>
-                    <wa-radio appearance="button" value="5">5</wa-radio>
-                  </wa-radio-group>
-
-                  <div class="wa-flank wa-align-items-start">
-                    <div class="wa-stack wa-gap-xs" style="--flank-size:175px;">
-                      <label class="wa-caption-m" for="deck-color">Current Marker</label>
-                        <input type="color" id="deck-color" value="#EEB41B" title="Pick a custom color" style="width: 40px; height: 32px; border: 2px dashed var(--wa-color-neutral-stroke); border-radius: var(--wa-border-radius-m); cursor: pointer;" />
-                        <div id="color-warning" class="wa-caption-s" style="color: var(--wa-color-warning-text); display: none;">
-                          <wa-icon name="triangle-exclamation" style="font-size: 0.9em;"></wa-icon>
-                          <span></span>
-                        </div>
-                    </div>
-                    <div class="wa-stack wa-gap-xs">
-                      <label class="wa-caption-m" id="color-swatches-label">Select a Color</label>
-                      <div class="wa-cluster wa-gap-s wa-align-items-center">
-                       <div id="color-swatches" class="wa-cluster wa-gap-xs" role="group" aria-labelledby="color-swatches-label">
-                         <!-- Color swatches will be inserted here -->
-                        </div>
-                        <wa-divider vertical style="height: 12px;"></wa-divider>
-                      </div>
-
-                    </div>
-                  </div>
-
-
-                  <wa-file-input id="deck-file-input" accept=".txt,.dec,.dek,.mwDeck" label="Decklist file" hint="Drag & drop or click to upload a .txt, .dec, .dek, or .mwDeck file" size="s"></wa-file-input>
-
-                  <wa-textarea
-                    id="deck-list"
-                    label="Decklist"
-                    hint="One card per line, quantity first. Paste from any deck builder."
-                    placeholder="1 Sol Ring&#10;1 Arcane Signet&#10;1 Command Tower&#10;12 Island&#10;..."
-                    rows="8"
-                    required
-                  ></wa-textarea>
-
-                  <wa-divider style="--spacing: 0.5rem;"></wa-divider>
-
-                  <wa-details id="moxfield-import-section">
-                    <span slot="summary" class="wa-caption-m">
-                      <wa-icon name="link" style="margin-right: 0.5em;"></wa-icon>
-                      Import from URL
-                    </span>
-                    <div class="wa-stack wa-gap-m" style="padding-top: var(--wa-space-s);">
-                      <div class="wa-cluster wa-gap-s wa-align-items-end">
-                        <wa-input
-                          id="moxfield-url"
-                          label="Deck URL"
-                          placeholder="https://moxfield.com/decks/... or https://archidekt.com/decks/..."
-                          style="flex: 1; min-width: 250px;"
-                        ></wa-input>
-                        <wa-button type="button" id="btn-import-moxfield" variant="neutral">
-                          <wa-icon slot="start" name="download"></wa-icon>
-                          Import
-                        </wa-button>
-                      </div>
-                      <div id="moxfield-error" hidden class="wa-caption-s" style="color: var(--wa-color-danger-text);"></div>
-                      <div id="moxfield-success" hidden class="wa-caption-s" style="color: var(--wa-color-success-text);"></div>
-                      <wa-callout variant="neutral">
-                        <wa-icon slot="icon" name="circle-info"></wa-icon>
-                        Paste a deck URL from <strong>Moxfield</strong> or <strong>Archidekt</strong> and click Import. The deck name, commander, and card list will be auto-filled. Make sure your deck is set to <strong>Public</strong>.
-                      </wa-callout>
-                    </div>
-                  </wa-details>
-
-                  <div id="parse-errors" class="wa-stack wa-gap-xs" style="display: none;">
-                    <!-- Parse errors will be shown here -->
-                  </div>
-
-                  <div class="wa-cluster wa-gap-s">
-                    <wa-button type="submit" id="btn-add-deck" variant="brand">
-                      <wa-icon slot="start" name="plus"></wa-icon>
-                      Add Deck
-                    </wa-button>
-                    <wa-button type="button" id="btn-reset-form" variant="neutral" appearance="outlined">
-                      Reset
-                    </wa-button>
-                  </div>
-                </form>
-              </wa-card>
             </div>
           </wa-tab-panel>
 
           <!-- Results Panel -->
           <wa-tab-panel name="results">
             <div class="wa-stack wa-gap-l">
-              <h2 class="visually-hidden">Marking Results</h2>
+              <h2 class="visually-hidden">Mark sleeves</h2>
               <!-- Marking prerequisites at the point of action -->
-              <div id="marking-prereq-callout" class="wa-stack wa-gap-xs" style="display: none;">
-                <wa-callout variant="warning">
-                  <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
-                  <strong>Finalize every decklist before you start marking.</strong> An edit made during a session changes the counts under you. Make the change after the pass.
-                </wa-callout>
-                <div class="wa-split wa-align-items-center wa-gap-s">
-                  <p style="margin: 0;">Marks go on the Perfect Fit inner. An outer sleeve goes over it and protects the paint. <a href="guide.html#mark-a-session">Run a marking session</a></p>
-                  <wa-button id="marking-prereq-dismiss" appearance="filled-outlined" size="s">
-                    <wa-icon slot="start" name="xmark"></wa-icon>
-                    Dismiss
+              <wa-callout id="marking-prereq-callout" class="marking-prereq" variant="warning" style="display: none;">
+                <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+                <div class="marking-prereq-line">
+                  <span><strong>Finalize every decklist before you start marking.</strong> <a href="guide.html#mark-a-session">Run a marking session</a></span>
+                  <wa-button id="marking-prereq-dismiss" appearance="plain" variant="neutral" size="s">
+                    <wa-icon name="xmark" label="Dismiss"></wa-icon>
+                  </wa-button>
+                </div>
+              </wa-callout>
+              <div id="marking-layout" class="marking-layout">
+                <!-- Rail: totals and legend beside the table. On phone both move into the sheet. -->
+                <aside class="marking-rail wa-stack wa-gap-m" aria-label="Totals and legend">
+                  <!-- One totals card (Marking screen 1q): Marked first, then Total and Pool side by side -->
+                  <wa-card id="results-stats" data-phone-slot="sheet" data-phone-order="40">
+                    <div class="wa-stack wa-gap-m">
+                      <div class="wa-cluster wa-gap-m wa-align-items-center" style="flex-wrap: nowrap;">
+                        <wa-progress-ring value="0" id="marked-progress" label="Sleeves marked" style="--track-width: 6px; --indicator-width: 8px; --size: 48px;"></wa-progress-ring>
+                        <div class="wa-stack wa-gap-3xs">
+                          <span class="wa-caption-s">Marked</span>
+                          <span><span class="wa-heading-l" id="stat-marked">0/0</span> sleeves done</span>
+                        </div>
+                      </div>
+                      <div class="wa-grid wa-gap-s" style="--min-column-size: 7rem;">
+                        <div class="wa-stack wa-gap-3xs">
+                          <span class="wa-caption-s">Total cards</span>
+                          <span class="wa-heading-l" id="stat-total">0</span>
+                          <span class="wa-caption-s stat-note">Pool+Core</span>
+                        </div>
+                        <div class="wa-stack wa-gap-3xs">
+                          <span class="wa-caption-s">Pool cards</span>
+                          <span class="wa-heading-l" id="stat-shared">0</span>
+                          <span class="wa-caption-s stat-note">Copies in 2+ decks</span>
+                        </div>
+                        <!-- Proxies toggle on only (#547, results.js) -->
+                        <div class="wa-stack wa-gap-3xs proxies-only" hidden>
+                          <span class="wa-caption-s">Proxies</span>
+                          <span class="wa-heading-l" id="stat-proxies">0</span>
+                          <span class="wa-caption-s stat-note">Copies to replace</span>
+                        </div>
+                        <!-- Shown once prices load (results.js updateSavedStat); hidden when nothing is priced. -->
+                        <div class="wa-stack wa-gap-3xs" id="stat-saved-wrap" style="grid-column: 1 / -1;" hidden>
+                          <span class="wa-caption-s">This PRISM saved</span>
+                          <span class="wa-heading-l" id="stat-saved">$0</span>
+                          <span class="wa-caption-s stat-note">Approximate, based on average printing and condition</span>
+                        </div>
+                      </div>
+                    </div>
+                  </wa-card>
+                  <!-- Deck legend (prints on the guide) -->
+                  <wa-card data-phone-slot="sheet" data-phone-order="50">
+                    <div class="wa-stack wa-gap-s">
+                      <h3 class="wa-heading-s" style="margin: 0;">
+                        <wa-icon name="palette" style="margin-right: var(--wa-space-xs);"></wa-icon>
+                        Legend
+                      </h3>
+                      <span class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">Deck colors and slots. This legend prints on the guide.</span>
+                      <div id="deck-legend" class="wa-stack wa-gap-s">
+                        <!-- Deck legend items will be inserted here -->
+                      </div>
+                    </div>
+                  </wa-card>
+                </aside>
+
+                <div class="marking-main wa-stack wa-gap-m">
+                  <!-- Row 1: Start marking leads, then Export, Shown rows, Audit, so the primary action is never alone on a row (#477). Empty on phone, where all four move out (marking-layout.js), so it hides. -->
+                  <div id="marking-actions" class="wa-cluster wa-gap-s wa-align-items-center">
+                    <!-- Opens SCRY-Mode (hidden in Marks to Clear). On phone it moves to the bottom bar. -->
+                    <wa-button id="btn-scry" appearance="filled" variant="brand" size="s" data-phone-slot="bar">
+                      <wa-icon slot="start" name="expand"></wa-icon>
+                      Start marking
+                    </wa-button>
+                    <!-- Export actions -->
+                    <wa-dropdown id="export-dropdown" placement="bottom-end" data-phone-slot="sheet" data-phone-order="10">
+                      <wa-button slot="trigger" variant="brand" appearance="outlined" size="s" caret>
+                        <wa-icon slot="start" name="download"></wa-icon>
+                        Export
+                      </wa-button>
+                      <span class="wa-caption-s" style="display: block; padding: var(--wa-space-s) var(--wa-space-m) 0; color: var(--wa-color-neutral-text-subtle);">The printable guide lists every card with its colors and slots, plus the deck legend.</span>
+                      <wa-dropdown-item id="btn-print-guide">
+                        <wa-icon slot="icon" name="print"></wa-icon>
+                        Printable guide
+                      </wa-dropdown-item>
+                      <wa-dropdown-item id="btn-export-csv">
+                        <wa-icon slot="icon" name="file-csv"></wa-icon>
+                        Download CSV
+                      </wa-dropdown-item>
+                      <wa-divider></wa-divider>
+                      <wa-dropdown-item id="btn-copy-undone">
+                        <wa-icon slot="icon" name="clipboard"></wa-icon>
+                        Copy undone list
+                      </wa-dropdown-item>
+                      <wa-dropdown-item id="btn-download-undone">
+                        <wa-icon slot="icon" name="file-lines"></wa-icon>
+                        Download undone (.txt)
+                      </wa-dropdown-item>
+                    </wa-dropdown>
+                    <!-- Bulk marks over the shown rows (#454), hidden in Marks to Clear. bulk-mark.js handles both items on wa-select. -->
+                    <wa-dropdown id="bulk-mark-dropdown" placement="bottom-end" data-phone-slot="sheet" data-phone-order="20">
+                      <wa-button slot="trigger" appearance="outlined" variant="neutral" size="s" caret>
+                        <wa-icon slot="start" name="list-check"></wa-icon>
+                        Shown rows
+                      </wa-button>
+                      <p class="wa-caption-s prism-menu-note">Acts on the rows your view, filters and search show. Expand a card with different markings to include its batches.</p>
+                      <wa-dropdown-item id="btn-mark-shown">
+                        <wa-icon slot="icon" name="check-double"></wa-icon>
+                        Mark all shown as done
+                      </wa-dropdown-item>
+                      <wa-dropdown-item id="btn-clear-shown">
+                        <wa-icon slot="icon" name="eraser"></wa-icon>
+                        Clear marks on all shown
+                      </wa-dropdown-item>
+                    </wa-dropdown>
+                    <!-- Audit (#457): a device-only second pass over the done rows shown (audit.js). Hidden in Marks to Clear. -->
+                    <wa-button id="btn-audit" appearance="outlined" variant="neutral" size="s" data-phone-slot="sheet" data-phone-order="30">
+                      <wa-icon slot="start" name="clipboard-check"></wa-icon>
+                      Audit marks
+                    </wa-button>
+                  </div>
+
+                  <!-- Row 2: view switch, search and filters -->
+                  <div class="wa-cluster wa-gap-m wa-align-items-center">
+                    <wa-radio-group id="results-filter" orientation="horizontal" value="all" size="s">
+                      <wa-radio appearance="button" value="all" size="s">All</wa-radio>
+                      <wa-radio appearance="button" value="shared" size="s">Pool</wa-radio>
+                      <wa-radio appearance="button" value="tokens" size="s">Tokens</wa-radio>
+                      <wa-radio appearance="button" value="removed" id="removed-filter-btn" size="s">To clear</wa-radio>
+                    </wa-radio-group>
+                    <wa-input id="results-search" placeholder="Search cards..." size="m">
+                      <wa-icon slot="start" name="search"></wa-icon>
+                    </wa-input>
+                    <!-- Checkbox items, not switches: a switch inside a menu can't be
+                         reached by keyboard (Tab closes the menu). results.js handles
+                         every choice on wa-select and appends the deck items. -->
+                    <wa-dropdown id="deck-filter-dropdown">
+                      <wa-button slot="trigger" appearance="plain" variant="neutral" size="s" caret>
+                        <wa-icon slot="start" name="filter"></wa-icon>
+                        Filters
+                      </wa-button>
+                      <wa-dropdown-item id="undone-filter" type="checkbox">Undone only</wa-dropdown-item>
+                      <wa-dropdown-item id="one-mark-filter" type="checkbox">One Mark at a Time</wa-dropdown-item>
+                      <!-- Pool marks toggle on only (#548, results.js) -->
+                      <wa-dropdown-item id="pool-marks-filter" class="pool-marks-only" type="checkbox" hidden>Pool marks to add</wa-dropdown-item>
+                      <!-- Proxies and its proxy mark option on only (#549, results.js) -->
+                      <wa-dropdown-item id="proxy-marks-filter" class="proxy-marks-only" type="checkbox" hidden>Proxy marks to add</wa-dropdown-item>
+                      <wa-dropdown-item id="show-all-slots" type="checkbox">All slots</wa-dropdown-item>
+                      <wa-divider></wa-divider>
+                      <p class="wa-caption-s prism-menu-note">Type</p>
+                      <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Creature">Creature</wa-dropdown-item>
+                      <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Planeswalker">Planeswalker</wa-dropdown-item>
+                      <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Battle">Battle</wa-dropdown-item>
+                      <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Instant">Instant</wa-dropdown-item>
+                      <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Sorcery">Sorcery</wa-dropdown-item>
+                      <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Artifact">Artifact</wa-dropdown-item>
+                      <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Enchantment">Enchantment</wa-dropdown-item>
+                      <wa-dropdown-item class="type-filter-item" type="checkbox" data-main-type="Land">Land</wa-dropdown-item>
+                      <!-- Proxies toggle on only (#547, results.js) -->
+                      <wa-divider class="proxies-only" hidden></wa-divider>
+                      <wa-dropdown-item id="proxies-filter" class="proxies-only" type="checkbox" hidden>Proxies only</wa-dropdown-item>
+                      <wa-divider></wa-divider>
+                      <wa-dropdown-item id="filters-clear">
+                        <wa-icon slot="icon" name="xmark"></wa-icon>
+                        Clear filters
+                      </wa-dropdown-item>
+                      <wa-divider></wa-divider>
+                    </wa-dropdown>
+                    <!-- Phone sort (#538): the table header row is hidden below 768px, so
+                         this picks the same sort. Picking the current choice flips it. -->
+                    <wa-dropdown id="results-sort-menu">
+                      <wa-button slot="trigger" appearance="plain" variant="neutral" size="s" caret>
+                        <wa-icon slot="start" name="sort"></wa-icon>
+                        <span id="results-sort-label">Sort: Marks</span>
+                      </wa-button>
+                      <wa-dropdown-item type="checkbox" data-sort="deckCount">Marks</wa-dropdown-item>
+                      <wa-dropdown-item type="checkbox" data-sort="name">Card name</wa-dropdown-item>
+                      <wa-dropdown-item type="checkbox" data-sort="type">Type</wa-dropdown-item>
+                      <wa-dropdown-item type="checkbox" data-sort="marked">Done</wa-dropdown-item>
+                    </wa-dropdown>
+                  </div>
+
+                  <!-- Tokens view only (#412, token-pack.js): its own tally, Add token, and the hidden tokens to show again -->
+                  <div id="tokens-toolbar" class="wa-cluster wa-gap-s wa-align-items-center" hidden>
+                    <span id="token-tally" class="wa-caption-m" role="status"></span>
+                    <wa-button id="btn-add-token" appearance="outlined" variant="brand" size="s">
+                      <wa-icon slot="start" name="plus"></wa-icon>
+                      Add token
+                    </wa-button>
+                    <wa-dropdown id="token-hidden-menu">
+                      <wa-button slot="trigger" appearance="plain" variant="neutral" size="s" caret disabled>
+                        <wa-icon slot="start" name="eye-slash"></wa-icon>
+                        <span id="token-hidden-label">Hidden (0)</span>
+                      </wa-button>
+                    </wa-dropdown>
+                    <span id="token-status" class="wa-caption-s" hidden></span>
+                  </div>
+
+                  <!-- Results Table -->
+                  <div id="results-table-container" style="overflow-x: auto;">
+                    <table id="results-table" class="results-table">
+                      <thead>
+                        <tr>
+                          <th>Done</th>
+                          <th>Card name</th>
+                          <th>Marks</th>
+                        </tr>
+                      </thead>
+                      <tbody id="results-tbody">
+                        <!-- Loading skeletons — replaced by the first renderResults() -->
+                        <tr><td colspan="3"><wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton></td></tr>
+                        <tr><td colspan="3"><wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton></td></tr>
+                        <tr><td colspan="3"><wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton></td></tr>
+                        <tr><td colspan="3"><wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton></td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <!-- Phone only: progress and Start marking stay in reach; the rest opens in one sheet -->
+                <div id="marking-bar" class="marking-bar">
+                  <div class="marking-bar-progress wa-stack wa-gap-2xs">
+                    <span class="wa-caption-s"><span id="bar-marked">0/0</span> sleeves done</span>
+                    <wa-progress-bar id="bar-progress" value="0" aria-label="Sleeves done"></wa-progress-bar>
+                  </div>
+                  <wa-button id="btn-marking-tools" appearance="outlined" variant="neutral" size="s">
+                    <wa-icon slot="start" name="sliders"></wa-icon>
+                    Totals and tools
                   </wa-button>
                 </div>
               </div>
-              <!-- Stats Summary -->
-              <div id="results-stats" class="wa-grid wa-gap-m" style="--min-column-size: 30ch">
-                <wa-card>
-                  <div class="wa-flank wa-align-items-start">
-                    <wa-avatar shape="circle">
-                      <wa-icon slot="icon" name="box-open"></wa-icon>
-                    </wa-avatar>
-                    <div class="wa-stack wa-gap-2xs">
-                      <p class="wa-caption-s" style="margin: 0;">Total Cards</p>
-                      <div class="wa-cluster wa-gap-xs">
-                        <span class="wa-heading-xl" id="stat-total">0</span>
-                        <wa-badge variant="neutral" appearance="outlined" pill>
-                          Pool+Core
-                        </wa-badge>
-                      </div>
-                    </div>
-                  </div>
-                </wa-card>
-                <wa-card>
-                  <div class="wa-flank wa-align-items-start">
-                    <wa-avatar shape="circle">
-                      <wa-icon slot="icon" name="object-group"></wa-icon>
-                    </wa-avatar>
-                    <div class="wa-stack wa-gap-2xs">
-                      <p class="wa-caption-s" style="margin: 0;">Pool Cards</p>
-                      <div class="wa-cluster wa-gap-xs">
-                        <span class="wa-heading-xl" id="stat-shared">0</span>
-                        <wa-badge variant="neutral" appearance="outlined" pill>
-                          Copies in 2+ Decks
-                        </wa-badge>
-                      </div>
-                    </div>
-                  </div>
-                </wa-card>
-                <wa-card>
-                  <div class="wa-flank wa-align-items-start">
-                    <wa-progress-ring value="0" id="marked-progress" style="--track-width: 6px; --indicator-width: 8px; --size: 48px;">
-                    </wa-progress-ring>
-                    <div class="wa-stack wa-gap-2xs">
-                      <p class="wa-caption-s" style="margin: 0;">Marked</p>
-                      <div class="wa-cluster wa-gap-xs">
-                        <span class="wa-heading-xl" id="stat-marked">0/0</span>
-                        <wa-badge variant="neutral" appearance="outlined" pill>
-                          Sleeves Done
-                        </wa-badge>
-                      </div>
-                    </div>
-                  </div>
-                </wa-card>
-              </div>
 
-              <!-- Deck Overlap Matrix -->
-              <wa-details id="overlap-matrix-container" style="display: none;">
+              <!-- Deck overlap matrix. Desktop: under the table, so the first card row stays on the first screen (#476). Phone: in the
+                   Totals and tools sheet (data-phone-slot, see marking-layout.js). -->
+              <wa-details id="overlap-matrix-container" data-phone-slot="sheet" data-phone-order="60" style="display: none;">
                 <span slot="summary" class="wa-heading-s">
                   <wa-icon name="table-cells" style="margin-right: var(--wa-space-xs);"></wa-icon>
-                  Deck Overlap Matrix
+                  Deck overlap matrix
                 </span>
                 <div id="overlap-matrix" style="overflow-x: auto;"></div>
               </wa-details>
-
-              <!-- Persistent undone-only filter
-              <div class="wa-cluster wa-gap-s wa-align-items-center" style="flex-wrap: wrap;">
-                <wa-switch id="undone-filter" size="s">Show undone only</wa-switch>
-              </div> -->
-
-              <!-- Filter -->
-              <div class="wa-cluster wa-gap-m wa-align-items-center" style="flex-wrap: wrap;">
-
-
-                <!-- Deck Filter Dropdown -->
-                <wa-dropdown id="deck-filter-dropdown" stay-open-on-select>
-                  <wa-button slot="trigger" appearance="plain" variant="neutral" size="s" caret>
-                    <wa-icon slot="start" name="filter"></wa-icon>
-                    Filters
-                  </wa-button>
-                <div class="wa-stack wa-gap-2xs deck-filter-menu">
-                <wa-switch id="undone-filter" size="s">Undone only</wa-switch>
-                <wa-switch id="show-all-slots" size="s">All slots</wa-switch>
-                  </div>
-                  <div class="wa-stack wa-gap-0 deck-filter-menu" id="deck-filter-menu">
-                    <!-- Deck filter buttons will be dynamically inserted here -->
-                  </div>
-                </wa-dropdown>
-                <!--Results-->
-                <wa-radio-group id="results-filter" orientation="horizontal" value="all" size="s">
-                  <wa-radio appearance="button" value="all" size="s">All Cards</wa-radio>
-                  <wa-radio appearance="button" value="shared" size="s">Pool</wa-radio>
-                  <wa-radio appearance="button" value="basics-by-deck" size="s">One Mark at a Time</wa-radio>
-                  <wa-radio appearance="button" value="removed" id="removed-filter-btn" size="s">Stale Marks</wa-radio>
-                </wa-radio-group>
-                <!-- Search -->
-                <wa-input id="results-search" placeholder="Search cards..." size="m" style="max-width: 400px; flex: 1; min-width: 10rem;">
-                  <wa-icon slot="start" name="search"></wa-icon>
-                </wa-input>
-                <!-- Deck legend (prints on the guide) -->
-                <wa-dropdown id="legend-dropdown" placement="bottom-end">
-                  <wa-button slot="trigger" appearance="plain" variant="neutral" size="s" caret>
-                    <wa-icon slot="start" name="palette"></wa-icon>
-                    Legend
-                  </wa-button>
-                  <div class="wa-stack wa-gap-s" style="padding: var(--wa-space-s) var(--wa-space-m); min-width: 16rem;">
-                    <span class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">Deck colors and slots. This legend prints on the guide.</span>
-                    <div id="deck-legend" class="wa-stack wa-gap-s">
-                      <!-- Deck legend items will be inserted here -->
-                    </div>
-                  </div>
-                </wa-dropdown>
-                <!-- Export actions -->
-                <wa-dropdown id="export-dropdown" placement="bottom-end">
-                  <wa-button slot="trigger" variant="brand" appearance="outlined" size="s" caret>
-                    <wa-icon slot="start" name="download"></wa-icon>
-                    Export
-                  </wa-button>
-                  <span class="wa-caption-s" style="display: block; padding: var(--wa-space-s) var(--wa-space-m) 0; color: var(--wa-color-neutral-text-subtle);">The printable guide lists every card with its colors and slots, plus the deck legend.</span>
-                  <wa-dropdown-item id="btn-print-guide">
-                    <wa-icon slot="icon" name="print"></wa-icon>
-                    Printable guide
-                  </wa-dropdown-item>
-                  <wa-dropdown-item id="btn-export-csv">
-                    <wa-icon slot="icon" name="file-csv"></wa-icon>
-                    Download CSV
-                  </wa-dropdown-item>
-                  <wa-divider></wa-divider>
-                  <wa-dropdown-item id="btn-copy-undone">
-                    <wa-icon slot="icon" name="clipboard"></wa-icon>
-                    Copy undone list
-                  </wa-dropdown-item>
-                  <wa-dropdown-item id="btn-download-undone">
-                    <wa-icon slot="icon" name="file-lines"></wa-icon>
-                    Download undone (.txt)
-                  </wa-dropdown-item>
-                </wa-dropdown>
-                <!-- SCRY-Mode launcher (hidden in Removed view) -->
-                <wa-button id="btn-scry" appearance="filled" variant="brand" size="s">
-                  <wa-icon slot="start" name="expand"></wa-icon>
-                  SCRY-Mode
-                </wa-button>
-              </div>
-
-
-              <!-- Results Table -->
-              <div id="results-table-container" style="overflow-x: auto;">
-                <table id="results-table" class="results-table">
-                  <thead>
-                    <tr>
-                      <th style="width: 60px;">Done</th>
-                      <th>Card Name</th>
-                      <th>Stripes</th>
-                    </tr>
-                  </thead>
-                  <tbody id="results-tbody">
-                    <!-- Loading skeletons — replaced by the first renderResults() -->
-                    <tr><td colspan="3"><wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton></td></tr>
-                    <tr><td colspan="3"><wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton></td></tr>
-                    <tr><td colspan="3"><wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton></td></tr>
-                    <tr><td colspan="3"><wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton></td></tr>
-                  </tbody>
-                </table>
-              </div>
 
               <div id="no-results" class="wa-stack wa-gap-m wa-align-items-center" style="padding: var(--wa-space-2xl); display: none;">
                 <wa-icon name="layer-group" style="font-size: 3rem; color: var(--wa-color-neutral-text-subtle);"></wa-icon>
@@ -532,19 +646,55 @@
     <wa-dialog id="import-dialog" label="Import backup">
       <div class="wa-stack wa-gap-m">
         <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">
-          Import a previously exported PRISM JSON file to restore your decks and settings. This replaces the current PRISM.
+          Import a previously exported PRISM JSON file to restore your decks and settings. It replaces the PRISM it was exported from. If that PRISM isn&rsquo;t in this browser, the file is added as a new one.
         </p>
-        <wa-file-input id="prism-json-input" accept=".json" label="Import File" hint="Drag & drop or click to select your exported .json file" size="s"></wa-file-input>
+        <wa-file-input id="prism-json-input" accept=".json" label="Import file" hint="Drag & drop or click to select your exported .json file" size="s"></wa-file-input>
       </div>
       <div slot="footer" class="wa-cluster wa-gap-s">
         <wa-button id="btn-cancel-import" variant="neutral" appearance="outlined">Cancel</wa-button>
       </div>
     </wa-dialog>
 
+    <!-- The imported file belongs to a stored PRISM that isn't the open one -->
+    <wa-dialog id="import-replace-dialog" label="Replace this PRISM?">
+      <p>This file replaces <strong id="import-replace-name"></strong>, which is not the PRISM you have open.</p>
+      <p style="color: var(--wa-color-neutral-text-subtle);">
+        Replacing it swaps its decks and marks for the ones in the file. You can also keep it and add the file as a new PRISM.
+      </p>
+      <div slot="footer" class="wa-cluster wa-gap-s">
+        <wa-button id="btn-cancel-import-replace" variant="neutral" appearance="outlined">Cancel</wa-button>
+        <wa-button id="btn-import-as-new" variant="brand">Add as new PRISM</wa-button>
+        <wa-button id="btn-import-replace" variant="danger">Replace</wa-button>
+      </div>
+    </wa-dialog>
+
+    <!-- CubeCobra Import Dialog (#196): one deck per ticked tag, as a new PRISM -->
+    <wa-dialog id="cube-dialog" label="Import CubeCobra cube">
+      <div class="wa-stack wa-gap-m">
+        <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">
+          Each tag you tick becomes one deck with its own stripe, so you can sort a Jumpstart-style cube back into its packs. The cube becomes a new PRISM; your current one is not changed.
+        </p>
+        <div class="wa-cluster wa-gap-s wa-align-items-end">
+          <wa-input id="cube-url" label="Cube URL" placeholder="https://cubecobra.com/cube/overview/..." style="flex: 1; min-width: 220px;"></wa-input>
+          <wa-button type="button" id="btn-load-cube" variant="neutral">
+            <wa-icon slot="start" name="download"></wa-icon>
+            Load
+          </wa-button>
+        </div>
+        <div id="cube-error" hidden class="wa-caption-s" style="color: var(--wa-color-danger-text);"></div>
+        <div id="cube-tags" class="wa-stack wa-gap-xs" hidden></div>
+        <div id="cube-capacity" class="wa-caption-s" hidden></div>
+      </div>
+      <div slot="footer" class="wa-cluster wa-gap-s">
+        <wa-button id="btn-cancel-cube" variant="neutral" appearance="outlined">Cancel</wa-button>
+        <wa-button id="btn-create-cube" variant="brand" disabled>Create PRISM</wa-button>
+      </div>
+    </wa-dialog>
+
     <!-- Delete Confirmation Dialog -->
-    <wa-dialog id="delete-dialog" label="Delete Deck">
+    <wa-dialog id="delete-dialog" label="Delete deck">
       <p>Are you sure you want to delete <strong id="delete-deck-name"></strong>?</p>
-      <p style="color: var(--wa-color-neutral-text-subtle);">This action cannot be undone.</p>
+      <p style="color: var(--wa-color-neutral-text-subtle);">This action cannot be undone. Its marks move to Marks to Clear.</p>
       <div slot="footer" class="wa-cluster wa-gap-s">
         <wa-button id="btn-cancel-delete" variant="neutral" appearance="outlined">Cancel</wa-button>
         <wa-button id="btn-confirm-delete" variant="danger">Delete</wa-button>
@@ -552,7 +702,7 @@
     </wa-dialog>
 
     <!-- New PRISM Confirmation Dialog -->
-    <wa-dialog id="new-prism-dialog" label="Create New PRISM">
+    <wa-dialog id="new-prism-dialog" label="Create new PRISM">
       <p>This will create a new empty PRISM and switch you to it.</p>
       <p style="color: var(--wa-color-neutral-text-subtle);">
         <strong id="new-prism-current-name">Your current PRISM</strong> is saved on this device. To come back to it,
@@ -564,9 +714,9 @@
       </div>
     </wa-dialog>
 
-    <!-- Clear All Stale Marks Confirmation Dialog -->
-    <wa-dialog id="clear-all-removed-dialog" label="Clear all stale marks">
-      <p>Clear all <strong id="clear-all-removed-count"></strong> stale marks from this list?</p>
+    <!-- Clear All Marks to Clear Confirmation Dialog -->
+    <wa-dialog id="clear-all-removed-dialog" label="Empty Marks to Clear">
+      <p>Remove all <strong id="clear-all-removed-count"></strong> from the Marks to Clear list?</p>
       <p style="color: var(--wa-color-neutral-text-subtle);">
         Each row is a mark still painted on a sleeve for a deck that no longer needs the card.
         Clearing the list does not remove the paint, and the list cannot be rebuilt.
@@ -577,102 +727,24 @@
       </div>
     </wa-dialog>
 
-    <!-- Edit Deck Dialog -->
-    <wa-dialog id="edit-dialog" label="Edit Deck" style="--width: min(600px, 92vw);">
-      <form id="edit-deck-form" class="wa-stack wa-gap-l">
-        <input type="hidden" id="edit-deck-id" />
-
-        <div class="wa-grid wa-gap-m" style="--min-column-size: 200px;">
-          <wa-input
-            id="edit-deck-name"
-            label="Deck Name"
-            required
-          ></wa-input>
-
-          <wa-input
-            id="edit-deck-commander"
-            label="Commander"
-            required
-          ></wa-input>
-
-          <wa-input
-            id="edit-deck-commander-2"
-            label="Second Commander"
-            hidden
-          ></wa-input>
-        </div>
-
-        <wa-switch id="edit-deck-two-commanders" size="s">Two commanders</wa-switch>
-
-        <wa-radio-group
-          id="edit-deck-bracket"
-          label="Bracket (Power Level)"
-          orientation="horizontal"
-          value="2"
-        >
-          <wa-radio appearance="button" value="1">1</wa-radio>
-          <wa-radio appearance="button" value="2">2</wa-radio>
-          <wa-radio appearance="button" value="3">3</wa-radio>
-          <wa-radio appearance="button" value="4">4</wa-radio>
-          <wa-radio appearance="button" value="5">5</wa-radio>
-        </wa-radio-group>
-
-        <div class="wa-stack wa-gap-xs">
-          <label class="wa-caption-m" for="edit-deck-color">Marker Color</label>
-          <input type="color" id="edit-deck-color" style="width: 60px; height: 40px; border: none; border-radius: var(--wa-border-radius-m); cursor: pointer;" />
-        </div>
-
-        <wa-details id="edit-import-section">
-          <span slot="summary" class="wa-caption-m">
-            <wa-icon name="link" style="margin-right: 0.5em;"></wa-icon>
-            Import from URL
-          </span>
-          <div class="wa-stack wa-gap-m" style="padding-top: var(--wa-space-s);">
-            <div class="wa-cluster wa-gap-s wa-align-items-end">
-              <wa-input
-                id="edit-import-url"
-                label="Deck URL"
-                placeholder="https://moxfield.com/decks/... or https://archidekt.com/decks/..."
-                style="flex: 1; min-width: 250px;"
-              ></wa-input>
-              <wa-button type="button" id="btn-edit-import-url" variant="neutral">
-                <wa-icon slot="start" name="download"></wa-icon>
-                Import
-              </wa-button>
-            </div>
-            <div id="edit-import-error" hidden class="wa-caption-s" style="color: var(--wa-color-danger-text);"></div>
-            <div id="edit-import-success" hidden class="wa-caption-s" style="color: var(--wa-color-success-text);"></div>
-            <wa-callout variant="neutral">
-              <wa-icon slot="icon" name="circle-info"></wa-icon>
-              Paste a deck URL from <strong>Moxfield</strong> or <strong>Archidekt</strong> to replace the current decklist. The card list will be updated but name, commander, and color will be kept.
-            </wa-callout>
-          </div>
-        </wa-details>
-
-        <wa-file-input id="edit-deck-file-input" accept=".txt,.dec,.dek,.mwDeck" label="Decklist file" hint="Drag & drop or click to upload a .txt, .dec, .dek, or .mwDeck file" size="s"></wa-file-input>
-
-        <div id="edit-deck-list-updated" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);"></div>
-
-        <wa-textarea
-          id="edit-deck-list"
-          label="Decklist"
-          placeholder="1 Sol Ring&#10;1 Arcane Signet&#10;..."
-          rows="10"
-          required
-        ></wa-textarea>
-
-        <div id="edit-parse-errors" class="wa-stack wa-gap-xs" style="display: none;">
-          <!-- Parse errors will be shown here -->
-        </div>
-      </form>
+    <!-- Clear marks on all shown rows (#454) -->
+    <wa-dialog id="clear-shown-dialog" label="Clear marks on shown rows">
+      <p>Clear the Done tick on <strong id="clear-shown-count"></strong>?</p>
+      <p style="color: var(--wa-color-neutral-text-subtle);">
+        Only the rows your view, filters and search show change. The paint on your sleeves stays.
+        If you sync, these rows read not done on your other devices too.
+      </p>
       <div slot="footer" class="wa-cluster wa-gap-s">
-        <wa-button id="btn-cancel-edit" variant="neutral" appearance="outlined">Cancel</wa-button>
-        <wa-button id="btn-confirm-edit" variant="brand">Save Changes</wa-button>
+        <wa-button id="btn-cancel-clear-shown" variant="neutral" appearance="outlined">Cancel</wa-button>
+        <wa-button id="btn-confirm-clear-shown" variant="danger">Clear marks</wa-button>
       </div>
     </wa-dialog>
 
+    <!-- Deck dialog: Add and Edit share #deck-form (moved in by placeDeckForm) -->
+    <wa-dialog id="deck-dialog" label="Add a deck" style="--width: min(640px, 92vw);"></wa-dialog>
+
     <!-- Split Deck Dialog -->
-    <wa-dialog id="split-dialog" label="Split Deck" style="--width: min(450px, 92vw);">
+    <wa-dialog id="split-dialog" label="Split deck" style="--width: min(450px, 92vw);">
       <div class="wa-stack wa-gap-m">
         <p class="wa-body-m">Split "<strong id="split-deck-name"></strong>" into multiple variants?</p>
         <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);">
@@ -697,16 +769,16 @@
         <wa-button id="btn-cancel-split" variant="neutral" appearance="outlined">Cancel</wa-button>
         <wa-button id="btn-confirm-split" variant="brand">
           <wa-icon slot="start" name="code-branch"></wa-icon>
-          Split Deck
+          Split deck
         </wa-button>
       </div>
     </wa-dialog>
 
     <!-- Edit Group Dialog -->
-    <wa-dialog id="edit-group-dialog" label="Edit Group" style="--width: min(420px, 92vw);">
+    <wa-dialog id="edit-group-dialog" label="Edit group" style="--width: min(420px, 92vw);">
       <div class="wa-stack wa-gap-l">
         <input type="hidden" id="edit-group-id" />
-        <wa-input id="edit-group-name" label="Group Name" required></wa-input>
+        <wa-input id="edit-group-name" label="Group name" required></wa-input>
         <div class="wa-stack wa-gap-xs">
           <label class="wa-caption-m" for="edit-group-color">Shared Stripe Color</label>
           <wa-color-picker id="edit-group-color" format="hex" no-format-toggle></wa-color-picker>
@@ -718,23 +790,63 @@
       </div>
     </wa-dialog>
 
+    <!-- Add token / Choose decks (#412, token-pack.js): token-only search, then the decks that need it -->
+    <wa-dialog id="token-add-dialog" label="Add token" style="--width: min(480px, 92vw);">
+      <div class="wa-stack wa-gap-l">
+        <p class="wa-caption-m" style="margin: 0;">For a token no card lists, such as a copy of a creature. It keeps the decks you tick here until you change them.</p>
+        <div class="card-suggest">
+          <wa-input id="token-search" label="Token" placeholder="Start typing a token name" autocomplete="off">
+            <wa-icon slot="start" name="magnifying-glass"></wa-icon>
+          </wa-input>
+          <div class="card-suggest-list" id="token-search-suggest" hidden></div>
+        </div>
+        <p id="token-picked" class="wa-heading-s" style="margin: 0;" hidden></p>
+        <wa-checkbox-group id="token-decks" label="Decks that need it"></wa-checkbox-group>
+      </div>
+      <div slot="footer" class="wa-cluster wa-gap-s">
+        <wa-button id="btn-cancel-token" variant="neutral" appearance="outlined">Cancel</wa-button>
+        <wa-button id="btn-save-token" variant="brand" disabled>Save</wa-button>
+      </div>
+    </wa-dialog>
+
+    <!-- Pair tokens (#412): two Token types on one double-sided token -->
+    <wa-dialog id="token-pair-dialog" label="Pair tokens" style="--width: min(420px, 92vw);">
+      <div class="wa-stack wa-gap-m">
+        <p style="margin: 0;">A double-sided token has a Token type on each side. It gets the marks of every deck that needs either side.</p>
+        <wa-select id="token-pair-select" label="Other side"></wa-select>
+      </div>
+      <div slot="footer" class="wa-cluster wa-gap-s">
+        <wa-button id="btn-cancel-pair" variant="neutral" appearance="outlined">Cancel</wa-button>
+        <wa-button id="btn-confirm-pair" variant="brand">Pair</wa-button>
+      </div>
+    </wa-dialog>
+
     <!-- Stripe Reorder Dialog -->
-    <wa-dialog id="stripe-reorder-dialog" label="Move to a Different Slot" style="--width: min(580px, 92vw);">
+    <wa-dialog id="stripe-reorder-dialog" label="Move to a Different Slot" style="--width: min(52rem, 92vw);">
       <div id="stripe-reorder-content" class="wa-stack wa-gap-l">
         <!-- Content injected by stripe-reorder-dialog.js -->
       </div>
-      <div slot="footer">
+      <div slot="footer" class="slot-picker-footer">
+        <div id="slot-picker-summary" aria-live="polite"></div>
         <wa-button id="stripe-reorder-cancel" variant="neutral" appearance="outlined">Cancel</wa-button>
+        <wa-button id="stripe-reorder-move" variant="brand" disabled>Move</wa-button>
       </div>
     </wa-dialog>
 
     <!-- SCRY-Mode Dialog -->
     <wa-dialog id="scry-dialog" label="SCRY-Mode" style="--width: 100vw; --height: 100vh;">
-      <div id="scry-progress" class="wa-caption-m" style="text-align:center;padding-bottom:var(--wa-space-s);"></div>
-      <div id="scry-content" class="wa-stack wa-align-items-center" style="justify-content:center;min-height:200px;"></div>
-      <div slot="footer" class="wa-split" style="width:100%;">
-        <wa-button id="btn-scry-skip" appearance="outlined" variant="neutral">Skip</wa-button>
-        <wa-button id="btn-scry-done" appearance="filled" variant="success">Done</wa-button>
+      <div id="scry-search" slot="header-actions" class="scry-search">
+        <wa-input id="scry-search-input" type="search" label="Find a card" class="wa-visually-hidden-label" placeholder="Find a card" size="s" with-clear autocomplete="off">
+          <wa-icon slot="start" name="search"></wa-icon>
+        </wa-input>
+        <ul id="scry-search-results" class="scry-search-results" aria-label="Matching cards" hidden></ul>
+      </div>
+      <div id="scry-progress" class="wa-caption-m" style="text-align:center;padding-bottom:var(--wa-space-s);" aria-live="polite"></div>
+      <wa-progress-bar id="scry-bar" value="0" label="Marking progress" style="--height:6px;margin-bottom:var(--wa-space-m);"></wa-progress-bar>
+      <div id="scry-content" class="scry-content"></div>
+      <div slot="footer" class="scry-actions">
+        <wa-button id="btn-scry-skip" size="large" appearance="outlined" variant="neutral">Skip</wa-button>
+        <wa-button id="btn-scry-done" size="large" appearance="filled" variant="success">Done</wa-button>
       </div>
     </wa-dialog>
 
@@ -744,6 +856,12 @@
     <!-- Toast notification container -->
     <wa-toast placement="bottom-end" id="toast-container"></wa-toast>
 
+    <!-- Totals and tools (phone). marking-layout.js moves every
+         [data-phone-slot="sheet"] element in here, ordered by data-phone-order. -->
+    <wa-drawer id="marking-sheet" label="Totals and tools" placement="bottom">
+      <div id="marking-sheet-body" class="wa-stack wa-gap-m"></div>
+    </wa-drawer>
+
     <wa-drawer id="membership-drawer" label="Membership" placement="end">
       <div data-membership-content></div>
       <wa-button slot="footer" appearance="plain" data-drawer="close">Close</wa-button>
@@ -751,10 +869,7 @@
 
     <script type="module">
       import { initLayout } from './js/layout.js';
-      // No headerCta: "New PRISM" lives in the PRISM overflow menu beside the
-      // switcher, so a mis-click in the primary-action slot can no longer
-      // swap the PRISM out from under the user.
-      initLayout({ activePage: 'build', headerCta: null });
+      initLayout({ activePage: 'build' });
     </script>
     <script type="module" src="js/app.js"></script>
     <script>
@@ -767,19 +882,6 @@
         document.getElementById('onboarding-dismiss')?.addEventListener('click', () => {
           localStorage.setItem(KEY, '1');
           callout.style.display = 'none';
-        });
-      })();
-    </script>
-    <script>
-      (function () {
-        const KEY = 'prism_marking_prereq_dismissed';
-        const callout = document.getElementById('marking-prereq-callout');
-        if (callout && !sessionStorage.getItem(KEY)) callout.style.display = '';
-        document.addEventListener('click', (e) => {
-          if (!e.target.closest('#marking-prereq-dismiss')) return;
-          sessionStorage.setItem(KEY, '1');
-          const c = document.getElementById('marking-prereq-callout');
-          if (c) c.style.display = 'none';
         });
       })();
     </script>

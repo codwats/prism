@@ -3,9 +3,13 @@
  * Handles CSV and JSON export generation
  */
 
-import { processCards, getColorName, formatSlotLabel, commanderNames } from './processor.js';
+import { processCards, getColorName, formatSlotLabel, commanderNames, isConstructedDeck } from './processor.js';
 import { stripeNumberLabel, countVisibleMarks, STRIPE_SPARSE_MAX, escapeHtml, isCardDone } from '../core/utils.js';
 import { getPreferences, getStripeNumbersMode } from './storage.js';
+import { proxyCopies } from './proxies.js';
+import { prismHistory } from './deck-history.js';
+import { POOL_MARK_COLOR, POOL_MARK_TEXT } from './pool-mark.js';
+import { marksWithHoles, paintsProxyMarks, proxyMarkText, PROXY_MARK_COLOR } from './proxy-mark.js';
 
 /**
  * Escape a value for CSV (handle commas, quotes, newlines)
@@ -59,6 +63,7 @@ export function exportToCSV(prism) {
     'Card Name',
     'Is Basic Land',
     'Copies Needed',
+    ...(prism.useProxies ? ['Proxies'] : []), // #547: with Copies Needed, the buy list
     'Total Decks',
     'Stripe Summary'
   ];
@@ -86,6 +91,7 @@ export function exportToCSV(prism) {
       escapeCSV(card.name),
       escapeCSV(card.isBasicLand ? 'Yes' : 'No'),
       escapeCSV(card.totalQuantity),
+      ...(prism.useProxies ? [escapeCSV(proxyCopies(prism, card))] : []),
       escapeCSV(card.deckCount),
       escapeCSV(generateStripeSummary(card.stripes))
     ];
@@ -129,6 +135,7 @@ export function exportToCSV(prism) {
  */
 export function exportToJSON(prism) {
   const processedCards = processCards(prism);
+  const history = prismHistory(prism.id);
   
   const exportData = {
     prism: {
@@ -165,8 +172,11 @@ export function exportToJSON(prism) {
         splitGroupId: deck.splitGroupId || null,
         cardCount: deck.cards.length,
         cards: deck.cards, // Include full cards for re-import
+        history: history[deck.id] || [],
         createdAt: deck.createdAt,
-        updatedAt: deck.updatedAt
+        updatedAt: deck.updatedAt,
+        cardsUpdatedAt: deck.cardsUpdatedAt,
+        sourceUrl: deck.sourceUrl || null
       })),
       cards: processedCards.map(card => ({
         name: card.name,
@@ -188,12 +198,19 @@ export function exportToJSON(prism) {
       })),
       markedCards: prism.markedCards || [],
       removedCards: prism.removedCards || [],
+      plannedSwaps: prism.plannedSwaps || [],
+      tokenChoices: prism.tokenChoices || [],
       useDedicatedCommanderCopies: prism.useDedicatedCommanderCopies || false,
+      useProxies: prism.useProxies || false,
+      usePoolMarks: prism.usePoolMarks || false,
+      useProxyMarks: prism.useProxyMarks || false,
+      proxies: prism.proxies || {},
       statistics: {
         totalUniqueCards: processedCards.length,
         sharedCards: processedCards.filter(c => c.logicalDeckCount > 1).length,
         uniqueCards: processedCards.filter(c => c.logicalDeckCount === 1).length,
-        markedCards: (prism.markedCards || []).length,
+        // Card marks only: token (#412), Pool mark (#548) and proxy mark (#549) Done ticks are prefixed keys
+        markedCards: (prism.markedCards || []).filter(k => !/^(token|pool|proxy):/.test(String(k))).length,
         removedCards: (prism.removedCards || []).length
       }
     }
@@ -316,6 +333,8 @@ export function generatePrintableGuide(prism) {
       color-adjust: exact !important;
     }
     .stripe-square.side-b { border-style: dashed; }
+    .pool-hole, .proxy-hole { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #333; flex-shrink: 0; }
+    .proxy-note { font-size: 0.8em; color: #333; margin-top: 4px; }
     /* Counting-aid slot number — black text, legible at print size, no color reliance */
     .stripe-pos-num {
       font-size: 9px;
@@ -402,7 +421,7 @@ export function generatePrintableGuide(prism) {
         <div class="legend-dot-row">${dotHtml}</div>
         <div class="stripe-square" style="background: ${group.sideAColor}"></div>
       </div>
-      <span>${escapeHtml(deck.name)} · Bracket ${deck.bracket}</span>
+      <span>${escapeHtml(deck.name)}${isConstructedDeck(deck) ? '' : ` · Bracket ${deck.bracket}`}</span>
     </div>`;
       }
     } else {
@@ -410,7 +429,7 @@ export function generatePrintableGuide(prism) {
         html += `
     <div class="deck-item" style="padding-left: 20px;">
       <div class="color-swatch side-b" style="background: ${deck.color}"></div>
-      <span><strong>${formatSlotLabel(deck.stripePosition, 'b')}:</strong> ${escapeHtml(deck.name)} (Side B) · Bracket ${deck.bracket}</span>
+      <span><strong>${formatSlotLabel(deck.stripePosition, 'b')}:</strong> ${escapeHtml(deck.name)} (Side B)${isConstructedDeck(deck) ? '' : ` · Bracket ${deck.bracket}`}</span>
     </div>`;
       }
     }
@@ -421,7 +440,7 @@ export function generatePrintableGuide(prism) {
     html += `
     <div class="deck-item">
       <div class="color-swatch" style="background: ${deck.color}"></div>
-      <span><strong>${formatSlotLabel(deck.stripePosition)}:</strong> ${escapeHtml(deck.name)} (Bracket ${deck.bracket})</span>
+      <span><strong>${formatSlotLabel(deck.stripePosition)}:</strong> ${escapeHtml(deck.name)}${isConstructedDeck(deck) ? '' : ` (Bracket ${deck.bracket})`}</span>
     </div>`;
   }
 
@@ -461,6 +480,22 @@ export function generatePrintableGuide(prism) {
     </span>`;
   }
 
+  if (prism.usePoolMarks) {
+    html += `
+    <span class="key-item">
+      <div class="stripe-slot"><div class="slot-dot-row"></div><div class="pool-hole" style="background:${POOL_MARK_COLOR}"></div></div>
+      Pool mark: on Pool copies, Side B, at the end away from Slot 1
+    </span>`;
+  }
+
+  if (paintsProxyMarks(prism)) {
+    html += `
+    <span class="key-item">
+      <div class="stripe-slot"><div class="slot-dot-row"></div><div class="proxy-hole" style="background:${PROXY_MARK_COLOR}"></div></div>
+      Proxy mark: on proxy copies, Side B, at the Slot 1 end (any of the card's sleeves)
+    </span>`;
+  }
+
   html += `
     <span class="key-item">
       <div class="stripe-slot"><div class="slot-dot-row"></div><div class="stripe-empty"></div></div>
@@ -471,8 +506,8 @@ export function generatePrintableGuide(prism) {
   <table>
     <thead>
       <tr>
-        <th>Card Name</th>
-        <th>Stripe Positions</th>
+        <th>Card name</th>
+        <th>Slots</th>
       </tr>
     </thead>
     <tbody>
@@ -501,7 +536,11 @@ export function generatePrintableGuide(prism) {
     // marked positions get the exact treatment (empty reference slots don't).
     const cardIsSparse = numbersMode === 'all' || countVisibleMarks(stripes) <= STRIPE_SPARSE_MAX;
 
-    let stripeIndicators = '';
+    // The proxy mark (#549), before every slot as at the Slot 1 end of Side B
+    const proxy = stripes.find(s => s.markType === 'proxy');
+    let stripeIndicators = proxy
+      ? `<div class="stripe-slot"><div class="slot-dot-row"></div><div class="proxy-hole" style="background: ${PROXY_MARK_COLOR}" title="${proxyMarkText(proxy.copies)}"></div></div>`
+      : '';
     for (const pos of allPositions) {
       const stripe = stripeMap.get(pos);
       const dots = dotsByPos.get(pos) || [];
@@ -518,6 +557,10 @@ export function generatePrintableGuide(prism) {
       const isCardMark = !!stripe || dots.length > 0;
       stripeIndicators += `<div class="stripe-slot">${dotRow}${squareHtml}${posNum(pos, cardIsSparse && isCardMark)}</div>`;
     }
+    // The Pool mark (#548), after every slot as at the far end of Side B
+    if (stripes.some(s => s.markType === 'pool')) {
+      stripeIndicators += `<div class="stripe-slot"><div class="slot-dot-row"></div><div class="pool-hole" style="background: ${POOL_MARK_COLOR}" title="${POOL_MARK_TEXT}"></div></div>`;
+    }
     return stripeIndicators;
   };
 
@@ -527,6 +570,12 @@ export function generatePrintableGuide(prism) {
     const nameClass = card.isBasicLand ? 'basic-land' : '';
     const basicTag = card.isBasicLand ? ' (Basic)' : '';
     const batches = card.batches || [];
+    // The proxy mark's count is the card's (#549), and paper shows no title:
+    // say it, and on a batch row that it isn't the batch's.
+    const proxy = marksWithHoles(prism, card).find(s => s.markType === 'proxy');
+    const sleeves = proxy && `${proxy.copies} ${proxy.copies === 1 ? 'sleeve' : 'sleeves'}`;
+    const proxyNote = !proxy ? ''
+      : `<div class="proxy-note">Proxy mark on ${sleeves}${batches.length > 1 ? ` of ${escapeHtml(card.name)} in total, across its batches` : ''}</div>`;
 
     if (batches.length > 1) {
       // Pool/core is a per-batch property (#146), so each printed row is shaded
@@ -535,14 +584,14 @@ export function generatePrintableGuide(prism) {
         html += `
       <tr class="${b.isPool ? 'shared' : ''}">
         <td class="${nameClass}">${escapeHtml(card.name)}${basicTag} — ${b.copyCount} ${b.copyCount === 1 ? 'copy' : 'copies'}</td>
-        <td><div class="stripe-indicator">${stripeStripHtml(b.stripes)}</div></td>
+        <td><div class="stripe-indicator">${stripeStripHtml(marksWithHoles(prism, card, b))}</div>${proxyNote}</td>
       </tr>`;
       }
     } else {
       html += `
       <tr class="${card.logicalDeckCount > 1 ? 'shared' : ''}">
         <td class="${nameClass}">${escapeHtml(card.name)}${basicTag}</td>
-        <td><div class="stripe-indicator">${stripeStripHtml(card.stripes)}</div></td>
+        <td><div class="stripe-indicator">${stripeStripHtml(marksWithHoles(prism, card))}</div>${proxyNote}</td>
       </tr>`;
     }
   }

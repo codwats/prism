@@ -4,6 +4,7 @@
  */
 
 import { cardsToDecklistText } from './parser.js';
+import { importError } from './import-error.js';
 
 /**
  * Extract deck ID from a Moxfield URL or raw ID
@@ -39,10 +40,7 @@ export async function fetchMoxfieldDeck(publicId) {
     body: JSON.stringify({ publicId })
   });
 
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-    throw new Error(error.error || `Failed to fetch deck: ${response.status}`);
-  }
+  if (!response.ok) throw await importError(response);
 
   return response.json();
 }
@@ -94,12 +92,26 @@ export function transformMoxfieldDeck(moxfieldDeck) {
     }
   }
 
+  // A deck with no commander is Constructed (#29): its sideboard shares the
+  // deck box. A Commander deck's sideboard is usually a maybe pile.
+  if (!cards.some(c => c.isCommander)) {
+    for (const cardData of Object.values(moxfieldDeck.boards?.sideboard?.cards || {})) {
+      cards.push({
+        name: cardData.card.name,
+        quantity: cardData.quantity || 1,
+        isCommander: false,
+        isBasicLand: isBasicLandCard(cardData.card),
+        isSideboard: true
+      });
+    }
+  }
+
   return {
     name: moxfieldDeck.name || 'Imported Deck',
     format: moxfieldDeck.format || 'commander',
     cards,
     source: 'moxfield',
-    sourceUrl: moxfieldDeck.publicUrl || null,
+    sourceUrl: moxfieldDeck.publicUrl || (moxfieldDeck.publicId ? `https://moxfield.com/decks/${moxfieldDeck.publicId}` : null),
     sourceId: moxfieldDeck.publicId || null
   };
 }

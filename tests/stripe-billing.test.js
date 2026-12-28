@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isMissingCustomer, missingEnv, safeReturnPath, subscriptionRow } from '../netlify/edge-functions/lib/stripe-helpers.js';
+import { isLiveKey, isMissingCustomer, missingEnv, safeReturnPath, subscriptionRow } from '../netlify/edge-functions/lib/stripe-helpers.js';
 
 test('safeReturnPath allows same-site paths only', () => {
 	assert.equal(safeReturnPath('/profile.html'), '/profile.html');
@@ -19,7 +19,7 @@ test('subscriptionRow maps a pre-Basil subscription', () => {
 		status: 'active',
 		cancel_at_period_end: true,
 		current_period_end: 1767225600, // 2026-01-01T00:00:00Z
-		items: { data: [{ price: { id: 'price_abc' } }] }
+		items: { data: [{ price: { id: 'price_abc', recurring: { interval: 'year', interval_count: 1 } } }] }
 	};
 	const row = subscriptionRow(sub, 'user-1', 1751760000); // 2025-07-06
 	assert.deepEqual(row, {
@@ -27,6 +27,7 @@ test('subscriptionRow maps a pre-Basil subscription', () => {
 		stripe_subscription_id: 'sub_123',
 		status: 'active',
 		price_id: 'price_abc',
+		billing_interval: 'year',
 		current_period_end: '2026-01-01T00:00:00.000Z',
 		cancel_at_period_end: true,
 		updated_at: '2025-07-06T00:00:00.000Z'
@@ -47,6 +48,7 @@ test('subscriptionRow reads current_period_end from items on Basil API', () => {
 test('subscriptionRow tolerates missing items and period end', () => {
 	const row = subscriptionRow({ id: 'sub_789', status: 'active' }, 'user-1', 1751760000);
 	assert.equal(row.price_id, null);
+	assert.equal(row.billing_interval, null);
 	assert.equal(row.current_period_end, null);
 	assert.equal(row.cancel_at_period_end, false);
 });
@@ -71,6 +73,14 @@ test('isMissingCustomer matches only a missing customer (#258)', () => {
 	assert.equal(isMissingCustomer({ code: 'card_declined', param: 'customer' }), false);
 	assert.equal(isMissingCustomer(undefined), false);
 	assert.equal(isMissingCustomer(null), false);
+});
+
+test('isLiveKey accepts live secret and restricted keys only', () => {
+	assert.equal(isLiveKey('sk_live_abc'), true);
+	assert.equal(isLiveKey('rk_live_abc'), true);
+	assert.equal(isLiveKey('sk_test_abc'), false);
+	assert.equal(isLiveKey('rk_test_abc'), false);
+	assert.equal(isLiveKey(undefined), false);
 });
 
 test('subscriptionRow carries paused and resumed statuses through (#203)', () => {

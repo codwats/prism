@@ -6,7 +6,7 @@
     <title>PRISM and the Spirit Guide</title>
     <meta
       name="description"
-      content="The Spirit Guide on Kickstarter, and PRISM, the free tool that works out which cards your decks share and where to mark each sleeve."
+      content="PRISM is the free tool that works out which cards your decks share and where to mark each sleeve. The Spirit Guide is the tool that lines up the marks."
     />
 
     <!--
@@ -38,29 +38,25 @@
 
          Absolute, necessarily: a scraper has no page context, so a relative
          path resolves against the scraper rather than the site. They therefore
-         resolve only once prismmtg.com serves the site.
-
-         og:image is the shared card, which arrives with #246. If this merges
-         first the tag points at a 404 for the gap between the two, which costs
-         a preview image and nothing else. -->
+         resolve only once prismmtg.com serves the site. -->
     <link rel="canonical" href="https://prismmtg.com/links.html" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="PRISM" />
     <meta property="og:title" content="PRISM and the Spirit Guide" />
     <meta
       property="og:description"
-      content="The Spirit Guide on Kickstarter, and PRISM, the free tool that works out which cards your decks share and where to mark each sleeve."
+      content="PRISM is the free tool that works out which cards your decks share and where to mark each sleeve. The Spirit Guide is the tool that lines up the marks."
     />
     <meta property="og:url" content="https://prismmtg.com/links.html" />
     <meta property="og:image" content="https://prismmtg.com/assets/og-card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="The PRISM wordmark above a row of the twenty-two deck marking colors" />
+    <meta property="og:image:alt" content="The PRISM wordmark under the tagline “One Card. Every Deck.”, above five colored stripes" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="PRISM and the Spirit Guide" />
     <meta
       name="twitter:description"
-      content="The Spirit Guide on Kickstarter, and PRISM, the free tool that works out which cards your decks share and where to mark each sleeve."
+      content="PRISM is the free tool that works out which cards your decks share and where to mark each sleeve. The Spirit Guide is the tool that lines up the marks."
     />
     <meta name="twitter:image" content="https://prismmtg.com/assets/og-card.png" />
 
@@ -92,7 +88,7 @@
     -->
     <script
       type="module"
-      src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.14.0/webawesome.loader.js"
+      src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/webawesome.loader.js"
     ></script>
 
     <style>
@@ -188,7 +184,7 @@
         width: 100%;
         height: 100%;
         object-fit: cover;
-        object-position: 25% center;
+        object-position: 33% center;
         pointer-events: none;
       }
 
@@ -228,21 +224,22 @@
 
       /* ---------------------------------------------------------------
          Stripe rule. The page's divider is the product's own mark system:
-         the 22 deck colors (processor.js DEFAULT_COLORS) laid out as a
-         sleeve edge seen end-on. The blocks flex to fill, so it fits any
-         width exactly and never clips or wraps.
+         the first five deck colors (processor.js DEFAULT_COLORS), spaced as on
+         the share card (assets/og-card.png). The bars shrink on narrow
+         screens, so the rule never clips or wraps.
          --------------------------------------------------------------- */
       .stripe-rule {
         display: flex;
-        gap: var(--space-2xs);
+        justify-content: center;
+        gap: 1.25rem;
         margin: var(--space-2xl) 0;
       }
 
       .stripe-rule span {
-        flex: 1 1 0;
+        flex: 0 1 8.75rem;
         min-width: 0;
-        height: 10px;
-        border-radius: var(--radius-s);
+        height: 6px;
+        border-radius: 2px;
       }
 
       /* ---------------------------------------------------------------
@@ -327,6 +324,18 @@
         .flank__media img {
           max-height: 320px;
         }
+      }
+
+      /* Kickstarter's player, fluid at 16:9 instead of its fixed 800x450 snippet.
+         The aspect ratio reserves the space before the frame loads. */
+      .flank__media--video iframe {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        height: auto;
+        border: 0;
+        border-radius: var(--radius-m);
+        background: var(--brand-10);
       }
 
       @media (min-width: 768px) {
@@ -540,46 +549,22 @@
         <span style="background: #8662d2"></span>
         <span style="background: #e2484b"></span>
         <span style="background: #4fab33"></span>
-        <span style="background: #eeeeee"></span>
-        <span style="background: #7a5e68"></span>
-        <span style="background: #3c5890"></span>
-        <span style="background: #c76b61"></span>
-        <span style="background: #a3c569"></span>
-        <span style="background: #d69f5d"></span>
-        <span style="background: #5a9fd7"></span>
-        <span style="background: #f5f4cf"></span>
-        <span style="background: #ac638c"></span>
-        <span style="background: #cfd964"></span>
-        <span style="background: #746ba9"></span>
-        <span style="background: #d388b2"></span>
-        <span style="background: #d4bc2e"></span>
-        <span style="background: #569899"></span>
-        <span style="background: #eccad7"></span>
-        <span style="background: #cca427"></span>
-        <span style="background: #c2ccd2"></span>
       </div>
 
+      <!-- The next-batch signup (#601) goes here. The CSS for a video in this spot
+           (.flank__media--video) is kept for it. -->
       <section class="flank flank--media">
         <div class="flank__media">
-          <!-- Not lazy: this is the first thing under the masthead, so lazy
-               loading it would defer the one image above the fold. -->
-          <img
-            src="./assets/DarkSpiritGuide.svg"
-            alt="The Spirit Guide over a card sleeve, with a mark drawn through one slot of its comb"
-            width="396"
-            height="440"
-          />
+          <!-- Not lazy: this is the first thing under the masthead. -->
+          <img src="./assets/DarkSpiritGuide.svg" alt="The Spirit Guide alignment card" width="396" height="440" />
         </div>
         <div class="flank__body">
-          <h1>The Kickstarter Campaign</h1>
+          <h1>The Spirit Guide</h1>
           <p>
-            The Spirit Guide, the alignment tool this marking system is built around, is on
-            Kickstarter, along with matching sleeves, tokens and playmats. Backing the campaign
-            also includes a lifetime PRISM Membership.
+            An alignment tool with a guide for every slot. Its magnetic hold keeps the sleeve in
+            place, so you can mark one-handed and paint every one of a card’s marks in one pass.
           </p>
-          <a class="btn btn--loud" href="https://www.kickstarter.com/projects/prismmtg/prism-one-card-every-deck" target="_blank" rel="noopener">
-            See it on Kickstarter
-          </a>
+          <p>It ships to Kickstarter backers in February 2027, and after that it comes to the PRISM store.</p>
         </div>
       </section>
 
@@ -589,23 +574,6 @@
         <span style="background: #8662d2"></span>
         <span style="background: #e2484b"></span>
         <span style="background: #4fab33"></span>
-        <span style="background: #eeeeee"></span>
-        <span style="background: #7a5e68"></span>
-        <span style="background: #3c5890"></span>
-        <span style="background: #c76b61"></span>
-        <span style="background: #a3c569"></span>
-        <span style="background: #d69f5d"></span>
-        <span style="background: #5a9fd7"></span>
-        <span style="background: #f5f4cf"></span>
-        <span style="background: #ac638c"></span>
-        <span style="background: #cfd964"></span>
-        <span style="background: #746ba9"></span>
-        <span style="background: #d388b2"></span>
-        <span style="background: #d4bc2e"></span>
-        <span style="background: #569899"></span>
-        <span style="background: #eccad7"></span>
-        <span style="background: #cca427"></span>
-        <span style="background: #c2ccd2"></span>
       </div>
 
       <section class="flank flank--reverse flank--raised">
@@ -620,8 +588,13 @@
         <div class="flank__body">
           <h2>The PRISM app</h2>
           <p>
-            PRISM works out which cards your decks share, how few copies you actually need, and
-            exactly where to mark every sleeve. Free to use, with no account.
+            Own one copy of a card and play it in every deck. Each deck gets its own color and its own
+            spot on the sleeve’s edge. A card shared by three decks carries three small stripes, so you
+            can see where it belongs and sort it back after a game.
+          </p>
+          <p>
+            PRISM does the planning. Import your decklists and it works out which cards your decks share,
+            how few copies you actually need, and exactly where to mark every sleeve. Free to use, with no account.
           </p>
           <a class="btn btn--outline" href="https://prismmtg.com/" target="_blank" rel="noopener">
             Open PRISM
@@ -630,7 +603,7 @@
       </section>
 
       <nav class="socials" aria-label="Elsewhere">
-        <a class="social" href="https://discord.gg/Jp84QUPSe" target="_blank" rel="noopener" aria-label="Discord">
+        <a class="social" href="https://discord.gg/4NUUKGvY7" target="_blank" rel="noopener" aria-label="Discord">
           <wa-icon family="brands" name="discord"></wa-icon>
         </a>
         <a class="social" href="https://www.instagram.com/prismmtg/" target="_blank" rel="noopener" aria-label="Instagram">
@@ -650,7 +623,8 @@
         </a>
       </nav>
 
-      <p class="colophon">Made for Commander players, by Commander players.</p>
+      <p class="colophon">Made for Magic players, by Magic players.</p>
+      <p class="colophon">PRISM is unofficial Fan Content permitted under the <a href="https://company.wizards.com/en/legal/fancontentpolicy" target="_blank" rel="noopener">Fan Content Policy</a>. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. &copy;Wizards of the Coast LLC. Card data and images from <a href="https://scryfall.com" target="_blank" rel="noopener">Scryfall</a>.</p>
     </main>
   </body>
 </html>

@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Magic: The Gathering Commander players who own 5–30+ decks and share high-value staples (Sol Ring, Mana Crypt, Command Tower, etc.) across most of them. Their job: stop buying duplicate copies of the same card for every deck, without constant re-sleeving (slow, annoying). Some fill gaps with proxies, and PRISM is indifferent to where a card came from and marks the sleeve either way, though proxies are not tournament legal. They own physical paint pens and are willing to hand-mark sleeve edges as a one-time setup cost per card.
+Magic: The Gathering players (mostly Commander) who own 5–30+ decks and share high-value staples (Sol Ring, Smothering Tithe, Command Tower, etc.) across most of them. Their job: stop buying duplicate copies of the same card for every deck, without constant re-sleeving (slow, annoying). Some fill gaps with proxies, and PRISM is indifferent to where a card came from and marks the sleeve either way, though proxies are not tournament legal. They own physical paint pens and are willing to hand-mark sleeve edges as a one-time setup cost per card.
 
 ## Product Purpose
 
@@ -23,22 +23,23 @@ The mechanism a spreadsheet or generic label system can't replicate: PRISM encod
 - Import: paste decklists (MTGO/Moxfield text format) or pull directly from Moxfield/Archidekt URLs.
 - The tool computes stripe/dot assignments and a printable/exportable marking guide (CSV, JSON, printable).
 - The user physically paints Perfect Fit inner sleeves with colored paint pens per the guide, then double-sleeves for protection.
-- Ongoing use: decks change over time: cards get added/removed, decks get added — PRISM tracks stale marks and lets the user mark only what's new rather than re-deriving everything.
+- Ongoing use: decks change over time: cards get added/removed, decks get added — PRISM tracks marks to clear and lets the user mark only what's new rather than re-deriving everything.
 - 100% client-side by default (localStorage, no account required). Cloud sync across devices is what a Membership buys; a free account exists for gallery participation and syncs nothing.
+- PRISM also hosts free community pages, the gallery and the release calendar, that bring players back between marking sessions. They need no account and are never Extras (the calendar shows Scryfall data, which its terms forbid paywalling).
 
 ## Capabilities and Constraints
 
 - Hard physical constraint: 48 stripe slots per PRISM (24 Side A + 24 Side B); dot-split groups let a Side A slot serve up to 8 stripe-style variants or 2 dot-style variants, raising effective capacity to 96 decks.
 - Tournament legality is a hard requirement, not a nice-to-have (MTR 3.12 compliance is why marks are edge stripes/dots, not face alterations).
-- Free to use without an account, permanently: anonymous local-only use is fully functional, with no deck, slot or PRISM cap. **Membership** — $3/mo or $30/yr USD, on Stripe or Patreon at identical prices — buys cloud sync, up to 25 *cloud* PRISMs, the bundled Extras and a Discord role. **Cloud sync is the paid line.** Deck and slot caps were considered and rejected; there is one paid line and no ladder above or below it. See `docs/adr/0002-membership-gates-sync-not-deck-count.md`.
-- Enforcement gates *adding*, never *access* — see Product Principles. Entitlement is read through one source-blind `is_entitled()` check (`docs/runbooks/enforcement-cutover.md`), so a Founder, a Stripe member and a Patreon member are indistinguishable to every feature.
+- Free to use without an account, permanently: anonymous local-only use is fully functional, with no deck, slot or PRISM cap. **Membership** — $3/mo or $30/yr USD, on Stripe or Patreon at identical prices — buys cloud sync, up to 25 *cloud* PRISMs, the bundled Extras and a Discord role. A printed **1-year code** (extra Spirit Guides, store kits) gives one account a year of it: nothing is billed and it does not renew. **Cloud sync is the paid line.** Deck and slot caps were considered and rejected; there is one paid line and no ladder above or below it. See `docs/adr/0002-membership-gates-sync-not-deck-count.md`.
+- Enforcement gates *adding*, never *access* — see Product Principles. Entitlement is read through one source-blind `is_entitled()` check (`docs/runbooks/enforcement-cutover.md`), so a Founder, a Stripe member, a Patreon member and a Member on a 1-year code are indistinguishable to every feature.
 - The Founder grant is half-advertised, deliberately (#221). That a **backer tier includes a lifetime Membership** is advertised freely, since the campaign sells it as a reward. That an **existing account, by itself, becomes permanently free at enforcement** is never advertised: no PRISM surface, in the campaign window or after, invites anyone to create an account in order to get in ahead of the flip. The control on the size of the Founder cohort is the closed signup window, not publicity.
 - No formal accessibility standard is a binding commitment; real a11y defects (touch targets, aria-labels, etc.) are handled as bugs, not against a stated WCAG level.
-- Terminology is a controlled vocabulary (see `CONTEXT.md`) — e.g. Pool/Core/Dedicated, Slot, Marking batch/pass, Stale mark, Perfect Fit inner. Future copy work should read `CONTEXT.md` before introducing new terms.
+- Terminology is a controlled vocabulary (see `CONTEXT.md`) — e.g. Pool/Core/Dedicated, Slot, Marking batch/pass, Mark to clear, Perfect Fit inner. Future copy work should read `CONTEXT.md` before introducing new terms.
 
 ## Brand Commitments
 
-- Name: PRISM ("Personal Reference Index & Sleeve Marking"). Tagline: "Share MTG Commander cards across multiple decks without buying duplicates."
+- Name: PRISM ("Personal Reference Index & Sleeve Marking"). Tagline: "Share MTG cards across multiple decks without buying duplicates."
 - Voice: no exclamation points in UI copy (an explicit house rule; violations are tracked as bugs in beta review).
 - Voice, money: five banned patterns in any surface that asks for money (sources inline — they are why a future reader believes the rule instead of relitigating it):
   1. **No time-unit anchoring below the billing period.** PRISM quotes $3 a month or $30 a year — the periods it actually charges. Never "$0.60 a week" for an annual price ([Evernote](https://mobbin.com/screens/392b54df-c819-4241-aa77-e72d6720cc38)).

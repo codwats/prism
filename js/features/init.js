@@ -5,13 +5,17 @@
 import { state } from '../core/state.js';
 import { getLogicalDeckCount, debugLog, pausedSyncDetail } from '../core/utils.js';
 import { createPrism, getUsedPositions, MAX_STRIPE_SLOTS, applyCommanderFallback } from '../modules/processor.js';
-import { getCurrentPrism, savePrism, setCurrentPrism, getPreferences, onSyncStatusChange, forceSyncCurrentPrism, getAllPrisms, isCloudWritePaused, getLastCloudSyncDate, isPrismLocalOnly } from '../modules/storage.js';
+import { getCurrentPrism, savePrism, setCurrentPrism, getPreferences, onSyncStatusChange, forceSyncCurrentPrism, getAllPrisms, isCloudWritePaused, getLastCloudSyncDate, isPrismLocalOnly, isOtherAccountPrism, isCloudLoadFailed, retryCloudLoad } from '../modules/storage.js';
 import { startAuth, getCurrentUser, onAuthChange } from '../modules/auth.js';
 import { logToSupabase } from '../modules/supabase-client.js';
-import { initColorSwatches } from './deck-form.js';
+import { initColorSwatches, placeDeckForm } from './deck-form.js';
 import { renderDecksList, handleSwitchPrism } from './deck-list.js';
 import { setupStripeReorderDialog } from './stripe-reorder-dialog.js';
 import { setupScryMode } from './scry-mode.js';
+import { setupBulkMark } from './bulk-mark.js';
+import { setupAudit } from './audit.js';
+import { setupTokenPack } from './token-pack.js';
+import { setupMarkingLayout } from './marking-layout.js';
 import { renderResults, updateRemovedFilterBadge } from './results.js';
 import { renderExport } from './export-view.js';
 import { setupEventListeners } from './events.js';
@@ -23,36 +27,57 @@ import { initMembershipDrawer } from '../modules/membership.js';
 
 function getElements() {
   return {
-    // PRISM name
+    // PRISM name: the title text and the in-place rename input
     prismName: document.getElementById('prism-name'),
+    prismTitleText: document.getElementById('prism-title-text'),
     deckCountTag: document.getElementById('deck-count-tag'),
 
     // Tabs
     mainTabs: document.getElementById('main-tabs'),
 
-    // Deck form
+    // Deck form (#450): one form for Add and Edit
     deckForm: document.getElementById('deck-form'),
+    deckFormInlineHost: document.getElementById('deck-form-inline-host'),
+    deckFormActions: document.getElementById('deck-form-actions'),
+    addDeckCard: document.getElementById('add-deck-card'),
+    addDeckBar: document.getElementById('add-deck-bar'),
+    btnOpenAddDeck: document.getElementById('btn-open-add-deck'),
+    deckDialog: document.getElementById('deck-dialog'),
     deckName: document.getElementById('deck-name'),
     deckCommander: document.getElementById('deck-commander'),
     deckCommander2: document.getElementById('deck-commander-2'),
     deckTwoCommanders: document.getElementById('deck-two-commanders'),
     deckBracket: document.getElementById('deck-bracket'),
+    deckFormat: document.getElementById('deck-format'),
     deckColor: document.getElementById('deck-color'),
+    deckColorName: document.getElementById('deck-color-name'),
     deckList: document.getElementById('deck-list'),
+    deckListUpdated: document.getElementById('deck-list-updated'),
     deckFileInput: document.getElementById('deck-file-input'),
+    btnDeckFile: document.getElementById('btn-deck-file'),
     dedicatedCommanderToggle: document.getElementById('dedicated-commander-copies'),
+    proxiesToggle: document.getElementById('use-proxies'),
+    poolMarksToggle: document.getElementById('use-pool-marks'),
+    proxyMarksToggle: document.getElementById('use-proxy-marks'),
     colorSwatches: document.getElementById('color-swatches'),
     colorWarning: document.getElementById('color-warning'),
     parseErrors: document.getElementById('parse-errors'),
-    btnAddDeck: document.getElementById('btn-add-deck'),
+    deckSlotLabel: document.getElementById('deck-slot-label'),
+    deckSlotHint: document.getElementById('deck-slot-hint'),
+    btnChangeSlot: document.getElementById('btn-change-slot'),
+    btnSubmitDeck: document.getElementById('btn-submit-deck'),
+    deckSubmitLabel: document.getElementById('deck-submit-label'),
+    deckSubmitIcon: document.getElementById('deck-submit-icon'),
     btnResetForm: document.getElementById('btn-reset-form'),
+    btnCancelDeckForm: document.getElementById('btn-cancel-deck-form'),
 
-    // Moxfield import
-    moxfieldUrl: document.getElementById('moxfield-url'),
-    btnImportMoxfield: document.getElementById('btn-import-moxfield'),
-    moxfieldError: document.getElementById('moxfield-error'),
-    moxfieldSuccess: document.getElementById('moxfield-success'),
-    moxfieldImportSection: document.getElementById('moxfield-import-section'),
+    // Deck URL import
+    deckUrl: document.getElementById('deck-url'),
+    deckUrlHint: document.getElementById('deck-url-hint'),
+    btnImportDeckUrl: document.getElementById('btn-import-deck-url'),
+    btnRefreshSource: document.getElementById('btn-refresh-source'),
+    deckUrlError: document.getElementById('deck-url-error'),
+    deckUrlSuccess: document.getElementById('deck-url-success'),
 
     // Decks list
     decksList: document.getElementById('decks-list'),
@@ -63,19 +88,38 @@ function getElements() {
     resultsStats: document.getElementById('results-stats'),
     statTotal: document.getElementById('stat-total'),
     statShared: document.getElementById('stat-shared'),
+    statSaved: document.getElementById('stat-saved'),
+    statSavedWrap: document.getElementById('stat-saved-wrap'),
+    statProxies: document.getElementById('stat-proxies'),
+    proxiesOnly: document.querySelectorAll('.proxies-only'), // shown while Proxies is on (#547)
     statMarked: document.getElementById('stat-marked'),
     markedProgress: document.getElementById('marked-progress'),
     resultsFilter: document.getElementById('results-filter'),
     resultsSearch: document.getElementById('results-search'),
     showAllSlots: document.getElementById('show-all-slots'),
     undoneFilter: document.getElementById('undone-filter'),
+    oneMarkFilter: document.getElementById('one-mark-filter'),
+    proxiesFilter: document.getElementById('proxies-filter'),
+    poolMarksFilter: document.getElementById('pool-marks-filter'),
+    poolMarksOnly: document.querySelectorAll('.pool-marks-only'), // shown while Pool marks is on (#548)
+    proxyMarksFilter: document.getElementById('proxy-marks-filter'),
+    proxyMarksOnly: document.querySelectorAll('.proxy-marks-only'), // shown while proxy marks are painted (#549)
     deckFilterDropdown: document.getElementById('deck-filter-dropdown'),
-    deckFilterMenu: document.getElementById('deck-filter-menu'),
+    resultsSortMenu: document.getElementById('results-sort-menu'),
+    markingLayout: document.getElementById('marking-layout'),
+    barMarked: document.getElementById('bar-marked'),
+    barProgress: document.getElementById('bar-progress'),
     resultsTbody: document.getElementById('results-tbody'),
+    // Tokens view toolbar (#412, token-pack.js), updated on every render and tick
+    tokensToolbar: document.getElementById('tokens-toolbar'),
+    tokenTally: document.getElementById('token-tally'),
+    tokenStatus: document.getElementById('token-status'),
+    tokenHiddenMenu: document.getElementById('token-hidden-menu'),
+    tokenHiddenLabel: document.getElementById('token-hidden-label'),
     noResults: document.getElementById('no-results'),
     btnGoToDecks: document.getElementById('btn-go-to-decks'),
 
-    // Export (Legend + Export dropdowns in the Results toolbar)
+    // Legend (rail / sheet) and Export dropdown on the Mark sleeves tab
     deckLegend: document.getElementById('deck-legend'),
     btnExportCSV: document.getElementById('btn-export-csv'),
     btnExportJSON: document.getElementById('btn-export-json'),
@@ -83,11 +127,21 @@ function getElements() {
     btnCopyUndone: document.getElementById('btn-copy-undone'),
     btnDownloadUndone: document.getElementById('btn-download-undone'),
 
-    // Import backup dialog (opened from the ... overflow menu)
+    // Import backup dialog (opened from the PRISM menu)
     btnImportBackup: document.getElementById('btn-import-backup'),
+    btnComparePrisms: document.getElementById('btn-compare-prisms'),
     importDialog: document.getElementById('import-dialog'),
     btnCancelImport: document.getElementById('btn-cancel-import'),
     prismJsonInput: document.getElementById('prism-json-input'),
+    btnImportCube: document.getElementById('btn-import-cube'),
+    cubeDialog: document.getElementById('cube-dialog'),
+    cubeUrl: document.getElementById('cube-url'),
+    btnLoadCube: document.getElementById('btn-load-cube'),
+    cubeError: document.getElementById('cube-error'),
+    cubeTags: document.getElementById('cube-tags'),
+    cubeCapacity: document.getElementById('cube-capacity'),
+    btnCancelCube: document.getElementById('btn-cancel-cube'),
+    btnCreateCube: document.getElementById('btn-create-cube'),
 
     // Dialogs
     deleteDialog: document.getElementById('delete-dialog'),
@@ -101,39 +155,18 @@ function getElements() {
     btnConfirmNew: document.getElementById('btn-confirm-new'),
     newPrismCurrentName: document.getElementById('new-prism-current-name'),
 
-    // PRISM switcher (injected into the ... overflow menu)
+    // PRISM menu (switcher entries injected into it)
     prismOverflow: document.getElementById('prism-overflow'),
     prismSwitchDivider: document.getElementById('prism-switch-divider'),
+    btnRenamePrism: document.getElementById('btn-rename-prism'),
 
     // Clear-all stale marks confirmation
+    importReplaceDialog: document.getElementById('import-replace-dialog'),
+    importReplaceName: document.getElementById('import-replace-name'),
     clearAllRemovedDialog: document.getElementById('clear-all-removed-dialog'),
     clearAllRemovedCount: document.getElementById('clear-all-removed-count'),
     btnCancelClearAllRemoved: document.getElementById('btn-cancel-clear-all-removed'),
     btnConfirmClearAllRemoved: document.getElementById('btn-confirm-clear-all-removed'),
-
-    // Edit dialog
-    editDialog: document.getElementById('edit-dialog'),
-    editDeckForm: document.getElementById('edit-deck-form'),
-    editDeckId: document.getElementById('edit-deck-id'),
-    editDeckName: document.getElementById('edit-deck-name'),
-    editDeckCommander: document.getElementById('edit-deck-commander'),
-    editDeckCommander2: document.getElementById('edit-deck-commander-2'),
-    editDeckTwoCommanders: document.getElementById('edit-deck-two-commanders'),
-    editDeckBracket: document.getElementById('edit-deck-bracket'),
-    editDeckColor: document.getElementById('edit-deck-color'),
-    editDeckList: document.getElementById('edit-deck-list'),
-    editDeckListUpdated: document.getElementById('edit-deck-list-updated'),
-    editDeckFileInput: document.getElementById('edit-deck-file-input'),
-    editParseErrors: document.getElementById('edit-parse-errors'),
-    btnCancelEdit: document.getElementById('btn-cancel-edit'),
-    btnConfirmEdit: document.getElementById('btn-confirm-edit'),
-
-    // Edit dialog URL import
-    editImportSection: document.getElementById('edit-import-section'),
-    editImportUrl: document.getElementById('edit-import-url'),
-    btnEditImportUrl: document.getElementById('btn-edit-import-url'),
-    editImportError: document.getElementById('edit-import-error'),
-    editImportSuccess: document.getElementById('edit-import-success'),
 
     // Edit group dialog
     editGroupDialog: document.getElementById('edit-group-dialog'),
@@ -155,13 +188,21 @@ function getElements() {
     // Stripe reorder dialog
     stripeReorderDialog: document.getElementById('stripe-reorder-dialog'),
 
+    // Pre-marking warning (#476)
+    markingPrereq: document.getElementById('marking-prereq-callout'),
+    markingPrereqDismiss: document.getElementById('marking-prereq-dismiss'),
+
     // SCRY-Mode
     btnScry: document.getElementById('btn-scry'),
     scryDialog: document.getElementById('scry-dialog'),
     scryContent: document.getElementById('scry-content'),
     scryProgress: document.getElementById('scry-progress'),
+    scryBar: document.getElementById('scry-bar'),
     btnScrySkip: document.getElementById('btn-scry-skip'),
     btnScryDone: document.getElementById('btn-scry-done'),
+    scrySearch: document.getElementById('scry-search'),
+    scrySearchInput: document.getElementById('scry-search-input'),
+    scrySearchResults: document.getElementById('scry-search-results'),
 
     // Sync status
     syncStatus: document.getElementById('sync-status'),
@@ -169,6 +210,7 @@ function getElements() {
     syncPausedNotice: document.getElementById('sync-paused-notice'),
     syncPausedDetail: document.getElementById('sync-paused-detail'),
     localOnlyNotice: document.getElementById('local-only-notice'),
+    localOnlyReason: document.getElementById('local-only-reason'),
   };
 }
 
@@ -225,10 +267,17 @@ export async function init() {
   initColorSwatches();
   renderAll();
 
+  // Deep link (#400): Swap Planner's back button lands on Results.
+  if (window.location.hash === '#results') state.elements.mainTabs?.setAttribute('active', 'results');
+
   // Set up event listeners
   setupEventListeners();
+  setupMarkingLayout();
   setupStripeReorderDialog();
   setupScryMode();
+  setupBulkMark();
+  setupAudit();
+  setupTokenPack();
   setupSyncStatus();
   initMembershipDrawer();
 
@@ -243,18 +292,22 @@ export function renderAll() {
   renderPrismHeader();
   renderSyncPausedNotice();
   renderLocalOnlyNotice();
-  // Per-PRISM toggle reflects the loaded/synced prism, not just user clicks
+  // Per-PRISM toggles reflect the loaded/synced prism, not just user clicks
   if (state.elements.dedicatedCommanderToggle) {
     state.elements.dedicatedCommanderToggle.checked = !!state.currentPrism?.useDedicatedCommanderCopies;
   }
+  if (state.elements.proxiesToggle) state.elements.proxiesToggle.checked = !!state.currentPrism?.useProxies;
+  if (state.elements.poolMarksToggle) state.elements.poolMarksToggle.checked = !!state.currentPrism?.usePoolMarks;
+  if (state.elements.proxyMarksToggle) state.elements.proxyMarksToggle.checked = !!state.currentPrism?.useProxyMarks;
   renderDecksList();
+  placeDeckForm();
   renderResults();
   renderExport();
   updateRemovedFilterBadge();
 }
 
 /**
- * Populate the ... overflow menu with one entry per stored PRISM.
+ * Populate the PRISM menu with one entry per stored PRISM.
  *
  * This is the only route back to a previous PRISM for a logged-out user —
  * profile.html lists PRISMs inside its logged-in block only — so without it
@@ -313,21 +366,19 @@ function renderPrismHeader() {
   if (state.elements.prismName) {
     state.elements.prismName.value = state.currentPrism.name;
   }
+  if (state.elements.prismTitleText) {
+    state.elements.prismTitleText.textContent = state.currentPrism.name || 'Untitled PRISM';
+  }
   renderPrismSwitcher();
   if (state.elements.deckCountTag) {
     const logicalCount = getLogicalDeckCount(state.currentPrism);
     state.elements.deckCountTag.textContent = `${logicalCount} ${logicalCount === 1 ? 'deck' : 'decks'}`;
 
-    // Variant reflects physical slot fullness (capacity is 48 stripe slots),
-    // not the logical deck count — dot variants pack 2 decks into one slot.
-    const usedSlots = getUsedPositions(state.currentPrism).size;
-    if (usedSlots >= MAX_STRIPE_SLOTS) {
-      state.elements.deckCountTag.variant = 'warning';
-    } else if (usedSlots >= 40) {
-      state.elements.deckCountTag.variant = 'neutral';
-    } else {
-      state.elements.deckCountTag.variant = 'success';
-    }
+    // Plain text; it turns to warning only when all 48 physical slots are used
+    // (dot variants pack 2 decks into one slot, so the deck count can't tell).
+    state.elements.deckCountTag.classList.toggle('is-full', getUsedPositions(state.currentPrism).size >= MAX_STRIPE_SLOTS);
+    const explainer = document.getElementById('prism-explainer');
+    if (explainer) explainer.hidden = logicalCount > 0;
   }
 }
 
@@ -368,12 +419,18 @@ function renderSyncPausedNotice() {
 
 /**
  * The server refused this PRISM a cloud copy: the account is at its 25 cloud
- * PRISMs (#209). The create still succeeded, so say where it lives. Per-PRISM,
- * so re-rendered from renderAll() like the paused notice.
+ * PRISMs (#209), or the PRISM belongs to another account (#579). It is still
+ * here, so say where it lives and why. Per-PRISM, so re-rendered from
+ * renderAll() like the paused notice.
  */
 function renderLocalOnlyNotice() {
-  const { localOnlyNotice } = state.elements;
+  const { localOnlyNotice, localOnlyReason } = state.elements;
   if (!localOnlyNotice) return;
+  if (localOnlyReason) {
+    localOnlyReason.textContent = isOtherAccountPrism(state.currentPrism?.id)
+      ? 'It belongs to another account.'
+      : 'You have 25 cloud PRISMs.';
+  }
   localOnlyNotice.style.display = isPrismLocalOnly(state.currentPrism?.id) ? '' : 'none';
 }
 
@@ -390,7 +447,8 @@ function setupSyncStatus() {
     syncStatus.style.display = user ? '' : 'none';
     // Nothing to sync while writes are paused, so the button would only lie.
     btnSyncNow.style.display = user && !paused ? '' : 'none';
-    if (paused) {
+    // A failed load keeps its label: it is the one that offers the retry (#563).
+    if (paused && !isCloudLoadFailed()) {
       syncStatus.textContent = 'Sync paused';
       syncStatus.className = 'sync-status-indicator sync-status-paused';
     }
@@ -412,7 +470,7 @@ function setupSyncStatus() {
     }
   }
 
-  onSyncStatusChange((status) => {
+  function showStatus(status) {
     clearInterval(statusInterval);
     if (status === 'syncing') {
       syncStatus.textContent = 'Syncing…';
@@ -430,18 +488,28 @@ function setupSyncStatus() {
       syncStatus.className = 'sync-status-indicator sync-status-paused';
     }
     renderLocalOnlyNotice();
-  });
+  }
+  onSyncStatusChange(showStatus);
+  // The cloud load ran before this page listened (#563).
+  if (isCloudLoadFailed()) showStatus('failed');
+
+  async function retry() {
+    if (!isCloudLoadFailed()) return forceSyncCurrentPrism();
+    showStatus('syncing');
+    await retryCloudLoad();
+    if (isCloudLoadFailed()) showStatus('failed');
+  }
 
   syncStatus.addEventListener('click', () => {
     if (syncStatus.classList.contains('sync-status-failed')) {
-      forceSyncCurrentPrism();
+      retry();
     }
   });
 
   btnSyncNow.addEventListener('click', async () => {
     btnSyncNow.loading = true;
     try {
-      await forceSyncCurrentPrism();
+      await retry();
     } finally {
       btnSyncNow.loading = false;
     }

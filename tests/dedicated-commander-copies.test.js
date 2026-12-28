@@ -90,3 +90,12 @@ test('backup round-trip: flag restored, pre-feature backup restores as off', () 
 	const legacy = buildPrismFromJson({ prism: { name: 'B', decks: [deck] } });
 	assert.equal(legacy.useDedicatedCommanderCopies, false);
 });
+
+test('PRISM name: newer nameUpdatedAt wins; with no stamp on either side the newer PRISM does (#506)', () => {
+	const renamed = prism({ name: 'Renamed', nameUpdatedAt: '2026-02-01T00:00:00Z', updatedAt: '2026-02-01T00:00:00Z' });
+	const marked = prism({ updatedAt: '2026-02-02T00:00:00Z' });
+	assert.equal(mergePrismVersions(marked, renamed, null).name, 'Renamed');
+
+	const legacy = mergePrismVersions(prism({ name: 'Old' }), prism({ name: 'Newer', updatedAt: '2026-02-02T00:00:00Z' }), null);
+	assert.equal(legacy.name, 'Newer');
+});

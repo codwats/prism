@@ -1,6 +1,6 @@
 ---
 name: PRISM
-description: Sleeve marking tool for MTG Commander players who share cards across decks.
+description: Sleeve marking tool for MTG players who share cards across decks.
 colors:
   primary: "#4d4169"
   primary-hover: "#3a2e55"
@@ -264,7 +264,7 @@ WA 3.11 renamed or dropped its own versions of most of these (`neutral-text` →
 --wa-color-warning-stroke-subtle:   var(--wa-color-warning-70);
 ```
 
-Dark mode (`.wa-dark`) remaps the ramp-derived tokens above: surfaces to `neutral-10/20/30`, `neutral-text` to `neutral-95`, `neutral-text-subtle` to `neutral-80`, `neutral-stroke` to `neutral-30`, `brand-text`/`brand-stroke` to `brand-80`/`brand-70`, state text to the 80 step, state surface to the 20 step (surface-subtle one step further, the 10 step). Tokens that resolve through a WA-native token (`surface-1` via `surface-default`, `brand-fill-loud`, etc.) don't need a PRISM-authored dark remap — WA already themes those itself.
+Dark mode (`.wa-dark`) remaps the ramp-derived tokens above: surfaces to `neutral-10/20/30`, `neutral-text` to `neutral-95`, `neutral-text-subtle` to `neutral-80`, `neutral-stroke` to `neutral-30`, `brand-text`/`brand-stroke` to `brand-80`/`brand-70`, state text to the 80 step, state surface to the 20 step (surface-subtle one step further, the 10 step). Tokens that resolve through a WA-native token (`surface-1` via `surface-default`, etc.) don't need a PRISM-authored dark remap — WA already themes those itself. The exception is `brand-fill-loud`: WA's dark value, `brand-50`, puts white text at 4.45:1, so dark mode mixes it 20% toward `brand-40` (4.85:1, still ≥3:1 against dark surfaces).
 
 ### 2.6 Contrast rules (non-negotiable)
 
@@ -406,7 +406,7 @@ All components are Web Awesome 3.8.0 elements (`<wa-button>`, `<wa-card>`, `<wa-
 
 ### Icons
 
-Web Awesome's Font Awesome set via `<wa-icon name="...">`, outline-first FA6 names: `wand-magic-sparkles`, `layer-group`, `table`, `download`, `upload`, `plus`, `xmark`, `filter`, `search`, `palette`, `paintbrush`, `file-import`, `file-csv`, `print`, `clipboard`, `arrows-rotate`, `circle-info`, `triangle-exclamation`, `right-to-bracket`, `circle-user`, `bars`, `expand`, `inbox`, `box-open`, `object-group`, `code-branch`, plus `github` / `discord` from the brands family.
+Web Awesome's Font Awesome set via `<wa-icon name="...">`, outline-first FA6 names: `wand-magic-sparkles`, `layer-group`, `table`, `download`, `upload`, `plus`, `xmark`, `filter`, `search`, `palette`, `paintbrush`, `file-import`, `file-csv`, `print`, `clipboard`, `arrows-rotate`, `circle-info`, `triangle-exclamation`, `right-to-bracket`, `circle-user`, `bars`, `expand`, `inbox`, `box-open`, `object-group`, `code-branch`, plus `kickstarter-k` / `discord` from the brands family.
 No emoji. No unicode-as-icons. Oversized numerals (1/2/3) act as step markers on the marketing site.
 
 ---
@@ -460,6 +460,11 @@ Dark: `neutral-10` base → `neutral-20` raised → `neutral-30` highest. No tra
 
 Only functional transitions: color, border-color, box-shadow, and the 1.1 scale on small swatches. Loading uses a skeleton pulse (`1.6s ease-in-out infinite`, opacity 1 → 0.45). No bounces, no parallax, no decorative motion, no press-shrink.
 
+**Two exceptions, both on the home page and nowhere else:**
+
+- **Hero light** (`js/hero-light.js`): the mouse is a light shining through the logo. The logo itself never dims or moves. Soft light streams from the letters and the gem splits it into the WUBRG colors, always behind the text. It rests faint and grows as the mouse nears the logo. Touch and reduced motion visitors get the resting light only.
+- **Savings sparkle** (`sparkle` in `index.html`): one burst when the savings counter lands. Reduced motion skips it.
+
 ---
 
 ## 7. Do's and Don'ts
@@ -479,7 +484,7 @@ Only functional transitions: color, border-color, box-shadow, and the 1.1 scale 
 
 **Don't**
 
-- No gradients, textures, patterns, glassmorphism, or blur. No lifestyle or stock photography, no photographic backgrounds or textures, and never a photo behind text.
+- No gradients, textures, patterns, glassmorphism, or blur (the hero light under Motion excepted). No lifestyle or stock photography, no photographic backgrounds or textures, and never a photo behind text.
 - No new fonts. halyard-micro, adobe-aldine, Geist Mono. Nothing else.
 - Never a sans heading over serif body — that inverts the system's signature.
 - No WUBRG color as text, state color, or button fill.
@@ -488,7 +493,7 @@ Only functional transitions: color, border-color, box-shadow, and the 1.1 scale 
 - Never say "penny sleeve", "mark your cards", "stencil", or "jig".
 - No hype words: "game-changing", "revolutionary", "seamless". No filler: "It's important to note that", "In order to", "When it comes to".
 - No large radii (the sleeve graphic excepted), no heavy shadows on cards, no more than two background colors in one view.
-- No decorative animation, and nothing that moves on scroll.
+- No decorative animation, and nothing that moves on scroll. The two home page exceptions are listed under Motion.
 
 **The test for every line of copy:** does it help the player do something, understand something, or feel smart? If not, cut it.
 
@@ -496,13 +501,13 @@ Only functional transitions: color, border-color, box-shadow, and the 1.1 scale 
 
 ## 8. Responsive Behavior
 
-- **Breakpoints:** `640px` (small), `768px` (tablet), `1024px` (desktop), `1280px` (wide).
+- **Breakpoints:** `640px` (small), `768px` (tablet), `1000px` (the nav: header links from here up, tab bar below), `1024px` (desktop), `1280px` (wide).
 - **Mobile-first.** The tool must be usable at the table, one-handed, mid-game.
 - **Touch targets:** minimum 44×44px. Small swatches and stripe indicators get an invisible padded hit area; do not shrink the visual block to fit.
 - **Collapsing strategy:**
   - Deck grid: 3 columns (≥1024px) → 2 (≥640px) → 1.
   - Tabs stay horizontal and scroll rather than stacking. Tab labels keep their icons; text may drop below 640px.
-  - Results table: horizontal scroll inside a bordered container. Never reflow rows into stacked cards — column alignment is the value.
+  - Mark sleeves table: below 768px each row becomes Done beside the card name, with its marks stacked under the name (owner decision, #452), so the marks never sit past the right edge. Above 768px it stays a table.
   - Dialogs go full-width (`92vw`) with the same 6px radius.
   - Marketing hero display type steps 64 → 48 → 36px; section padding 84 → 42px.
 - **Print** (marking guides, exports): white background, black text, Geist Mono for data, stripe colors preserved. Hide nav, tabs, and buttons.
@@ -545,7 +550,7 @@ Motion  0.1–0.15s ease, color + shadow only
 > "Own one copy of each card. Mark your sleeves to show which decks it belongs to. Fan, pull, play."
 > "Stop buying duplicates. Start sharing cards across decks with confidence."
 > "Add a new deck later? PRISM shows what changed so you only mark new cards."
-> Footer: "Made for Commander players, by Commander players"
+> Footer: "Made for Magic players, by Magic players"
 
 ---
 

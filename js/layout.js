@@ -8,7 +8,8 @@
  *   initLayout({ activePage: 'build', title: 'Build Your PRISM' });
  */
 
-import { startAuth } from './modules/auth.js';
+import { startAuth, getCurrentUser, onAuthChange, canPaintAuthState } from './modules/auth.js';
+import { isEntitled, knownEntitlement, isMembershipDrawerAvailable } from './modules/billing.js';
 import { hasStoredSession, loadSupabaseSdk } from './modules/supabase-client.js';
 import {
   getColorScheme,
@@ -18,36 +19,50 @@ import {
   getStripeNumbersMode,
   STRIPE_NUMBERS_MODES,
   getAllPrisms,
+  getCurrentPrism,
+  onSyncStatusChange,
+  isCloudLoadFailed,
+  retryCloudLoad,
 } from './modules/storage.js';
 import { applyColorScheme } from './modules/theme.js';
 import { initGlobalErrorReporting } from './core/telemetry.js';
+import { debounce, clickItemsOnKeyboardSelect } from './core/utils.js';
 
 // Re-apply when the OS theme changes, but only while preference is 'auto'
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if (getColorScheme() === 'auto') applyColorScheme('auto');
 });
 
-// Navigation links
-const NAV_LINKS = [
-  { href: 'index.html', label: 'Home', page: 'home' },
-  { href: 'guide.html', label: 'Guide', page: 'guide' },
-  { href: 'tools.html', label: 'Tools', page: 'tools' },
-  { href: 'gallery.html', label: 'Gallery', page: 'gallery' },
-  { href: 'build.html', label: 'My PRISM', page: 'build' },
+// Every page in the nav, keyed by the activePage its own page passes
+const NAV_PAGES = {
+  build: { href: 'build.html', label: 'My PRISM', icon: 'layer-group' },
+  swap: { href: 'swap-planner.html', label: 'Swap Planner', icon: 'right-left' },
+  surplus: { href: 'surplus.html', label: 'Surplus list', icon: 'box-open' },
+  compare: { href: 'compare-prisms.html', label: 'Compare PRISMs', icon: 'code-compare' },
+  mpc: { href: 'mpc-stripes.html', label: 'MPC Stripes', icon: 'print' },
+  calendar: { href: 'calendar.html', label: 'Calendar', icon: 'calendar' },
+  gallery: { href: 'gallery.html', label: 'Gallery', icon: 'image' },
+  guide: { href: 'guide.html', label: 'Guide', icon: 'book-open' },
+  tools: { href: 'tools.html', label: 'Supplies', icon: 'paintbrush' },
+};
+
+const NAV_GROUPS = [
+  { title: 'Explore', pages: ['calendar', 'gallery'] },
+  { title: 'Getting started', pages: ['guide', 'tools'] },
 ];
+
+// Extras are Members-only (ADR 0003): nobody else's nav contains them
+const VISITOR_NAV = { links: ['build', 'surplus'], tabs: ['build', 'surplus', 'guide'], groups: NAV_GROUPS };
+const MEMBER_NAV = {
+  links: ['build', 'swap'],
+  tabs: ['build', 'swap', 'surplus'],
+  groups: [{ title: 'Tools', pages: ['surplus', 'compare', 'mpc'] }, ...NAV_GROUPS],
+};
 
 /**
  * Initialize shared layout components.
  * @param {Object} options
- * @param {string} options.activePage - Which nav link to highlight ('home'|'guide'|'tools'|'build'|'profile'|'privacy'|'terms')
- * @param {Object|null} [options.headerCta] - Header CTA button config. Pass
- *   null to render no CTA; omit for the default "Build PRISM" link.
- * @param {string} [options.headerCta.id] - Button id (e.g. 'btn-new-prism')
- * @param {string} [options.headerCta.label] - Button label text
- * @param {string} [options.headerCta.href] - Link destination (omit for button-only)
- * @param {string} [options.headerCta.icon] - Icon name (default: 'plus' for id btn-new-prism, 'wand-magic-sparkles' otherwise)
- * @param {string} [options.headerCta.variant] - Button variant (default: 'brand')
- * @param {string} [options.headerCta.appearance] - Button appearance (default: undefined)
+ * @param {string} options.activePage - Which nav link to highlight (a NAV_PAGES key; any other value marks none)
  */
 export function initLayout(options = {}) {
   const { activePage = '' } = options;
@@ -55,14 +70,114 @@ export function initLayout(options = {}) {
   initGlobalErrorReporting();
   initButtonHrefFallback();
   injectHeadResources();
-  injectNav(activePage);
-  injectHeader(options.headerCta);
+  injectHeader();
+  injectTabBar();
+  renderNav(activePage, isRememberedMember());
   injectFooter();
   injectAuthDialog();
   injectSettingsDrawer();
+  const accountMenu = document.getElementById('account-menu');
+  if (accountMenu) clickItemsOnKeyboardSelect(accountMenu);
   // Nothing here waits on Web Awesome: startAuth only sets style.display on
   // plain elements and attaches listeners, and both work before an upgrade.
+  // Before startAuth, so the session-restore load can't fail unheard
+  initCloudLoadNotice();
   startAuth();
+  const updateNav = () => updateNavForMembership(activePage);
+  onAuthChange(updateNav);
+  onAuthChange(updateAccountMembership);
+  updateNav();
+  // A save follows a redeemed code too, so check Membership again, not only the count.
+  // Not without a user: one may still be signing in, and signing out redraws the nav itself.
+  // Debounced: a mark toggle saves too, and the count runs processCards
+  window.addEventListener('prism:saved', debounce(() => (getCurrentUser() ? updateNav() : updateReuseCount()), 300));
+}
+
+// A failed cloud load stops cloud writes on every page (#563), so say so.
+export function initCloudLoadNotice() {
+  // build.html says it with its own indicator
+  if (document.getElementById('sync-status')) return;
+  onSyncStatusChange(renderCloudLoadNotice);
+  onAuthChange(renderCloudLoadNotice);
+}
+
+// A load that works emits no status: call this after running one in place.
+export function renderCloudLoadNotice() {
+  const shown = document.getElementById('cloud-load-notice');
+  if (!getCurrentUser() || !isCloudLoadFailed()) return shown?.remove();
+  if (shown) return;
+
+  const notice = document.createElement('wa-callout');
+  notice.id = 'cloud-load-notice';
+  notice.setAttribute('variant', 'warning');
+  notice.setAttribute('role', 'alert');
+  const text = document.createElement('p');
+  text.textContent = "Sync failed: your PRISMs didn't load from the cloud. Changes stay on this device for now.";
+  const retry = document.createElement('wa-button');
+  retry.setAttribute('size', 's');
+  retry.textContent = 'Retry';
+  retry.addEventListener('click', async () => {
+    retry.loading = true;
+    await retryCloudLoad();
+    retry.loading = false;
+  });
+  notice.append(text, retry);
+  document.querySelector('main')?.prepend(notice);
+}
+
+// Whether the last Membership check on this device found a Member. It only picks
+// which nav to draw while the real check runs, so links don't move under a Member.
+const NAV_MEMBER_KEY = 'prism_nav_member';
+
+function isRememberedMember() {
+  try {
+    return hasStoredSession() && localStorage.getItem(NAV_MEMBER_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function rememberMember(member) {
+  try {
+    if (member) localStorage.setItem(NAV_MEMBER_KEY, '1');
+    else localStorage.removeItem(NAV_MEMBER_KEY);
+  } catch { /* storage blocked: the nav waits for the check on every load */ }
+}
+
+// Bring everything that differs for Members in line with the Membership check:
+// which nav is drawn, the hint for the next page, Compare PRISMs in build.html's
+// menu, and the reuse count. It follows entitlement, not the enforcement flag:
+// with the flag off every signed-in account is a Member.
+export async function updateNavForMembership(activePage) {
+  // No verdict yet: "no user" doesn't mean signed out. The drawn nav can still count
+  if (!canPaintAuthState()) return updateReuseCount();
+  const user = getCurrentUser();
+  const answerOrGuess = user ? await isEntitled() : false;
+  if (user !== getCurrentUser()) return;
+  // A failed check says yes too, and that must not outlive the page: remember only the server's answer
+  const known = user ? knownEntitlement() : false;
+  if (known !== null) rememberMember(known);
+  const entitled = known ?? answerOrGuess;
+  renderNav(activePage, entitled);
+  const compare = document.getElementById('btn-compare-prisms');
+  if (compare) compare.hidden = !entitled;
+  updateReuseCount();
+}
+
+// The Swap Planner count, in the header and in the tab bar
+async function updateReuseCount() {
+  if (!document.querySelector('.nav-reuse')) return;
+  const prism = getCurrentPrism();
+  let reuse = 0;
+  if (prism?.decks?.length) {
+    const { planSleeveReuse } = await import('./modules/sleeve-reuse.js');
+    reuse = planSleeveReuse(prism).matches.length;
+  }
+  document.querySelectorAll('.nav-reuse').forEach((badge) => {
+    badge.textContent = reuse;
+    badge.hidden = !reuse;
+    badge.setAttribute('aria-label', `${reuse} ${reuse === 1 ? 'sleeve' : 'sleeves'} to reuse`);
+  });
 }
 
 /**
@@ -71,10 +186,10 @@ export function initLayout(options = {}) {
  * blocked CDN that includes each page's primary CTA.
  *
  * Delegated from `document` rather than bound per element, so it also covers
- * the header CTA and nav buttons injected below, and anything a page adds
- * later. It bails as soon as `wa-button` is defined: `customElements.define`
- * upgrades every matching element already in the document synchronously, so a
- * resolved constructor means WA owns the click and nothing should navigate twice.
+ * anything a page adds later. It bails as soon as `wa-button` is defined:
+ * `customElements.define` upgrades every matching element already in the
+ * document synchronously, so a resolved constructor means WA owns the click and
+ * nothing should navigate twice.
  */
 function initButtonHrefFallback() {
   if (document.__prismHrefFallback) return;
@@ -99,7 +214,7 @@ function injectHeadResources() {
   const head = document.head;
 
   // Web Awesome CDN — CSS links
-  const WA_BASE = 'https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.14.0';
+  const WA_BASE = 'https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0';
   const waStyles = [
     `${WA_BASE}/styles/themes/default.css`,
     `${WA_BASE}/styles/native.css`,
@@ -257,6 +372,9 @@ function injectHeadResources() {
     --wa-color-neutral-text-subtle: var(--wa-color-neutral-80);
     --wa-color-brand-text: var(--wa-color-brand-80);
     --wa-color-brand-stroke: var(--wa-color-brand-70);
+    /* WA's dark fill-loud is brand-50: white on it is 4.45:1. A 20% step toward
+       brand-40 reaches 4.85:1 and stays >=3:1 against dark surfaces. */
+    --wa-color-brand-fill-loud: color-mix(in srgb, var(--wa-color-brand-40) 20%, var(--wa-color-brand-50));
     --wa-color-success-text: var(--wa-color-success-80);
     --wa-color-warning-text: var(--wa-color-warning-80);
     --wa-color-warning-surface: var(--wa-color-warning-20);
@@ -274,8 +392,8 @@ function injectHeadResources() {
   applyColorScheme(getColorScheme());
 
   // Supabase SDK — eager-load only when a session may exist: a stored auth
-  // token (returning user) or an auth redirect hash (password recovery /
-  // email confirm). Anonymous visitors skip the SDK entirely; it loads on
+  // token (returning user) or an auth redirect hash (an email
+  // link, Discord). Anonymous visitors skip the SDK entirely; it loads on
   // demand when they open the login dialog (ensureAuthReady in auth.js).
   if (hasStoredSession() || window.location.hash.includes('access_token')) {
     loadSupabaseSdk();
@@ -340,92 +458,108 @@ function injectHeadResources() {
 }
 
 // ============================================================
-// Navigation (mobile drawer)
+// Navigation: header links on desktop, tab bar and More drawer on phones
 // ============================================================
 
-function injectNav(activePage) {
-  const waPage = document.querySelector('wa-page');
-  if (!waPage) return;
+/** The nav's three pieces as HTML, for a Member or for anyone else. */
+export function navHtml(activePage, member) {
+  const { links, tabs, groups } = member ? MEMBER_NAV : VISITOR_NAV;
+  const current = (page) => (page === activePage ? ' aria-current="page"' : '');
+  const icon = (page, slot = '') => `<wa-icon${slot} name="${NAV_PAGES[page].icon}"></wa-icon>`;
+  const count = (page) => (page === 'swap' ? '<wa-badge class="nav-reuse" variant="brand" pill hidden></wa-badge>' : '');
+  const link = (page, withIcon) =>
+    `<a href="${NAV_PAGES[page].href}" class="nav-link"${current(page)}>${withIcon ? icon(page) : ''}<span>${NAV_PAGES[page].label}</span>${count(page)}</a>`;
 
-  // Don't inject if nav already exists
-  if (waPage.querySelector('nav[slot="navigation"]')) return;
+  const menu = ({ title, pages }) => {
+    const here = pages.includes(activePage);
+    return `<wa-dropdown>
+      <wa-button slot="trigger" appearance="plain" variant="neutral" with-caret${here ? ' class="has-current"' : ''}>${title}${here ? '<span class="visually-hidden">, current section</span>' : ''}</wa-button>
+      ${pages.map(page => `<wa-dropdown-item href="${NAV_PAGES[page].href}"${current(page)}>${icon(page, ' slot="icon"')}${NAV_PAGES[page].label}</wa-dropdown-item>`).join('')}
+    </wa-dropdown>`;
+  };
 
-  const nav = document.createElement('nav');
-  nav.slot = 'navigation';
-  nav.className = 'wa-stack wa-gap-m';
-  nav.style.cssText = 'padding: var(--wa-space-l); height: 100%; justify-content: space-between;';
+  const rest = groups
+    .map(({ title, pages }) => ({ title, pages: pages.filter(page => !tabs.includes(page)) }))
+    .filter(({ pages }) => pages.length);
+  const inMore = rest.some(({ pages }) => pages.includes(activePage));
 
-  // Build nav links
-  const linksHtml = NAV_LINKS.map(link => {
-    const isActive = link.page === activePage;
-    const activeClass = isActive ? ' class="wa-body-m"' : '';
-    const activeColor = isActive ? ' color: var(--wa-color-brand-60);' : '';
-    return `<a href="${link.href}"${activeClass} style="text-decoration: none; color: inherit;${activeColor}">${link.label}</a>`;
-  }).join('\n          ');
+  return {
+    header: links.map(page => link(page)).join('') + groups.map(menu).join(''),
+    tabs: `${tabs.map(page => `<a href="${NAV_PAGES[page].href}" class="tab-bar-item"${current(page)}><span class="tab-bar-icon">${icon(page)}${count(page)}</span><span>${NAV_PAGES[page].label}</span></a>`).join('')}
+      <button type="button" id="btn-nav-more" class="tab-bar-item" aria-haspopup="dialog"${inMore ? ' aria-current="true"' : ''}><span class="tab-bar-icon"><wa-icon name="ellipsis"></wa-icon></span><span>More</span></button>`,
+    more: `<div class="wa-stack wa-gap-l">${rest.map(({ title, pages }) => `<section class="wa-stack wa-gap-2xs">
+        <h2 class="wa-heading-s">${title}</h2>
+        ${pages.map(page => link(page, true)).join('')}
+      </section>`).join('')}</div>`,
+  };
+}
 
-  nav.innerHTML = `
-        <div class="wa-stack wa-gap-m">
-          ${linksHtml}
-        </div>
+function injectTabBar() {
+  if (document.getElementById('tab-bar')) return;
 
-        <!-- Account Section -->
-        <div class="wa-stack wa-gap-s" style="border-top: 1px solid var(--wa-color-surface-border); padding-top: var(--wa-space-m);">
-          <!-- Loading State (replaced by updateAuthUI once auth resolves).
-               Sized to match the auth state we expect to resolve to, so the
-               swap doesn't shift the nav: logged-in shows two buttons. -->
-          <div id="auth-loading"${hasStoredSession() ? ' class="wa-stack wa-gap-s"' : ''}>
-            <wa-skeleton effect="pulse" class="nav-auth-skeleton"></wa-skeleton>
-            ${hasStoredSession() ? '<wa-skeleton effect="pulse" class="nav-auth-skeleton-secondary"></wa-skeleton>' : ''}
-          </div>
+  const bar = document.createElement('nav');
+  bar.id = 'tab-bar';
+  bar.className = 'tab-bar';
+  bar.setAttribute('aria-label', 'Main');
 
-          <!-- Logged Out State -->
-          <div id="auth-logged-out" style="display: none;">
-            <wa-button id="btn-login" variant="neutral" appearance="outlined" style="width: 100%;">
-              <wa-icon slot="start" name="right-to-bracket"></wa-icon>
-              Log In
-            </wa-button>
-          </div>
+  const more = document.createElement('wa-drawer');
+  more.id = 'nav-more';
+  more.setAttribute('label', 'More');
+  more.setAttribute('placement', 'bottom');
+  more.setAttribute('light-dismiss', '');
 
-          <!-- Couldn't Reach Auth State. Shown only once the SDK is out of
-               retries AND a stored session says the user is probably signed
-               in — see showAuthUnavailable. Anything less definite stays on
-               the skeleton above. -->
-          <div id="auth-unavailable" class="wa-stack wa-gap-2xs" style="display: none;">
-            <span class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">
-              Couldn't reach the login service. Your decks are saved on this device.
-            </span>
-            <wa-button id="btn-auth-retry" variant="neutral" appearance="outlined" size="s" style="width: 100%;">
-              <wa-icon slot="start" name="rotate-right"></wa-icon>
-              Retry
-            </wa-button>
-          </div>
+  document.body.appendChild(bar);
+  document.body.appendChild(more);
+}
 
-          <!-- Logged In State -->
-          <div id="auth-logged-in" class="wa-stack wa-gap-s" style="display: none;">
-            <wa-button href="profile.html" variant="neutral" appearance="outlined" style="width: 100%;">
-              <wa-icon slot="start" name="circle-user"></wa-icon>
-              Profile
-            </wa-button>
-            <wa-button id="btn-logout" variant="neutral" appearance="plain" size="s">
-              <wa-icon slot="start" name="right-from-bracket"></wa-icon>
-              Log Out
-            </wa-button>
-          </div>
-        </div>`;
+/** What takes focus when a redraw replaces `old`: the same link, or the menu or button now holding it. */
+export function navFocusTarget(area, old) {
+  const href = old.getAttribute('href');
+  const same = href
+    ? area.querySelector(`[href="${href}"]`)
+    : [...area.querySelectorAll('wa-button')].find(button => button.textContent === old.textContent);
+  return same?.closest('wa-dropdown')?.querySelector('wa-button') || same
+    || area.querySelector('#btn-nav-more') || area.querySelector('a');
+}
 
-  // Insert nav as first child of wa-page (before header and main)
-  waPage.insertBefore(nav, waPage.firstChild);
+let navDrawnFor = null; // true: the Member nav, false: everyone else's
 
-  // The profile button used to carry its own pre-upgrade click fallback here.
-  // initButtonHrefFallback() now covers every <wa-button href> on the page,
-  // including this one and the header CTA, so the per-element listener is gone.
+function renderNav(activePage, member) {
+  const header = document.getElementById('header-nav');
+  const bar = document.getElementById('tab-bar');
+  const more = document.getElementById('nav-more');
+  if (!header || !bar || !more || navDrawnFor === member) return;
+  const focused = navDrawnFor === null ? null : document.activeElement;
+  const area = focused && [header, bar, more].find(el => el.contains(focused));
+  const oldButton = document.getElementById('btn-nav-more');
+  navDrawnFor = member;
+
+  const html = navHtml(activePage, member);
+  header.innerHTML = html.header;
+  bar.innerHTML = html.tabs;
+  more.innerHTML = html.more;
+
+  const button = document.getElementById('btn-nav-more');
+  if (oldButton) {
+    // An open drawer returns focus to the button that opened it, so keep that one
+    if (button.hasAttribute('aria-current')) oldButton.setAttribute('aria-current', 'true');
+    else oldButton.removeAttribute('aria-current');
+    button.replaceWith(oldButton);
+  } else {
+    button.addEventListener('click', () => more.setAttribute('open', ''));
+  }
+
+  if (!area) return;
+  const target = navFocusTarget(area, focused);
+  // A new wa-button can't take focus until it has rendered
+  Promise.resolve(target?.updateComplete).then(() => target?.focus());
 }
 
 // ============================================================
 // Header
 // ============================================================
 
-function injectHeader(ctaConfig) {
+function injectHeader() {
   const waPage = document.querySelector('wa-page');
   if (!waPage) return;
 
@@ -436,52 +570,79 @@ function injectHeader(ctaConfig) {
   header.slot = 'header';
   header.className = 'wa-split';
 
-  // Pass `headerCta: null` to ship a header with no CTA at all. build.html does
-  // this: its only header action used to be "New PRISM", and a mis-click in the
-  // primary-action slot swapped the whole PRISM out. That action now lives in
-  // the ... overflow menu next to the PRISM switcher.
-  const suppressCta = ctaConfig === null;
-
-  // Default CTA: link to build.html with brand variant
-  const cta = ctaConfig || { href: 'build.html', label: 'Build PRISM', icon: 'wand-magic-sparkles' };
-  const ctaId = cta.id ? ` id="${cta.id}"` : '';
-  const ctaHref = cta.href ? ` href="${cta.href}"` : '';
-  const ctaVariant = cta.variant || (cta.id === 'btn-new-prism' ? 'neutral' : 'brand');
-  const ctaAppearance = cta.appearance || (cta.id === 'btn-new-prism' ? 'outlined' : '');
-  const ctaAppearanceAttr = ctaAppearance ? ` appearance="${ctaAppearance}"` : '';
-  const ctaIcon = cta.icon || (cta.id === 'btn-new-prism' ? 'plus' : 'wand-magic-sparkles');
-  const ctaLabel = cta.label || 'Build PRISM';
-
   header.innerHTML = `
         <div class="wa-cluster wa-gap-m wa-align-items-center">
-          <wa-button data-toggle-nav appearance="plain" variant="neutral" size="s" aria-label="Menu">
-            <wa-icon name="bars"></wa-icon>
-          </wa-button>
-          <a href="index.html" class="wa-cluster wa-gap-xs wa-align-items-center" style="text-decoration: none; color: inherit;">
+          <a href="index.html" class="header-home wa-cluster wa-gap-xs wa-align-items-center" style="text-decoration: none; color: inherit;">
             <img src="./assets/Prism-Small-Icon-Invert.svg" alt="Prism Logo" style="height:1.5em;" class="wa-border-radius-square theme-logo-dark">
             <img src="./assets/Prism-Icon-Main.svg" alt="Prism Logo" style="height:1.5em;" class="wa-border-radius-square theme-logo-light">
             <span class="wa-heading-l wa-desktop-only">PRISM</span>
           </a>
           <wa-tag size="s" variant="brand" appearance="outlined" title="PRISM is in open beta — expect rough edges and tell us about them">Beta</wa-tag>
         </div>
-        <div class="wa-cluster wa-gap-xs wa-align-items-center">
-          <wa-button id="btn-settings" appearance="plain" variant="neutral" size="s" aria-label="Settings">
-            <wa-icon name="gear"></wa-icon>
-          </wa-button>
-          <wa-tooltip for="btn-settings">Settings</wa-tooltip>
-          ${suppressCta ? '' : `<wa-button${ctaId}${ctaHref} variant="${ctaVariant}"${ctaAppearanceAttr} size="s">
-            <wa-icon slot="start" name="${ctaIcon}"></wa-icon>
-            ${ctaLabel}
-          </wa-button>`}
-        </div>`;
+        <nav id="header-nav" class="header-nav" aria-label="Main"></nav>
+        ${accountMenuHtml()}`;
 
-  // Insert after nav (if exists) or as first child
-  const nav = waPage.querySelector('nav[slot="navigation"]');
-  if (nav) {
-    nav.after(header);
-  } else {
-    waPage.insertBefore(header, waPage.firstChild);
-  }
+  waPage.insertBefore(header, waPage.firstChild);
+}
+
+// The account menu. Each auth state is one or more of its children, marked
+// data-auth and toggled by updateAuthUI (auth.js): wa-dropdown only finds items
+// that are its direct children, so a state can't sit in one wrapper. Opening
+// the menu runs no code of ours, so a logged-out visitor still loads the auth
+// SDK only from Log in (ensureAuthReady). Pages with a Membership drawer wire
+// the Membership item themselves (initMembershipDrawer); elsewhere it links to
+// the Profile's drawer.
+function accountMenuHtml() {
+  const membershipHref = document.getElementById('membership-drawer') ? '' : ' href="profile.html#membership"';
+  const off = ' style="display: none;"';
+  return `<wa-dropdown id="account-menu" placement="bottom-end">
+            <wa-button slot="trigger" id="btn-account" appearance="plain" variant="neutral" size="s" aria-label="Account">
+              <wa-icon id="account-icon" name="circle-user"></wa-icon>
+              <wa-avatar id="account-avatar" class="account-avatar" label="Account" hidden></wa-avatar>
+            </wa-button>
+            <!-- Sized to the state we expect to resolve to: logged in shows two items -->
+            <div id="auth-loading" data-auth="loading" class="account-menu-loading wa-stack wa-gap-xs">
+              <wa-skeleton effect="pulse" class="nav-auth-skeleton"></wa-skeleton>
+              ${hasStoredSession() ? '<wa-skeleton effect="pulse" class="nav-auth-skeleton-secondary"></wa-skeleton>' : ''}
+            </div>
+            <!-- Shown only once the SDK is out of retries AND a stored session
+                 says the user is probably signed in (showAuthUnavailable) -->
+            <p data-auth="unavailable" class="account-menu-note wa-caption-s"${off}>Couldn't reach the login service. Your decks are saved on this device.</p>
+            <wa-dropdown-item id="btn-auth-retry" data-auth="unavailable"${off}>
+              <wa-icon slot="icon" name="rotate-right"></wa-icon>
+              Retry
+            </wa-dropdown-item>
+            <wa-dropdown-item id="btn-login" data-auth="logged-out"${off}>
+              <wa-icon slot="icon" name="right-to-bracket"></wa-icon>
+              Log in
+            </wa-dropdown-item>
+            <wa-dropdown-item data-auth="logged-in" href="profile.html"${off}>
+              <wa-icon slot="icon" name="circle-user"></wa-icon>
+              Profile
+            </wa-dropdown-item>
+            <wa-dropdown-item id="btn-settings">
+              <wa-icon slot="icon" name="gear"></wa-icon>
+              Settings
+            </wa-dropdown-item>
+            <wa-dropdown-item data-auth="logged-in" data-open-membership${membershipHref} hidden${off}>
+              <wa-icon slot="icon" name="gem"></wa-icon>
+              Membership
+            </wa-dropdown-item>
+            <wa-divider data-auth="logged-in"${off}></wa-divider>
+            <wa-dropdown-item id="btn-logout" data-auth="logged-in"${off}>
+              <wa-icon slot="icon" name="right-from-bracket"></wa-icon>
+              Log out
+            </wa-dropdown-item>
+          </wa-dropdown>`;
+}
+
+// On pages without a Membership drawer nothing else owns the item's
+// visibility, so it follows the same availability check the drawer uses.
+// Logged-in only, so the SDK is already loaded by the time this reads.
+async function updateAccountMembership(user) {
+  if (!user || document.getElementById('membership-drawer')) return;
+  const item = document.querySelector('#account-menu [data-open-membership]');
+  if (item) item.hidden = !(await isMembershipDrawerAvailable());
 }
 
 // ============================================================
@@ -505,16 +666,13 @@ function injectFooter() {
                 <img src="./assets/Prism-Icon-Main.svg" alt="" style="height:1em;" class="wa-border-radius-square theme-logo-light">
                 <span>PRISM</span>
                 <span style="color: var(--wa-color-neutral-text-subtle);">&bull;</span>
-                <span style="color: var(--wa-color-neutral-text-subtle);">Made for Commander players, by Commander players</span>
+                <span style="color: var(--wa-color-neutral-text-subtle);">Made for Magic players, by Magic players</span>
               </div>
               <div class="wa-cluster wa-gap-m" style="color: var(--wa-color-neutral-text-subtle);">
-                <a href="https://github.com/codwats/prism" target="_blank" rel="noopener" title="PRISM on GitHub" aria-label="PRISM on GitHub">
-                  <wa-icon name="github" family="brands"></wa-icon>
-                </a>
                 <a href="https://www.kickstarter.com/projects/prismmtg/prism-one-card-every-deck" target="_blank" rel="noopener" title="PRISM on Kickstarter" aria-label="PRISM on Kickstarter">
                   <wa-icon name="kickstarter-k" family="brands"></wa-icon>
                 </a>
-                <a href="https://discord.gg/Jp84QUPSe" target="_blank" rel="noopener" title="Join the PRISM Discord" aria-label="Join the PRISM Discord">
+                <a href="https://discord.gg/4NUUKGvY7" target="_blank" rel="noopener" title="Join the PRISM Discord" aria-label="Join the PRISM Discord">
                   <wa-icon name="discord" family="brands"></wa-icon>
                 </a>
               </div>
@@ -522,13 +680,14 @@ function injectFooter() {
             <div class="wa-cluster wa-gap-m" style="justify-content: center;">
               <span class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">
                 PRISM is in open beta — found a bug or have feedback?
-                <a href="https://discord.gg/Jp84QUPSe" target="_blank" rel="noopener">Tell us on Discord</a>
+                <a href="https://discord.gg/4NUUKGvY7" target="_blank" rel="noopener">Tell us on Discord</a>
               </span>
             </div>
             <div class="wa-cluster wa-gap-m" style="justify-content: center;">
               <a href="privacy.html" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">Privacy Policy</a>
               <a href="terms.html" class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">Terms of Service</a>
             </div>
+            <p class="wa-caption-s" style="margin: 0; text-align: center; color: var(--wa-color-neutral-text-subtle);">PRISM is unofficial Fan Content permitted under the <a href="https://company.wizards.com/en/legal/fancontentpolicy" target="_blank" rel="noopener">Fan Content Policy</a>. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. &copy;Wizards of the Coast LLC. Card data and images from <a href="https://scryfall.com" target="_blank" rel="noopener">Scryfall</a>.</p>
           </div>`;
 
   main.appendChild(footer);
@@ -570,6 +729,11 @@ function injectAuthDialog() {
           <div id="login-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
           <wa-button id="btn-login-submit" type="submit" variant="brand" style="width: 100%;">Sign in</wa-button>
         </form>
+        <wa-button id="btn-login-discord" type="button" appearance="outlined" style="width: 100%;">
+          <wa-icon slot="start" name="discord" family="brands"></wa-icon>
+          Log in with Discord
+        </wa-button>
+        <p class="wa-caption-xs" style="color: var(--wa-color-neutral-text-subtle);">By continuing, you agree to our <a href="terms.html">Terms of Service</a> and <a href="privacy.html">Privacy Policy</a>.</p>
         <wa-divider></wa-divider>
         <wa-button id="btn-show-signup" type="button" appearance="plain" size="small" style="align-self: center;">
           Don't have an account? Sign up
@@ -584,15 +748,12 @@ function injectAuthDialog() {
             <label for="signup-email">Email</label>
             <input id="signup-email" name="username" type="email" placeholder="you@example.com" autocomplete="username" required>
           </div>
-          <div class="auth-field wa-stack wa-gap-2xs">
-            <label for="signup-password">Password</label>
-            <input id="signup-password" name="password" type="password" placeholder="Create a password" autocomplete="new-password" required minlength="6">
-          </div>
+          <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);">We'll email you a link. You choose your password after you open it.</p>
           <div id="signup-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
           <div id="signup-success" hidden class="wa-caption-m" style="color: var(--wa-color-success-text);"></div>
-          <wa-button id="btn-signup-submit" type="submit" variant="brand" style="width: 100%;">Create Account</wa-button>
+          <wa-button id="btn-signup-submit" type="submit" variant="brand" style="width: 100%;">Email me a link</wa-button>
         </form>
-        <p class="wa-caption-xs" style="color: var(--wa-color-neutral-text-subtle);">By clicking continue, you agree to our <a href="terms.html">Terms of Service</a> and <a href="privacy.html">Privacy Policy</a>.</p>
+        <p class="wa-caption-xs" style="color: var(--wa-color-neutral-text-subtle);">By continuing, you agree to our <a href="terms.html">Terms of Service</a> and <a href="privacy.html">Privacy Policy</a>.</p>
         <wa-divider></wa-divider>
         <wa-button id="btn-show-login" type="button" appearance="plain" size="small" style="align-self: center;">
           Already have an account? Log in
@@ -617,10 +778,23 @@ function injectAuthDialog() {
         </wa-button>
       </div>
 
-      <!-- Set New Password View (password reset or account invite landing) -->
+      <!-- Sign-in Link View (a session that came by link, not from this browser) -->
+      <div id="auth-landing-view" class="wa-stack wa-gap-m" style="display: none;">
+        <p id="landing-intro" class="wa-body-m" style="color: var(--wa-color-neutral-text-subtle);"></p>
+        <p class="wa-body-m">Account: <strong class="landing-email"></strong></p>
+        <p class="wa-body-m" style="color: var(--wa-color-neutral-text-subtle);">Sign in only if this account is yours. The PRISMs in this browser are saved to it.</p>
+        <div id="landing-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
+        <wa-button id="btn-landing-accept" type="button" variant="brand" style="width: 100%;">Sign in</wa-button>
+        <wa-button id="btn-landing-cancel" type="button" appearance="plain" size="s" style="align-self: center;">Not my account</wa-button>
+      </div>
+
+      <!-- Set New Password View (sign-up, invite or password reset landing) -->
       <div id="auth-recovery-view" class="wa-stack wa-gap-m" style="display: none;">
-        <p id="recovery-intro" class="wa-body-m" style="color: var(--wa-color-neutral-text-subtle);">You followed a password reset link. Choose a new password to finish.</p>
+        <p id="recovery-intro" class="wa-body-m" style="color: var(--wa-color-neutral-text-subtle);"></p>
+        <p class="wa-body-m">Account: <strong class="landing-email"></strong>. If this account is not yours, close this window.</p>
         <form id="recovery-form" class="wa-stack wa-gap-m">
+          <!-- Not shown: tells a password manager which account the password is for -->
+          <input id="recovery-username" name="username" type="email" autocomplete="username" hidden>
           <div class="auth-field wa-stack wa-gap-2xs">
             <label for="recovery-password">New password</label>
             <input id="recovery-password" name="password" type="password" placeholder="At least 6 characters" autocomplete="new-password" required minlength="6">
@@ -629,17 +803,22 @@ function injectAuthDialog() {
             <label for="recovery-password-confirm">Confirm new password</label>
             <input id="recovery-password-confirm" name="confirm" type="password" placeholder="Repeat new password" autocomplete="new-password" required minlength="6">
           </div>
-          <div id="recovery-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
-          <div id="recovery-success" hidden class="wa-caption-m" style="color: var(--wa-color-success-text);"></div>
-          <wa-button id="btn-recovery-submit" type="submit" variant="brand" style="width: 100%;">Set New Password</wa-button>
+          <wa-button id="btn-recovery-submit" type="submit" variant="brand" style="width: 100%;">Save password and sign in</wa-button>
         </form>
+        <div id="recovery-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
+        <div id="recovery-success" hidden class="wa-caption-m" style="color: var(--wa-color-success-text);"></div>
+        <div id="recovery-identities" hidden class="wa-stack wa-gap-m">
+          <p class="wa-body-m">These can also sign in to this account. Disconnect any that are not yours.</p>
+          <div id="recovery-identity-list" class="wa-stack wa-gap-s"></div>
+          <wa-button id="btn-recovery-continue" type="button" variant="brand" style="width: 100%;">Continue</wa-button>
+        </div>
       </div>`;
 
   document.body.appendChild(dialog);
 }
 
 // ============================================================
-// Settings Drawer (global — opened by the header gear button)
+// Settings Drawer (global, device-level preferences only, #398; opened from the account menu)
 // ============================================================
 
 function injectSettingsDrawer() {
@@ -683,8 +862,8 @@ function injectSettingsDrawer() {
             <wa-radio value="bottom-right">Bottom Right</wa-radio>
             <wa-radio value="bottom-left">Bottom Left</wa-radio>
           </wa-radio-group>
-          <wa-button id="stripe-start-corner-apply" appearance="filled" variant="brand" size="s" disabled>Apply</wa-button>
-          <p class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">Slot numbers stay the same — stripes move so Slot 1 starts at the chosen corner.</p>
+          <wa-button id="stripe-start-corner-apply" class="stripe-apply" appearance="filled" variant="brand" size="s" disabled>Apply</wa-button>
+          <p class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">Slot numbers stay the same: stripes move so Slot 1 starts at the chosen corner.</p>
           <wa-slider
             id="stripe-position-numbers-mode"
             label="Slot Numbers"
@@ -693,7 +872,7 @@ function injectSettingsDrawer() {
             max="3"
             value="${numbersValue}"
             with-markers
-            hint="Counting aid — None hides numbers, Some overlays every 5th slot (5 / 10 / 15 / 20 per side), All numbers every mark."
+            hint="Counting aid: None hides numbers, Some overlays every 5th slot (5 / 10 / 15 / 20 per side), All numbers every mark."
           >
             <span slot="reference">None</span>
             <span slot="reference">Some</span>
@@ -703,12 +882,12 @@ function injectSettingsDrawer() {
 
         <wa-divider></wa-divider>
 
-        <p class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">Looking for email, password, or your PRISMs? Those live on your <a href="profile.html">Profile</a>.</p>
+        <p class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">Your PRISMs are in the PRISM menu on <a href="build.html">My PRISM</a>. Email and password live on your <a href="profile.html">Profile</a>.</p>
       </div>`;
 
   document.body.appendChild(drawer);
 
-  // Gear button opens the drawer (attribute works before WA upgrade)
+  // Account menu's Settings item opens the drawer (attribute works before WA upgrade)
   document.getElementById('btn-settings')?.addEventListener('click', () => {
     drawer.setAttribute('open', '');
   });

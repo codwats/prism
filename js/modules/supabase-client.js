@@ -130,26 +130,59 @@ export function loadSupabaseSdk() {
 
 export function getSupabase() {
   if (!supabaseClient && window.supabase) {
-    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    // Off: a session in the URL can be anyone's, so auth.js asks before using it.
+    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { detectSessionInUrl: false } });
   }
   return supabaseClient;
+}
+
+// A client that stores nothing and shares nothing with the page's own: it holds
+// a link's session until the visitor accepts the account.
+export function createHeldClient() {
+  return window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { detectSessionInUrl: false, persistSession: false, autoRefreshToken: false, storageKey: 'prism-held-link' }
+  });
 }
 
 export function isConfigured() {
   return SUPABASE_URL !== 'YOUR_SUPABASE_URL' && SUPABASE_ANON_KEY !== 'YOUR_SUPABASE_ANON_KEY';
 }
 
-// Fire a Google Analytics event if gtag is present. Centralised here so every
-// logToSupabase call doubles as a funnel event — GA covers anonymous users,
+// Only these properties leave for analytics: counts and fixed labels, never
+// email, names, card names, URLs or error text (privacy.html promises that).
+const ANALYTICS_KEYS = new Set(['level', 'kind', 'page', 'service', 'format', 'bracket', 'cardCount', 'deckCount', 'splitGroupCount', 'skipped']);
+
+// Fire an analytics (Umami) event if the script loaded. Centralised here so every
+// logToSupabase call doubles as a funnel event — analytics covers anonymous users,
 // who can't write to app_logs (RLS restricts INSERT to authenticated users).
 export function trackEvent(name, params = {}) {
   try {
-    if (typeof window.gtag !== 'function') return;
-    const safe = { ...params };
-    delete safe.email; // never send PII to GA
-    window.gtag('event', name, safe);
+    const safe = Object.fromEntries(Object.entries(params).filter(([key]) => ANALYTICS_KEYS.has(key)));
+    window.umami?.track(name, safe);
   } catch {
     // Analytics must never break the app.
+  }
+}
+
+// POST to one of our own endpoints as the signed-in user. Throws when signed
+// out; returns null when no answer came back (network failure or timeout).
+export async function postSignedIn(endpoint, body, timeoutMs) {
+  const { data: { session } = {} } = await getSupabase()?.auth.getSession() || { data: {} };
+  if (!session) throw new Error('Please sign in first.');
+  try {
+    return await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${session.access_token}`
+      },
+      body: JSON.stringify(body),
+      // Without this a button can sit in its loading state indefinitely if
+      // the request never settles.
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch {
+    return null;
   }
 }
 
@@ -166,7 +199,7 @@ export async function logToSupabase(level, message, metadata = null) {
     // anyway, so skip them instead of erroring into the console.
     const { data: { session } } = await client.auth.getSession();
     if (!session?.user) return;
-    // Strip email PII before persisting, mirroring trackEvent's GA rule —
+    // Strip email PII before persisting, mirroring trackEvent's rule —
     // app_logs rows already carry user_id, so the email adds nothing.
     let safeMetadata = metadata;
     if (metadata && typeof metadata === 'object' && 'email' in metadata) {

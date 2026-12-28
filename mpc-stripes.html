@@ -32,16 +32,16 @@
     <link rel="preconnect" href="https://use.typekit.net" crossorigin />
     <!-- Web Awesome, fonts, and app CSS as static tags so the browser preload scanner
          starts them immediately; layout.js injectHeadResources skips tags already present -->
-    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.14.0/styles/themes/default.css" />
-    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.14.0/styles/native.css" />
-    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.14.0/styles/utilities.css" />
-    <script type="module" src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.14.0/webawesome.loader.js"></script>
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/themes/default.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/native.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/utilities.css" />
+    <script type="module" src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/webawesome.loader.js"></script>
     <link rel="stylesheet" href="https://fonts.bunny.net/css2?family=Geist+Mono:wght@100..900&display=swap" />
     <link rel="stylesheet" href="https://use.typekit.net/gbw6ibc.css" />
     <link rel="stylesheet" href="css/custom.css" />
   </head>
   <body>
-    <wa-page mobile-breakpoint="768">
+    <wa-page mobile-breakpoint="1000">
       <main style="max-width: 1000px; margin: 0 auto; padding: var(--wa-space-xl);">
         <div class="wa-stack wa-gap-xl">
           <!-- Intro -->
@@ -157,6 +157,10 @@
                   <wa-switch id="mpc-guide-cut" checked>Cut line</wa-switch>
                   <wa-switch id="mpc-guide-ruler">Slot ruler</wa-switch>
                 </div>
+                <div class="wa-stack wa-gap-2xs">
+                  <wa-checkbox id="mpc-proxy-hole" checked>Print proxy mark</wa-checkbox>
+                  <p class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle);">Every card printed here is a proxy. Pool marks print on pool cards when the PRISM has Pool marks on.</p>
+                </div>
               </div>
               <div class="wa-stack wa-gap-m">
                 <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle); max-width: 40ch;">
@@ -221,7 +225,7 @@
       import { initLayout } from './js/layout.js';
       import { initMpcStripes } from './js/features/mpc-stripes.js';
       import { initExtraGate } from './js/modules/membership.js';
-      initLayout({ activePage: '', headerCta: { href: 'build.html', label: 'Build PRISM', icon: 'wand-magic-sparkles' } });
+      initLayout({ activePage: 'mpc' });
       initMpcStripes();
       initExtraGate();
     </script>

@@ -8,10 +8,12 @@
  * created timestamp, so out-of-order deliveries never overwrite newer state.
  *
  * Env (Netlify dashboard): STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
- * SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+ * STRIPE_PRICE_ID, STRIPE_ANNUAL_PRICE_ID (optional), SUPABASE_URL,
+ * SUPABASE_SERVICE_ROLE_KEY.
  */
 
 import { missingEnv, subscriptionRow } from './lib/stripe-helpers.js';
+import { cancelSubscription, stripeRequest } from './lib/stripe-api.js';
 
 // deno-lint-ignore no-explicit-any
 type StripeObject = Record<string, any>;
@@ -41,15 +43,21 @@ async function restFetch(path: string, init: RequestInit = {}): Promise<Response
 }
 
 // Insert-if-missing, then update-only-if-older. An event older than the
-// stored row matches neither branch, so late deliveries are no-ops.
+// stored row matches neither branch, so late deliveries are no-ops. Event times
+// are whole seconds: at a tie the end of the same subscription wins, or it would
+// stay active for good.
 async function upsertSubscription(row: StripeObject): Promise<void> {
   await restFetch('subscriptions', {
     method: 'POST',
     headers: { 'Prefer': 'resolution=ignore-duplicates' },
     body: JSON.stringify(row),
   });
+  const at = encodeURIComponent(row.updated_at);
+  const older = row.status === 'canceled'
+    ? `or=(updated_at.lt."${at}",and(updated_at.eq."${at}",stripe_subscription_id.eq.${row.stripe_subscription_id}))`
+    : `updated_at=lt.${at}`;
   await restFetch(
-    `subscriptions?user_id=eq.${row.user_id}&updated_at=lt.${encodeURIComponent(row.updated_at)}`,
+    `subscriptions?user_id=eq.${row.user_id}&${older}`,
     { method: 'PATCH', body: JSON.stringify(row) }
   );
 }
@@ -60,34 +68,62 @@ async function findUserByCustomer(customerId: string): Promise<string | null> {
   return rows[0]?.user_id ?? null;
 }
 
-async function handleEvent(event: StripeObject): Promise<void> {
+// True only when Auth itself says the account does not exist; any other answer is not proof.
+async function accountIsGone(userId: string): Promise<boolean> {
+  const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/auth/v1/admin/users/${encodeURIComponent(userId)}`, { headers: serviceHeaders() });
+  return res.status === 404 && (await res.json()).error_code === 'user_not_found';
+}
+
+// A Checkout paid while its account was being deleted, or after: nobody can use
+// or cancel that Membership, so end it and return the money. Safe to repeat, so
+// a failure can answer 500 and let Stripe retry.
+async function undoCheckout(session: StripeObject): Promise<void> {
+  await cancelSubscription(await stripeRequest('GET', `subscriptions/${session.subscription}`));
+  const charges = await stripeRequest('GET', `charges?customer=${encodeURIComponent(session.customer)}&created[gte]=${session.created}&limit=100`);
+  for (const charge of charges.data) {
+    if (charge.paid && !charge.refunded) await stripeRequest('POST', 'refunds', { charge: charge.id });
+  }
+}
+
+export async function handleEvent(event: StripeObject): Promise<void> {
   const obj: StripeObject = event.data.object;
 
   switch (event.type) {
     case 'checkout.session.completed': {
       const userId = obj.client_reference_id;
       const customerId = obj.customer;
-      if (!userId || !customerId) {
-        console.error('checkout.session.completed missing client_reference_id or customer:', event.id);
+      if (!userId || !customerId || !obj.subscription) {
+        console.error('checkout.session.completed missing client_reference_id, customer or subscription:', event.id);
         return;
       }
-      await restFetch('stripe_customers', {
-        method: 'POST',
-        headers: { 'Prefer': 'resolution=merge-duplicates' },
-        body: JSON.stringify({ user_id: userId, stripe_customer_id: customerId }),
-      });
-      if (obj.subscription) {
-        // Fetch the live subscription — the session object doesn't carry
-        // status/price/period, and this also makes the write order-proof.
-        const subRes = await fetch(`https://api.stripe.com/v1/subscriptions/${obj.subscription}`, {
-          headers: { 'Authorization': `Bearer ${Deno.env.get('STRIPE_SECRET_KEY')}` },
-        });
-        if (!subRes.ok) {
-          throw new Error(`Stripe subscription fetch failed: ${subRes.status}`);
-        }
-        const sub = await subRes.json();
-        await upsertSubscription(subscriptionRow(sub, userId, event.created));
+      // Fetch the live subscription — the session object doesn't carry
+      // status/price/period, and this also makes the write order-proof.
+      const sub = await stripeRequest('GET', `subscriptions/${obj.subscription}?expand[]=customer`);
+      // On a Payment Link the buyer picks client_reference_id. Only a customer
+      // that /api/stripe-checkout made names its user, and no buyer can set that.
+      if (sub.customer?.metadata?.supabase_user_id !== userId) {
+        console.error(`Checkout not started by PRISM (event ${event.id}) — skipping`);
+        return;
       }
+      // Our own checkout on another price is a config mistake after a payment:
+      // fail, so Stripe retries and reports it.
+      const priceId = sub.items?.data?.[0]?.price?.id;
+      if (!priceId || ![Deno.env.get('STRIPE_PRICE_ID'), Deno.env.get('STRIPE_ANNUAL_PRICE_ID')].includes(priceId)) {
+        throw new Error(`Price ${priceId} is not a configured Membership price`);
+      }
+      try {
+        await restFetch('stripe_customers', {
+          method: 'POST',
+          headers: { 'Prefer': 'resolution=merge-duplicates' },
+          body: JSON.stringify({ user_id: userId, stripe_customer_id: customerId }),
+        });
+      } catch (error) {
+        // The foreign key refuses a deleted account.
+        if (!await accountIsGone(userId)) throw error;
+        await undoCheckout(obj);
+        return;
+      }
+      await upsertSubscription(subscriptionRow(sub, userId, event.created));
       return;
     }
 
@@ -106,22 +142,8 @@ async function handleEvent(event: StripeObject): Promise<void> {
       return;
     }
 
-    case 'invoice.payment_failed': {
-      const userId = await findUserByCustomer(obj.customer);
-      if (!userId) {
-        console.error(`No stripe_customers row for ${obj.customer} (event ${event.id}) — skipping`);
-        return;
-      }
-      const updatedAt = new Date(event.created * 1000).toISOString();
-      await restFetch(
-        `subscriptions?user_id=eq.${userId}&updated_at=lt.${encodeURIComponent(updatedAt)}`,
-        { method: 'PATCH', body: JSON.stringify({ status: 'past_due', updated_at: updatedAt }) }
-      );
-      return;
-    }
-
     default:
-      // Not subscribed to anything else, but Stripe may send it anyway.
+      // invoice.payment_failed lands here on purpose (#434): it can't say which subscription failed, and past_due arrives via customer.subscription.updated.
       console.log('Unhandled Stripe event type:', event.type);
   }
 }
@@ -132,7 +154,7 @@ export default async function handler(request: Request): Promise<Response> {
   }
 
   const missing = missingEnv(
-    ['STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
+    ['STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'STRIPE_PRICE_ID', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
     (name) => Deno.env.get(name)
   );
   if (missing.length > 0) {

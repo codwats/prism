@@ -5,8 +5,10 @@
 import { state } from '../core/state.js';
 import { downloadCSV, downloadJSON, openPrintableGuide, downloadUndoneTxt, copyUndoneToClipboard } from '../modules/export.js';
 import { wireCardPreview, refreshOpenPreview } from '../modules/card-preview.js';
+import { marksWithHoles } from '../modules/proxy-mark.js';
+import { trackStaleProxyMarks } from '../modules/swap.js';
 import {
-  handleDeckSubmit,
+  handleDeckFormSubmit,
   resetDeckForm,
   updateColorSwatchSelection,
   checkColorWarning,
@@ -14,15 +16,20 @@ import {
   syncCommanderFieldsFromText,
   applyCommanderFieldsToText,
   handleTwoCommandersToggle,
-  addCommanderRefs,
-  editCommanderRefs,
+  setDeckFormat,
+  commanderRefs,
+  openAddDeckDialog,
+  closeDeckDialog,
+  endDeckFormSession,
+  handleChangeSlot,
 } from './deck-form.js';
-import { handleFileUpload, handleJsonImport, handleMoxfieldImport, handleEditFileUpload, handleEditUrlImport } from './deck-import.js';
-import { handleDeleteConfirm, handleEditConfirm, handleNewPrism, handleSplitConfirm, handleEditGroupConfirm, handleClearAllRemoved } from './deck-list.js';
-import { renderResults } from './results.js';
+import { handleFileUpload, handleJsonImport, answerImportReplace, handleDeckUrlImport, openCubeDialog, handleLoadCube, updateCubeCapacity, setAllCubeTags, handleCreateCubePrism } from './deck-import.js';
+import { handleDeleteConfirm, handleNewPrism, handleSplitConfirm, handleEditGroupConfirm, handleClearAllRemoved } from './deck-list.js';
+import { renderResults, syncMarkingPrereq, chooseSort } from './results.js';
+import { dismissMarkingPrereq } from '../core/marking-prereq.js';
 import { openScryMode } from './scry-mode.js';
 import { renderOverlapMatrix } from './analysis.js';
-import { debounce } from '../core/utils.js';
+import { debounce, clickItemsOnKeyboardSelect, rowImageName } from '../core/utils.js';
 import { updatePreferences, getCurrentPrism, savePrism } from '../modules/storage.js';
 import { renderAll } from './init.js';
 import { logToSupabase } from '../modules/supabase-client.js';
@@ -31,41 +38,89 @@ import { logToSupabase } from '../modules/supabase-client.js';
 // Event Listeners
 // ============================================================================
 
+// Rename in place: the PRISM menu gives way to the name input until it loses focus.
+function startRename() {
+  const { prismName, prismOverflow } = state.elements;
+  if (!prismName || !prismOverflow) return;
+  prismName.value = state.currentPrism.name;
+  prismOverflow.hidden = true;
+  prismName.hidden = false;
+  // After the menu closes, which hands focus back to its trigger
+  setTimeout(() => {
+    prismName.focus();
+    prismName.select?.();
+  });
+}
+
+function endRename() {
+  const { prismName, prismOverflow } = state.elements;
+  if (!prismName || prismName.hidden) return;
+  prismName.hidden = true;
+  prismOverflow.hidden = false;
+  // Title text and the switch list both show the new name
+  renderAll();
+}
+
 export function setupEventListeners() {
-  // PRISM name change
+  // PRISM name change (each keystroke saves; Rename shows the input in place)
   if (state.elements.prismName) {
     state.elements.prismName.addEventListener('input', handlePrismNameChange);
+    state.elements.prismName.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      // Else this Enter also activates the trigger it hands focus to and reopens the menu
+      e.preventDefault();
+      endRename();
+      // Keyboard finish only: a click elsewhere keeps focus where it landed
+      state.elements.prismOverflow?.querySelector('[slot="trigger"]')?.focus();
+    });
+    state.elements.prismName.addEventListener('focusout', endRename);
   }
+  state.elements.btnRenamePrism?.addEventListener('click', startRename);
+  if (state.elements.prismOverflow) clickItemsOnKeyboardSelect(state.elements.prismOverflow);
 
-  // Deck form submission
+  // Deck form (#450): one form, Add or Edit by state.deckFormMode
   if (state.elements.deckForm) {
-    state.elements.deckForm.addEventListener('submit', handleDeckSubmit);
+    state.elements.deckForm.addEventListener('submit', handleDeckFormSubmit);
   }
 
   if (state.elements.btnResetForm) {
     state.elements.btnResetForm.addEventListener('click', resetDeckForm);
   }
+  state.elements.btnOpenAddDeck?.addEventListener('click', openAddDeckDialog);
+  state.elements.btnCancelDeckForm?.addEventListener('click', closeDeckDialog);
+  // Escape or the close button: drop whatever the session left pending.
+  // wa-hide bubbles from components inside the form, so check the target.
+  state.elements.deckDialog?.addEventListener('wa-hide', (e) => {
+    if (e.target === state.elements.deckDialog) endDeckFormSession();
+  });
+  state.elements.btnChangeSlot?.addEventListener('click', handleChangeSlot);
 
-  // Commander fields <-> decklist text sync (#147), Add form and Edit dialog
-  for (const refs of [addCommanderRefs(), editCommanderRefs()]) {
-    refs.textarea?.addEventListener('change', () => syncCommanderFieldsFromText(refs));
-    refs.field1?.addEventListener('change', () => applyCommanderFieldsToText(refs));
-    refs.field2?.addEventListener('change', () => applyCommanderFieldsToText(refs));
-    refs.toggle?.addEventListener('change', () => handleTwoCommandersToggle(refs));
-  }
+  // Commander fields <-> decklist text sync (#147)
+  const refs = commanderRefs();
+  refs.textarea?.addEventListener('change', () => syncCommanderFieldsFromText(refs));
+  refs.field1?.addEventListener('change', () => applyCommanderFieldsToText(refs));
+  refs.field2?.addEventListener('change', () => applyCommanderFieldsToText(refs));
+  refs.toggle?.addEventListener('change', () => handleTwoCommandersToggle(refs));
+  state.elements.deckFormat?.addEventListener('change', () => setDeckFormat(state.elements.deckFormat.value));
 
-  // Dedicated commander copies — per-PRISM synced setting; write path per #145
-  // (flag + its own merge timestamp + prism.updatedAt, mirroring mark-toggle)
-  if (state.elements.dedicatedCommanderToggle) {
-    state.elements.dedicatedCommanderToggle.addEventListener('change', (e) => {
-      const now = new Date().toISOString();
-      state.currentPrism.useDedicatedCommanderCopies = !!e.target.checked;
-      state.currentPrism.useDedicatedCommanderCopiesUpdatedAt = now;
-      state.currentPrism.updatedAt = now;
-      savePrism(state.currentPrism);
-      renderAll();
-    });
-  }
+  // Dedicated commander copies (#145), Proxies (#547), Pool marks (#548) and the proxy mark (#549) — per-PRISM synced
+  // settings; write path: flag + its own merge timestamp + prism.updatedAt,
+  // mirroring mark-toggle. Checkbox items in the PRISM menu: the dropdown
+  // toggles `checked` itself before wa-select, and stays open so the new state shows.
+  const prismToggles = new Map([
+    [state.elements.dedicatedCommanderToggle, 'useDedicatedCommanderCopies'],
+    [state.elements.proxiesToggle, 'useProxies'],
+    [state.elements.poolMarksToggle, 'usePoolMarks'],
+    [state.elements.proxyMarksToggle, 'useProxyMarks'],
+  ]);
+  state.elements.prismOverflow?.addEventListener('wa-select', (e) => {
+    const field = e.detail.item && prismToggles.get(e.detail.item);
+    if (!field) return;
+    e.preventDefault();
+    setPrismToggle(state.currentPrism, field, !!e.detail.item.checked);
+    savePrism(state.currentPrism);
+    renderAll();
+  });
 
   // Color picker change
   if (state.elements.deckColor) {
@@ -75,9 +130,10 @@ export function setupEventListeners() {
     });
   }
 
-  // File upload (wa-file-input handles its own UI)
+  // File upload: the button opens the hidden native file input
   if (state.elements.deckFileInput) {
     state.elements.deckFileInput.addEventListener('change', handleFileUpload);
+    state.elements.btnDeckFile?.addEventListener('click', () => state.elements.deckFileInput.click());
   }
 
   // JSON import (wa-file-input handles its own UI); close the dialog once a file is chosen
@@ -88,7 +144,16 @@ export function setupEventListeners() {
     });
   }
 
-  // Import backup dialog (opened from the ... overflow menu)
+  const { importReplaceDialog } = state.elements;
+  importReplaceDialog?.querySelector('#btn-cancel-import-replace').addEventListener('click', () => importReplaceDialog.removeAttribute('open'));
+  importReplaceDialog?.querySelector('#btn-import-as-new').addEventListener('click', () => answerImportReplace(false));
+  importReplaceDialog?.querySelector('#btn-import-replace').addEventListener('click', () => answerImportReplace(true));
+
+  state.elements.btnComparePrisms?.addEventListener('click', () => {
+    window.location.href = 'compare-prisms.html';
+  });
+
+  // Import backup dialog (opened from the PRISM menu)
   if (state.elements.btnImportBackup) {
     state.elements.btnImportBackup.addEventListener('click', () => {
       state.elements.importDialog?.setAttribute('open', '');
@@ -100,19 +165,44 @@ export function setupEventListeners() {
     });
   }
 
-  // Moxfield import
-  if (state.elements.btnImportMoxfield) {
-    state.elements.btnImportMoxfield.addEventListener('click', handleMoxfieldImport);
-  }
-  if (state.elements.moxfieldUrl) {
-    // Also allow pressing Enter to import
-    state.elements.moxfieldUrl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        handleMoxfieldImport();
-      }
-    });
-  }
+  // CubeCobra import (#196)
+  state.elements.btnImportCube?.addEventListener('click', openCubeDialog);
+  state.elements.btnLoadCube?.addEventListener('click', handleLoadCube);
+  state.elements.cubeUrl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleLoadCube();
+    }
+  });
+  state.elements.cubeTags?.addEventListener('change', updateCubeCapacity);
+  // The button is re-rendered with each loaded cube, so delegate
+  state.elements.cubeTags?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cube-tags-check]');
+    if (btn) setAllCubeTags(btn.dataset.cubeTagsCheck === 'true');
+  });
+  state.elements.btnCreateCube?.addEventListener('click', handleCreateCubePrism);
+  state.elements.btnCancelCube?.addEventListener('click', () => {
+    state.elements.cubeDialog?.removeAttribute('open');
+  });
+
+  // Deck URL import (Moxfield / Archidekt / DeckCheck / Commander Template)
+  state.elements.btnImportDeckUrl?.addEventListener('click', () => handleDeckUrlImport());
+  state.elements.btnRefreshSource?.addEventListener('click', () => {
+    const deck = state.currentPrism.decks.find((d) => d.id === state.deckToEdit);
+    if (deck?.sourceUrl) handleDeckUrlImport(deck.sourceUrl, state.elements.btnRefreshSource);
+  });
+  // Enter imports instead of submitting the form
+  state.elements.deckUrl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleDeckUrlImport();
+    }
+  });
+
+  state.elements.markingPrereqDismiss?.addEventListener('click', () => {
+    dismissMarkingPrereq(state.currentPrism.id);
+    syncMarkingPrereq();
+  });
 
   // SCRY-Mode launch
   if (state.elements.btnScry) {
@@ -133,13 +223,37 @@ export function setupEventListeners() {
   if (state.elements.resultsSearch) {
     state.elements.resultsSearch.addEventListener('input', debounce(renderResults, 150));
   }
-  if (state.elements.showAllSlots) {
-    state.elements.showAllSlots.addEventListener('change', renderResults);
-  }
-  if (state.elements.undoneFilter) {
-    state.elements.undoneFilter.addEventListener('change', () => {
-      updatePreferences({ undoneOnly: state.elements.undoneFilter.checked });
+  // Filters: every entry is a wa-dropdown-item, so mouse and keyboard both
+  // land here. Checkbox items toggle `checked` before wa-select;
+  // preventDefault keeps the menu open so the new state shows.
+  if (state.elements.deckFilterDropdown) {
+    state.elements.deckFilterDropdown.addEventListener('wa-select', (e) => {
+      const item = e.detail?.item;
+      if (!item) return;
+      e.preventDefault();
+      if (item === state.elements.undoneFilter) {
+        updatePreferences({ undoneOnly: !!item.checked });
+      } else if (item.id === 'filters-clear') {
+        state.selectedDeckIds.clear();
+        state.selectedTypes.clear();
+        if (state.elements.proxiesFilter) state.elements.proxiesFilter.checked = false;
+      } else if (item.dataset.mainType) {
+        if (item.checked) state.selectedTypes.add(item.dataset.mainType);
+        else state.selectedTypes.delete(item.dataset.mainType);
+      } else if (item.dataset.deckId) {
+        if (item.checked) state.selectedDeckIds.add(item.dataset.deckId);
+        else state.selectedDeckIds.delete(item.dataset.deckId);
+      }
       renderResults();
+    });
+  }
+
+  // Phone sort menu (#538): checkbox items show the current column; the
+  // choice itself is the sort, so keep the menu's own toggle out of it.
+  if (state.elements.resultsSortMenu) {
+    state.elements.resultsSortMenu.addEventListener('wa-select', (e) => {
+      const column = e.detail?.item?.dataset.sort;
+      if (column) chooseSort(column);
     });
   }
 
@@ -151,6 +265,8 @@ export function setupEventListeners() {
   }
 
   // Export buttons — each logs an 'export' funnel event (GA + app_logs)
+  const exportDropdown = document.getElementById('export-dropdown');
+  if (exportDropdown) clickItemsOnKeyboardSelect(exportDropdown);
   if (state.elements.btnExportCSV) {
     state.elements.btnExportCSV.addEventListener('click', () => {
       downloadCSV(state.currentPrism);
@@ -228,34 +344,6 @@ export function setupEventListeners() {
     state.elements.btnConfirmClearAllRemoved.addEventListener('click', handleClearAllRemoved);
   }
 
-  // Edit dialog
-  if (state.elements.btnCancelEdit) {
-    state.elements.btnCancelEdit.addEventListener('click', () => {
-      state.elements.editDialog.removeAttribute('open');
-    });
-  }
-  if (state.elements.btnConfirmEdit) {
-    state.elements.btnConfirmEdit.addEventListener('click', handleEditConfirm);
-  }
-
-  // Edit dialog file upload (wa-file-input handles its own UI)
-  if (state.elements.editDeckFileInput) {
-    state.elements.editDeckFileInput.addEventListener('change', handleEditFileUpload);
-  }
-
-  // Edit dialog URL import
-  if (state.elements.btnEditImportUrl) {
-    state.elements.btnEditImportUrl.addEventListener('click', handleEditUrlImport);
-  }
-  if (state.elements.editImportUrl) {
-    state.elements.editImportUrl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        handleEditUrlImport();
-      }
-    });
-  }
-
   // Edit group dialog
   if (state.elements.btnCancelEditGroup) {
     state.elements.btnCancelEditGroup.addEventListener('click', () => {
@@ -311,7 +399,24 @@ export function setupEventListeners() {
   // Desktop: hover to show / leave to hide. Mobile (≤768px): tap a card name
   // to open, tap outside to dismiss — there is no mouseleave on touch.
   if (state.elements.resultsTbody) {
-    wireCardPreview(state.elements.resultsTbody,
-      name => (state.processedCards || []).find(c => c.name === name)?.stripes || []);
+    // A batch sub-row previews only its batch's marks, never the card's union
+    wireCardPreview(state.elements.resultsTbody, (name, cell) => {
+      // Cells carry rowImageName: a card's name, a token row's token:<oracleId> (#412)
+      const card = [...(state.processedCards || []), ...(state.tokenRows || [])].find(c => rowImageName(c) === name);
+      const batchKey = cell.dataset.batchKey || cell.closest('tr.batch-subrow')?.dataset.cardKey;
+      const row = (batchKey && card?.batches?.find(b => b.key === batchKey)) || card;
+      // A pool batch shows its Pool mark (#548); any row of a proxied card its proxy mark (#549)
+      return row ? marksWithHoles(state.currentPrism, card, row) : [];
+    });
   }
+}
+
+/** Set a per-PRISM toggle with its own merge time; the caller saves. */
+export function setPrismToggle(prism, field, value) {
+  const now = new Date().toISOString();
+  prism[field] = value;
+  prism[`${field}UpdatedAt`] = now;
+  prism.updatedAt = now;
+  // Dedicated copies off can lower a card's copies, and its capped proxy count (#549).
+  if (field === 'useDedicatedCommanderCopies') trackStaleProxyMarks(prism, now);
 }

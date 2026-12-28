@@ -1,20 +1,21 @@
 /**
  * Stripe Reorder Dialog — visual card-sleeve slot picker.
- * Opens a wa-dialog with a card outline showing 24 slots per edge.
- * Users click a slot to move the active deck there; occupied slots prompt swap confirmation.
+ * Opens a wa-dialog with a card outline showing 24 slots per edge, beside a list
+ * of slots (under it on phone, where the picture is a preview). Choosing a slot
+ * in either one selects it; Move commits. A taken slot asks to swap first.
  */
 
 import { state } from '../core/state.js';
 import { getPreferences, savePrism } from '../modules/storage.js';
-import { moveStripeToPosition, moveGroupToPosition, formatSlotLabel } from '../modules/processor.js';
+import { moveStripeToPosition, moveGroupToPosition, formatSlotLabel, processCards } from '../modules/processor.js';
 import { renderAll } from './init.js';
 import { showSuccess } from '../core/notifications.js';
-import { escapeHtml } from '../core/utils.js';
+import { escapeHtml, isCardDone } from '../core/utils.js';
 
 // Module-level state for the currently open dialog session
-let activeDeckId = null;
 let activeGroupId = null;
-let pendingTargetPosition = null;
+// The deck (or group, as a synthetic deck) being moved, plus what the picker shows.
+const picker = { entity: null, slotMap: null, side: 'a', freeOnly: true, selected: null };
 
 // ============================================================================
 // Corner config (mirrors card-preview.js — kept local to avoid circular import)
@@ -33,7 +34,7 @@ function getCornerConfig() {
 // Slot map: position → occupant info
 // ============================================================================
 
-function buildSlotMap(prism) {
+export function buildSlotMap(prism) {
   const map = new Map();
 
   // Split group Side A positions — moveable (the group owns this slot)
@@ -76,6 +77,44 @@ function buildSlotMap(prism) {
 }
 
 // ============================================================================
+// Pure helpers for the slot list (exported for tests)
+// ============================================================================
+
+const sideOf = (position) => (position <= 24 ? 'a' : 'b');
+
+/** Free slots per side. The deck's own slot is in the map, so it is not free. */
+export function freeSlotCounts(slotMap) {
+  const counts = { a: 0, b: 0 };
+  for (let p = 1; p <= 48; p++) if (!slotMap.has(p)) counts[sideOf(p)]++;
+  return counts;
+}
+
+/** Rows for one side, in slot order. The current slot always shows, disabled. */
+export function slotRows(slotMap, side, freeOnly, currentPosition) {
+  const rows = [];
+  for (let p = side === 'a' ? 1 : 25; p <= (side === 'a' ? 24 : 48); p++) {
+    const info = slotMap.get(p) || null;
+    const isCurrent = p === currentPosition;
+    if (freeOnly && info && !isCurrent) continue;
+    rows.push({ position: p, info, isCurrent });
+  }
+  return rows;
+}
+
+/**
+ * Whether any card of these decks has paint on a sleeve. Uses isCardDone, the
+ * sole done gate, plus any marked batch key (a part-done multi-batch card).
+ */
+export function decksHaveMarks(prism, deckIds) {
+  const marked = new Set(prism.markedCards || []);
+  if (marked.size === 0) return false;
+  const ids = new Set(deckIds);
+  return processCards(prism).some((c) =>
+    (c.batches || []).some((b) => b.participantIds.some((id) => ids.has(id)))
+    && (isCardDone(c, marked) || c.batches.some((b) => marked.has(b.key))));
+}
+
+// ============================================================================
 // Edge position ordering (top-to-bottom display order)
 // ============================================================================
 
@@ -113,17 +152,18 @@ function renderSlot(position, activeDeck, slotMap) {
   // wireSlotKeyboard) rather than 48 tab stops.
   const slotLabel = formatSlotLabel(position);
   slot.setAttribute('role', 'radio');
-  slot.setAttribute('aria-checked', isActive ? 'true' : 'false');
+  slot.setAttribute('aria-checked', 'false');
   slot.tabIndex = -1;
+  // The current slot cannot be chosen, so it is skipped like a disabled one.
+  if (isDisabled || isActive) slot.setAttribute('aria-disabled', 'true');
   if (isDisabled) {
-    slot.setAttribute('aria-disabled', 'true');
     slot.setAttribute('aria-label', `${slotLabel}, unavailable`);
   } else if (isActive) {
     slot.setAttribute('aria-label', `${slotLabel}, current slot of ${activeDeck.name}`);
   } else if (info) {
-    slot.setAttribute('aria-label', `${slotLabel}, taken by ${info.name}, activate to swap`);
+    slot.setAttribute('aria-label', `${slotLabel}, taken by ${info.name}`);
   } else {
-    slot.setAttribute('aria-label', `${slotLabel}, empty, activate to move here`);
+    slot.setAttribute('aria-label', `${slotLabel}, empty`);
   }
 
   const classes = ['stripe-reorder-slot'];
@@ -146,7 +186,7 @@ function renderSlot(position, activeDeck, slotMap) {
   }
 
   if (!isDisabled && !isActive) {
-    slot.addEventListener('click', () => handleSlotClick(position, activeDeck, slotMap));
+    slot.addEventListener('click', () => selectPosition(position));
   }
 
   return slot;
@@ -248,71 +288,191 @@ function wireSlotKeyboard(sleeve) {
 }
 
 // ============================================================================
-// Slot click handler
+// Selection and Move
 // ============================================================================
 
-function handleSlotClick(position, activeDeck, slotMap) {
-  const info = slotMap.get(position);
-
-  // Clicking the slot the active entity already owns — no-op, just close.
-  const clickingSelf = info && (
-    (activeGroupId && info.groupId === activeGroupId && !info.deckId) ||
-    (activeDeckId && info.deckId === activeDeckId)
-  );
-  if (clickingSelf) {
-    state.elements.stripeReorderDialog.removeAttribute('open');
-    return;
+/** Ring the chosen slot in the picture and the list, and enable Move. */
+function syncSelection() {
+  const content = document.getElementById('stripe-reorder-content');
+  for (const el of content?.querySelectorAll('[data-position]') || []) {
+    const on = Number(el.dataset.position) === picker.selected;
+    el.setAttribute('aria-checked', String(on));
+    el.classList.toggle('is-selected', on);
   }
-
-  if (!info) {
-    executeMove(activeDeck.id, position);
-    state.elements.stripeReorderDialog.removeAttribute('open');
-  } else {
-    pendingTargetPosition = position;
-    showSwapConfirmation(activeDeck, info, position);
+  const sel = picker.selected;
+  const info = sel === null ? null : picker.slotMap.get(sel);
+  const move = document.getElementById('stripe-reorder-move');
+  if (move) {
+    move.toggleAttribute('disabled', sel === null);
+    move.textContent = info ? 'Swap' : 'Move';
+  }
+  const to = document.getElementById('slot-picker-to');
+  if (to) {
+    to.querySelector('.slot-picker-key-value').textContent = sel === null ? 'Choose a slot' : formatSlotLabel(sel);
+    to.classList.toggle('is-empty', sel === null);
+    setSwatch(to.querySelector('.stripe-indicator'), info?.color);
+  }
+  const summary = document.getElementById('slot-picker-summary');
+  if (summary) {
+    const from = escapeHtml(formatSlotLabel(picker.entity.stripePosition));
+    const target = sel === null ? '' : escapeHtml(formatSlotLabel(sel));
+    summary.className = info ? 'stripe-reorder-swap-confirm wa-body-s' : 'wa-caption-m';
+    // Today's swap sentence, shown before anything moves.
+    summary.innerHTML = sel === null ? ''
+      : info ? `<strong>${target}</strong> is used by <strong>${escapeHtml(info.name)}</strong>. Swap positions?`
+        : `Moves from <strong>${from}</strong> to <strong>${target}</strong>.`;
   }
 }
 
+function setSwatch(el, color) {
+  if (!el) return;
+  el.style.backgroundColor = color || '';
+  el.classList.toggle('stripe-empty', !color);
+}
+
+function selectPosition(position) {
+  picker.selected = position;
+  if (sideOf(position) !== picker.side) {
+    picker.side = sideOf(position);
+    const sides = document.getElementById('slot-picker-side');
+    if (sides) sides.value = picker.side;
+    renderList();
+  }
+  syncSelection();
+}
+
+/** Move (or Swap, once the footer has asked) commits the chosen slot. */
+function handleMove() {
+  const position = picker.selected;
+  if (position === null) return;
+  executeMove(picker.entity.id, position);
+  state.elements.stripeReorderDialog.removeAttribute('open');
+}
+
 // ============================================================================
-// Inline swap confirmation bar
+// Slot list
 // ============================================================================
 
-function showSwapConfirmation(activeDeck, targetInfo, targetPosition) {
-  const content = document.getElementById('stripe-reorder-content');
-  if (!content) return;
+function renderRow({ position, info, isCurrent }) {
+  const row = document.createElement('div');
+  row.className = 'slot-picker-row';
+  row.dataset.position = String(position);
+  row.setAttribute('role', 'radio');
+  row.setAttribute('aria-checked', 'false');
+  row.tabIndex = -1;
+  const label = formatSlotLabel(position);
+  const detail = isCurrent ? picker.entity.name : info ? `Used by ${info.name}` : 'Free';
+  if (isCurrent) {
+    row.setAttribute('aria-disabled', 'true');
+    row.setAttribute('aria-label', `${label}, current slot of ${picker.entity.name}`);
+  } else {
+    row.setAttribute('aria-label', info
+      ? `${label}, taken by ${info.name}`
+      : `${label}, free`);
+    row.addEventListener('click', () => selectPosition(position));
+  }
+  if (isCurrent) row.classList.add('is-current');
+  row.innerHTML = `
+    <span class="stripe-indicator${info?.color ? '' : ' stripe-empty'}"${info?.color ? ` style="background-color:${escapeHtml(info.color)}"` : ''}></span>
+    <span class="slot-picker-title">${escapeHtml(label)}</span>
+    <span class="wa-caption-m slot-picker-detail">${escapeHtml(detail)}</span>
+    ${isCurrent
+    ? '<wa-tag size="s" variant="success" appearance="outlined">Current</wa-tag>'
+    : '<wa-icon class="slot-picker-check" name="circle-check" label="Chosen"></wa-icon>'}`;
+  return row;
+}
 
-  // Remove any previous confirmation
-  content.querySelector('.stripe-reorder-swap-confirm')?.remove();
+function renderList() {
+  const list = document.getElementById('slot-picker-list');
+  if (!list) return;
+  const rows = slotRows(picker.slotMap, picker.side, picker.freeOnly, picker.entity.stripePosition);
+  // A choice the filter now hides would leave a ring with no row to explain it.
+  if (picker.selected !== null && sideOf(picker.selected) === picker.side
+    && !rows.some((r) => r.position === picker.selected)) {
+    picker.selected = null;
+  }
+  list.replaceChildren(...rows.map(renderRow));
+  if (rows.every((r) => r.isCurrent)) {
+    const empty = document.createElement('p');
+    empty.className = 'wa-caption-m slot-picker-detail';
+    empty.textContent = 'No free slots on this side. Turn off Free slots only to swap with a deck.';
+    list.appendChild(empty);
+  }
+  wireListRoving(list);
+  syncSelection();
+}
 
-  const bar = document.createElement('div');
-  bar.className = 'stripe-reorder-swap-confirm';
-  bar.innerHTML = `
-    <div class="wa-cluster wa-gap-s wa-align-items-center" style="flex-wrap: wrap;">
-      <span class="wa-body-s">
-        <strong>${escapeHtml(formatSlotLabel(targetPosition))}</strong> is used by
-        <strong>${escapeHtml(targetInfo.name)}</strong>. Swap positions?
-      </span>
-      <div class="wa-cluster wa-gap-xs">
-        <wa-button size="s" variant="neutral" appearance="outlined" class="btn-swap-cancel">Cancel</wa-button>
-        <wa-button size="s" variant="brand" class="btn-swap-confirm">Swap</wa-button>
+/** Radiogroup keys for the list: one tab stop, arrows walk, Enter or Space choose. */
+function wireListRoving(list) {
+  const live = [...list.querySelectorAll('.slot-picker-row')]
+    .filter((r) => r.getAttribute('aria-disabled') !== 'true');
+  const stop = live.find((r) => r.dataset.position === String(picker.selected)) || live[0];
+  if (stop) stop.tabIndex = 0;
+  if (list.dataset.wired) return;
+  list.dataset.wired = '1';
+  list.addEventListener('keydown', (e) => {
+    const row = e.target.closest?.('.slot-picker-row');
+    if (!row) return;
+    const items = [...list.querySelectorAll('.slot-picker-row')]
+      .filter((r) => r.getAttribute('aria-disabled') !== 'true');
+    const at = items.indexOf(row);
+    let target = null;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') target = items[at + 1];
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') target = items[at - 1];
+    else if (e.key === 'Home') target = items[0];
+    else if (e.key === 'End') target = items[items.length - 1];
+    else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      row.click();
+      return;
+    } else return;
+    e.preventDefault();
+    if (!target) return;
+    for (const r of list.querySelectorAll('.slot-picker-row')) r.tabIndex = -1;
+    target.tabIndex = 0;
+    target.focus();
+  });
+}
+
+/** The side switch, Free slots only, the text keys and the list, as grid children. */
+function renderPicker() {
+  const counts = freeSlotCounts(picker.slotMap);
+  const { sideARight } = getCornerConfig();
+  // Side buttons follow the picture, left edge first.
+  const radios = [
+    `<wa-radio appearance="button" value="a">Side A · ${counts.a} free</wa-radio>`,
+    `<wa-radio appearance="button" value="b">Side B · ${counts.b} free</wa-radio>`,
+  ];
+  if (sideARight) radios.reverse();
+  const current = picker.slotMap.get(picker.entity.stripePosition);
+  const frag = document.createElement('template');
+  frag.innerHTML = `
+    <wa-radio-group id="slot-picker-side" class="slot-picker-side" aria-label="Side" size="s" orientation="horizontal" value="${picker.side}">${radios.join('')}</wa-radio-group>
+    <div class="slot-picker-aside">
+    <wa-switch id="slot-picker-free-only" class="slot-picker-free" size="s"${picker.freeOnly ? ' checked' : ''}>Free slots only</wa-switch>
+    <div class="slot-picker-keys">
+      <div class="slot-picker-key">
+        <span class="stripe-indicator slot-picker-key-now"${current?.color ? ` style="background-color:${escapeHtml(current.color)}"` : ''}></span>
+        <span class="wa-caption-m slot-picker-detail">Now</span>
+        <span class="slot-picker-key-value">${escapeHtml(formatSlotLabel(picker.entity.stripePosition))}</span>
+      </div>
+      <div class="slot-picker-key is-empty" id="slot-picker-to">
+        <span class="stripe-indicator stripe-empty slot-picker-key-to"></span>
+        <span class="wa-caption-m slot-picker-detail">Move to</span>
+        <span class="slot-picker-key-value">Choose a slot</span>
       </div>
     </div>
-  `;
-
-  bar.querySelector('.btn-swap-cancel').addEventListener('click', () => {
-    bar.remove();
-    pendingTargetPosition = null;
+    </div>
+    <div id="slot-picker-list" class="slot-picker-list" role="radiogroup" aria-label="Slots for ${escapeHtml(picker.entity.name)}"></div>`;
+  frag.content.querySelector('#slot-picker-side').addEventListener('change', (e) => {
+    picker.side = e.target.value;
+    renderList();
   });
-
-  bar.querySelector('.btn-swap-confirm').addEventListener('click', () => {
-    if (pendingTargetPosition !== null) {
-      executeMove(activeDeck.id, pendingTargetPosition);
-      state.elements.stripeReorderDialog.removeAttribute('open');
-      pendingTargetPosition = null;
-    }
+  frag.content.querySelector('#slot-picker-free-only').addEventListener('change', (e) => {
+    picker.freeOnly = e.target.checked;
+    renderList();
   });
-
-  content.appendChild(bar);
+  return frag.content;
 }
 
 // ============================================================================
@@ -388,8 +548,10 @@ function renderSleeveVisualization(activeDeck, slotMap) {
   wrapper.appendChild(sleeve);
 
   // Edge labels
-  const leftLabel = sideARight ? 'Side B (25–48)' : 'Side A (1–24)';
-  const rightLabel = sideARight ? 'Side A (1–24)' : 'Side B (25–48)';
+  const a = 'Side A<span class="stripe-reorder-edge-range"> (1–24)</span>';
+  const b = 'Side B<span class="stripe-reorder-edge-range"> (25–48)</span>';
+  const leftLabel = sideARight ? b : a;
+  const rightLabel = sideARight ? a : b;
   const labels = document.createElement('div');
   labels.className = 'stripe-reorder-edge-labels';
   labels.innerHTML = `
@@ -402,35 +564,39 @@ function renderSleeveVisualization(activeDeck, slotMap) {
 }
 
 // ============================================================================
-// Public helpers used by deck-list.js
-// ============================================================================
-
-export function isStripeVariantDeck(prism, deckId) {
-  const deck = prism.decks.find(d => d.id === deckId);
-  if (!deck?.splitGroupId) return false;
-  const group = prism.splitGroups?.find(g => g.id === deck.splitGroupId);
-  return !!(group && (group.splitStyle || 'stripes') === 'stripes');
-}
-
-export function isDotVariantChild(prism, deckId) {
-  const deck = prism.decks.find(d => d.id === deckId);
-  if (!deck?.splitGroupId) return false;
-  const group = prism.splitGroups?.find(g => g.id === deck.splitGroupId);
-  return !!(group && group.splitStyle === 'dots');
-}
-
-// ============================================================================
 // Main entry point
+//
+// openStripeReorderDialog(deckId) opens the picker for any deck by id (the Add
+// form's Change button calls it once the deck exists).
 // ============================================================================
+
+function showPicker(content, prism, entity, deckIds) {
+  const slotMap = buildSlotMap(prism);
+  const counts = freeSlotCounts(slotMap);
+  Object.assign(picker, {
+    entity, slotMap, selected: null, freeOnly: true,
+    side: counts.a > 0 || counts.b === 0 ? 'a' : 'b',
+  });
+  if (decksHaveMarks(prism, deckIds)) {
+    const note = document.createElement('p');
+    note.className = 'wa-body-s';
+    note.textContent = 'This deck has marked cards. Marks you already painted do not move with it.';
+    content.appendChild(note);
+  }
+  const layout = document.createElement('div');
+  layout.className = 'slot-picker-layout';
+  layout.appendChild(renderSleeveVisualization(entity, slotMap));
+  layout.appendChild(renderPicker());
+  content.appendChild(layout);
+  renderList();
+}
 
 export function openStripeReorderDialog(deckId) {
   const prism = state.currentPrism;
   const deck = prism.decks.find(d => d.id === deckId);
   if (!deck) return;
 
-  activeDeckId = deckId;
   activeGroupId = null;
-  pendingTargetPosition = null;
 
   const dialog = state.elements.stripeReorderDialog;
   if (!dialog) return;
@@ -440,8 +606,7 @@ export function openStripeReorderDialog(deckId) {
   if (!content) return;
   content.innerHTML = '';
 
-  const slotMap = buildSlotMap(prism);
-  content.appendChild(renderSleeveVisualization(deck, slotMap));
+  showPicker(content, prism, deck, [deck.id]);
   dialog.setAttribute('open', '');
 }
 
@@ -450,9 +615,7 @@ export function openGroupReorderDialog(groupId) {
   const group = prism.splitGroups?.find(g => g.id === groupId);
   if (!group) return;
 
-  activeDeckId = null;
   activeGroupId = groupId;
-  pendingTargetPosition = null;
 
   const dialog = state.elements.stripeReorderDialog;
   if (!dialog) return;
@@ -469,8 +632,7 @@ export function openGroupReorderDialog(groupId) {
     color: group.sideAColor,
     stripePosition: group.sideAPosition,
   };
-  const slotMap = buildSlotMap(prism);
-  content.appendChild(renderSleeveVisualization(syntheticActive, slotMap));
+  showPicker(content, prism, syntheticActive, group.childDeckIds || []);
   dialog.setAttribute('open', '');
 }
 
@@ -479,10 +641,10 @@ export function openGroupReorderDialog(groupId) {
 // ============================================================================
 
 export function setupStripeReorderDialog() {
+  document.getElementById('stripe-reorder-move')?.addEventListener('click', handleMove);
   const cancelBtn = document.getElementById('stripe-reorder-cancel');
   if (cancelBtn) {
     cancelBtn.addEventListener('click', () => {
-      pendingTargetPosition = null;
       if (state.elements.stripeReorderDialog) {
         state.elements.stripeReorderDialog.removeAttribute('open');
       }

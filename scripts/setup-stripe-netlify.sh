@@ -205,7 +205,11 @@ netlify_add() {
   fi
   step "Scopes: All scopes. If that's greyed out, Specific scopes → tick Functions and Runtime."
   step "Values: ${BOLD}Different value for each deploy context${RESET} → paste into ${BOLD}Production${RESET} only."
-  note "Leave Deploy Previews / Branch deploys empty: previews must never hold live keys."
+  if [[ "$secret" == "secret" ]]; then
+    note "Leave every other context empty: a preview runs the code of whoever opened the pull request."
+  else
+    note "Not a secret, so the other contexts may match Production."
+  fi
   step "Create variable (or Save)."
   pause "Press Enter once ${key} is saved in Netlify."
 }

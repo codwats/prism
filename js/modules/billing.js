@@ -7,10 +7,11 @@
  * isPaymentEnforced() are reads for UI that follows entitlement or the flag.
  */
 
-import { getSupabase, SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-client.js';
+import { getSupabase, postSignedIn, SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-client.js';
 
 let enforcementCache = null;
 let entitlementCache = null;
+let entitlementClears = 0;
 
 /**
  * Whether the app should enforce payment at all. Reads the app_config
@@ -88,28 +89,63 @@ export async function getSubscription() {
  */
 export async function isEntitled() {
   if (entitlementCache !== null) return entitlementCache;
+  const asked = entitlementClears;
   try {
     const client = getSupabase();
     if (!client) return true;
     const { data, error } = await client.rpc('is_entitled');
-    if (error) return true;
+    // Cleared while this was in flight: the answer may be another account's, so ask again.
+    if (asked !== entitlementClears) return isEntitled();
+    // An overlapping check may have a real answer.
+    if (error) return entitlementCache ?? true;
     // `!== false` and not `=== true`: an RPC that resolves with null/undefined
     // and no error is an absent answer, not a "no". Reading it as a "no" would
     // fail closed — and now that a "no" pauses cloud writes (#212), closed
     // means a silent write freeze for an entitled member.
     entitlementCache = data !== false;
   } catch {
-    return true;
+    return entitlementCache ?? true;
   }
   return entitlementCache;
 }
+
+/** The server's own yes or no, or null while there is none. isEntitled() also says yes when a check fails. */
+export const knownEntitlement = () => entitlementCache;
 
 /**
  * Entitlement is per-user, so a sign-in or sign-out inside one page would
  * otherwise serve the previous user's answer. Called from notifyAuthChange().
  */
 export function clearEntitlementCache() {
+  entitlementClears++;
   entitlementCache = null;
+}
+
+/** A printed 1-year code (#574) has 12 characters after PRISM; a lifetime code has 8. */
+export const isYearCode = code => code.toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^PRISM/, '').length === 12;
+
+/**
+ * Redeem a lifetime or 1-year code on the signed-in account. Resolves to the
+ * RPC's status: 'claimed', 'yours', 'already_founder', 'used', 'invalid' or
+ * 'rate_limited', and for a 1-year code also 'cancelled', 'already_member' or
+ * 'already_running'. Throws when the RPC can't be reached.
+ */
+export async function redeemCode(code) {
+  const { data, error } = await getSupabase().rpc(isYearCode(code) ? 'redeem_year_code' : 'redeem_backer_code', { p_code: code });
+  if (error) throw error;
+  // 'yours' too: it follows a 'claimed' whose answer was lost.
+  if (data === 'claimed' || data === 'yours') clearEntitlementCache();
+  return data;
+}
+
+/** When the signed-in account's 1-year code ends, or null: none running, or a Founder. */
+export async function getYearMembershipEnd() {
+  try {
+    const { data } = await getSupabase().rpc('year_membership_ends_at');
+    return data || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -131,31 +167,10 @@ export async function startCheckout(period = 'month') {
 // Both Stripe entry points are the same request: POST with the access token,
 // get back a hosted URL, navigate there.
 async function redirectToStripe(endpoint, failureMessage, options = {}) {
-  const client = getSupabase();
-  const { data: { session } = {} } = await client?.auth.getSession() || { data: {} };
-  if (!session) {
-    throw new Error('Please sign in first.');
-  }
-
-  let response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${session.access_token}`
-      },
-      body: JSON.stringify({ returnUrl: '/profile.html', ...options }),
-      // Without this the button can sit in its loading state indefinitely if
-      // the request never settles.
-      signal: AbortSignal.timeout(15000)
-    });
-  } catch {
-    throw new Error(failureMessage);
-  }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.url) {
-    throw new Error(data.error || failureMessage);
+  const response = await postSignedIn(endpoint, { returnUrl: '/profile.html', ...options }, 15000);
+  const data = await response?.json().catch(() => null);
+  if (!response?.ok || !data?.url) {
+    throw new Error(data?.error || failureMessage);
   }
   window.location.href = data.url;
 }

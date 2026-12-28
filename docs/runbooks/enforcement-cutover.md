@@ -33,7 +33,7 @@ everyone while `payment_enforcement` is false. Both the RLS policies and
 
 INSERT on `prisms` and INSERT on `decks`. Nothing else.
 
-- **Not `deck_cards`.** `replace_deck_cards` (`supabase-schema.sql:181`)
+- **Not `deck_cards`.** `replace_deck_cards` (`supabase-schema.sql:194`)
   implements a decklist edit as DELETE + INSERT, so gating INSERT there would
   block editing a deck you already have.
 - **Not UPDATE, SELECT or DELETE**, on any table. Existing data stays readable,
@@ -58,7 +58,7 @@ path. Steps 1–3 are not re-run in November: the changeover is the `index.html`
 campaign block alone, and signups stay open through the campaign and after it.
 Where steps 4–5 below say signups are still shut, that no longer holds.
 
-### Schedule (updated 2026-09-25)
+### Schedule (updated 2026-10-16)
 
 **Enforcement was flipped on 2026-09-25, ahead of the campaign**
 ([#268](https://github.com/codwats/prism/issues/268)). It no longer waits for
@@ -81,35 +81,31 @@ impulse buying, and buys prep time; it accepts up front that backers will not
 receive the kit before Christmas. Fulfilment moves with the campaign, from
 shortly after a November wrap to a **January** target.
 
-The month is settled; the dates are not. The team has not met on this yet, and
-the reasoning above is Jay's rather than a team decision. Treat every entry
-below as a placeholder until that conversation happens.
+**Dates confirmed 2026-10-16:** funding launches Monday **2026-11-02** and runs
+**21 days**, closing Monday **2026-11-23**.
 
 - **Pending, expected 2026-09-18:** the bank's letter to Stripe, and Stripe's
   confirmation back. No launch date is real before this lands.
-- **November, date not set:** Kickstarter pre-launch page opens.
-- **The Sunday evening before it:** deploy the site changeover (signups stay
-  open), so the destination can be verified before Monday's public traffic.
-- **Roughly a week after pre-launch:** funding launch. No site deploy: the
-  campaign block reads correctly in both phases and the pre-launch URL becomes
-  the live one. See below.
-- **Late November, date not set:** campaign close. Then the backer survey and the
-  allowlist load. Signups are already open (step 6, done 2026-10-15). The flip is done (2026-09-25).
+- **2026-10-15, done:** the Kickstarter pre-launch page is live and the campaign
+  block's CTA points at it (#362). That was the site changeover.
+- **2026-11-02 (Monday):** funding launch. No site deploy: the campaign block
+  reads correctly in both phases and the pre-launch URL becomes the live one.
+  See below.
+- **2026-11-23 (Monday):** campaign close, after 21 days. One deploy that day:
+  delete the campaign block (step 4) and land the Membership section
+  ([#365](https://github.com/codwats/prism/pull/365), step 7) together, so the
+  landing page never asks for both a pledge and a Membership. Then the backer
+  survey and the allowlist load. Signups are already open (step 6, done
+  2026-10-15). The flip is done (2026-09-25).
 - **January:** fulfilment target.
 
-Fill in the exact dates once the team has met. An approximate month in this
-file is fine; a stale exact date is not.
+If a date moves, update it here the same day: a stale exact date is worse than
+an approximate month.
 
-[Draft PR #236](https://github.com/codwats/prism/pull/236) already prepares
-#222 and #206. It no longer waits on the Kickstarter URL: the CTA ships
-`disabled`, labelled "Coming soon", so the block can go up before the
-pre-launch page exists. Enable it by deleting `disabled`, adding
-`href="<pre-launch URL>" target="_blank" rel="noopener"`, and changing the
-label back to "See it on Kickstarter" — that is the pre-launch URL, not the
-live campaign one. Verify
-the destination works on the Sunday evening, before Monday's public pre-launch.
-Complete the anonymous build/import/mark/export walkthrough on the deploy
-preview. The kit photo can follow later.
+The campaign block's CTA now links to the pre-launch URL (#362), which is also
+the live campaign URL. The anonymous build/import/mark/export walkthrough
+passed on production on 2026-10-18, including URL import and export. The kit
+photo can follow later.
 
 **There is no copy swap at funding launch.** #221 wrote the block for a live
 campaign, and the schedule since put pre-launch a week ahead of funding. Rather
@@ -153,13 +149,9 @@ Payment enforcement is already on (2026-09-25); the changeover does not touch it
    - **The campaign block** on `index.html`, below How It Works and above the
      features grid, carrying #221's paragraph under a phase-agnostic heading and
      CTA, its opening verb changed so the block reads correctly before the
-     campaign page exists. Its button ships `disabled` and labelled "Coming soon"
-     until the pre-launch URL exists, so the block can deploy ahead of the
-     campaign page; see the `TODO(#222)` at the block for the change that turns
-     it into a link. Disabled rather than a placeholder href: a dead link that
-     looks live is worse than a button that says it is not ready, and the label
-     carries the status because a tooltip on a disabled button is hover-only.
-     The block ships text-only: #221 specifies a flank with a kit-contents photo, and if that
+     campaign page exists. Its button
+     shipped `disabled` and labelled "Coming soon" until the pre-launch URL
+     existed, and now links to it (#362). The block ships text-only: #221 specifies a flank with a kit-contents photo, and if that
      photo lands it is a follow-up, not a blocker.
    - **Two gallery notices** in `js/gallery.js` — the download gate on the
      artwork detail view and the upload gate on `?view=upload`. Both previously
@@ -179,13 +171,27 @@ Payment enforcement is already on (2026-09-25); the changeover does not touch it
 
 **At campaign close:**
 
-4. **Delete the campaign block** from `index.html`, and nothing else yet. Its
+4. **Delete the campaign block** from `index.html` and the Kickstarter paragraph and button
+   from `tools.html` (`grep -rn 'CAMPAIGN WINDOW' *.html` finds both), and
+   nothing else yet. Its
    copy asks a visitor to back a live campaign and goes stale the moment funding
    ends, and signups do not reopen the same day. The revert
    is a deletion, not new copy: the page returns to its prior state. Until
    signups reopen (#206), backers reach their Membership
    through the backer survey
    ([#204](https://github.com/codwats/prism/issues/204)), never through the site.
+
+   **Same session, outside the markers:**
+   - **Swap the Discord invite.** `discord.gg/4NUUKGvY7` was made 2026-11-02
+     with a 30-day expiry as an anti-spam measure, so it dies around
+     2026-12-02. Make a permanent invite and replace it everywhere:
+     `grep -rn "discord.gg/" links.html js/layout.js` (the links.html social
+     row, and the footer icon plus "Tell us on Discord" link in layout.js).
+   - **Live-campaign copy with no marker:** `links.html` (Kickstarter section,
+     video, share-card descriptions), `rukarumel64.html` (Spirit Guide
+     section), the `guide.html` "Use the Spirit Guide" callout and the
+     `tools.html` Spirit Guide video all say the campaign is live.
+     `grep -rln "kickstarter" *.html` finds them.
 5. **Collect and load the backer allowlist**
    ([#240](https://github.com/codwats/prism/issues/240)). The Pledge Manager
    survey must carry the PRISM account email as its own field (#204), labelled
@@ -227,8 +233,11 @@ Payment enforcement is already on (2026-09-25); the changeover does not touch it
      since signup is the path again.
 
 7. **Land the membership section** on `index.html`
-   ([#215](https://github.com/codwats/prism/issues/215)) and the membership
-   drawer ([#216](https://github.com/codwats/prism/issues/216)).
+   ([#215](https://github.com/codwats/prism/issues/215), draft PR
+   [#365](https://github.com/codwats/prism/pull/365)) at campaign close, in the
+   same deploy as step 4. Signups reopening early did not move this step: it
+   waits for the campaign block to come out. The membership drawer
+   ([#216](https://github.com/codwats/prism/issues/216)) shipped in #249.
 
 The closed-signup window and the campaign-copy window share a start and do not
 share an end: the copy comes out at campaign close, the signup lock when signups reopen.
@@ -245,8 +254,8 @@ load retries. Deploying the schema first avoids those errors during rollout.
 
 The RPC uses the account's confirmed email from `auth.users`, never an email
 supplied by the browser. An entry grants an ordinary `founders` row once;
-`is_entitled()` is unchanged. Already-stamped Founders can consume their entry
-without changing their Membership. A consumed entry stays consumed even if its
+`is_entitled()` is unchanged. Already-stamped Founders leave their entry (and
+its seat 1 claim code) unused, so the backer can gift that seat. A consumed entry stays consumed even if its
 claimant later deletes their account.
 
 After campaign close, take the PRISM-email column from
@@ -292,6 +301,122 @@ SELECT has_function_privilege('authenticated', 'public.claim_backer_membership()
        (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.backer_allowlist'::regclass) AS rls_enabled,
        (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'backer_allowlist') AS policies;
 ```
+
+### Backer claim codes
+
+The survey shipped without the PRISM email field, so the email match only
+works for a backer who signs up with their Kickstarter email. Every backer
+also gets a claim code (`PRISM-XXXX-XXXX`), mailed to their Kickstarter email
+and redeemed on profile.html by any signed-in account: a different email, or
+someone the backer gifts it to. A tier with several lifetime Memberships (a
+playgroup bundle) gets one code per seat. Seat 1 is the backer's own and is
+tied to their email: the email match and the seat 1 code use each other up, so
+it grants once either way. Apply the **Backer claim codes** migration first.
+
+1. Make a secret once with `openssl rand -hex 32` and keep it in the password
+   manager. Codes are derived from it and the backer number, so the same
+   secret always gives the same codes.
+2. Download the backer report CSV from Kickstarter. Run, with an output folder
+   **outside the repo** (both files hold backer emails):
+
+   ```sh
+   BACKER_CODE_SECRET=... node scripts/backer-codes.mjs ~/Downloads/backers.csv ~/prism-codes
+   ```
+
+   It prints the backer count per reward title and seat count. If a tier
+   carries no Membership, run again with one `--tier "Reward title"` per tier
+   that does. For a tier with more than one lifetime Membership, add
+   `--seats "Reward title=4"`. For one-off counts, add a `Seats` column to the
+   CSV; it wins over `--seats` for its row. These rows are skipped and listed:
+   any `Pledge Total Refunded` above 0 (even a partial refund), a `Pledged
+   Status` other than `collected` (dropped or errored), and a `Pledge Manager
+   Backer Only` row unless `Pledge Manager Total` is above 0 and `Pledge
+   Manager Total Refunded` is 0. Read the skipped list before loading.
+3. Paste `claim-codes.sql` into the SQL editor and run it. Re-running is safe,
+   and raising a backer's seats later adds only the new codes (lowering them
+   does not remove any). If a backer's email changed in the report, an
+   unclaimed seat 1 moves to the new email and the old allowlist entry is
+   deleted, so the seat still grants once. The load also deletes any unclaimed
+   allowlist email that is no one's seat 1. Check that `codes` matches the
+   script's count.
+4. Email the codes with the Resend CLI (`resend login` first):
+
+   ```sh
+   node scripts/send-backer-codes.mjs ~/prism-codes/claim-codes.csv                  # check the CSV, write previews
+   node scripts/send-backer-codes.mjs ~/prism-codes/claim-codes.csv --test you@example.com
+   node scripts/send-backer-codes.mjs ~/prism-codes/claim-codes.csv --send --limit 100
+   ```
+
+   Run `--send` again to carry on. Keep `sent.log` beside the CSV: it lists
+   the backers already emailed, and without it they are emailed again. Check
+   bounces in Resend, and message those backers through Kickstarter. Each code
+   links as `https://prismmtg.com/profile.html#claim=PRISM-XXXX-XXXX`: the page
+   fills the code in, and a hash never reaches a server or analytics.
+
+Redeeming is rate limited to 10 wrong codes an hour per account. A Founder who
+enters a code gets "already a Founder" and the code stays unused, so it can
+still be gifted.
+
+**Email changes** need nothing extra: Membership is the `founders` row, keyed
+by user id. Profile's Change email sends a confirmation link first. Keep
+**Secure email change** on in Supabase Auth settings, so the old address
+confirms too.
+
+**Support: moving a Membership by hand.** For a backer who lost their email,
+or whose code someone else redeemed: verify them with something only the
+backer has (backer number plus pledge amount and date from the Kickstarter
+report), then in the SQL editor:
+
+```sql
+-- Find the backer's seats, and who holds each.
+SELECT c.seat, c.email, c.claimed_at, u.email AS claimed_by_email, c.claimed_by
+FROM public.backer_codes c LEFT JOIN auth.users u ON u.id = c.claimed_by
+WHERE c.backer_number = 0000 ORDER BY c.seat;
+
+-- Move one seat to the verified account. For seat 1, move the allowlist row
+-- too. Only drop the old founders row when it came from this seat (not an
+-- account from before the flip, and not another seat it also holds).
+BEGIN;
+  UPDATE public.backer_codes SET claimed_by = '<new user id>', claimed_at = now()
+  WHERE backer_number = 0000 AND seat = 1;
+  UPDATE public.backer_allowlist SET claimed_by = '<new user id>', claimed_at = now()
+  WHERE email = (SELECT email FROM public.backer_codes WHERE backer_number = 0000 AND seat = 1);
+  INSERT INTO public.founders (user_id) VALUES ('<new user id>') ON CONFLICT DO NOTHING;
+  DELETE FROM public.founders WHERE user_id = '<old user id>';
+COMMIT;
+```
+
+### Printed 1-year codes
+
+Cards in extra Spirit Guides and store kits carry a code for one year of
+Membership (#574): `PRISM-XXXX-XXXX-XXXX`, redeemed at `prismmtg.com/redeem`.
+First apply the **Founders and the entitlement predicate** migration again (it
+holds the `year_codes` table and the one `is_entitled()`), then **Printed 1-year
+Membership codes**.
+
+1. Pick a batch name per print run (`kit-2027-01`). Run, with an output folder
+   **outside the repo** and the same secret as the claim codes:
+
+   ```sh
+   BACKER_CODE_SECRET=... node scripts/year-codes.mjs kit-2027-01 500 ~/prism-codes
+   ```
+
+2. Paste `year-codes-kit-2027-01.sql` into the SQL editor and run it. Check
+   that `codes` matches the count. Re-running is safe, and a higher count only
+   adds codes.
+3. Redeem one code of the batch on the live site before the CSV goes to the
+   printer, and leave that code off the cards.
+
+Unused codes never expire. To cancel a batch's unused codes (lost or stolen
+stock), run this; redeemed ones keep their year, and the table refuses to
+cancel them:
+
+```sql
+UPDATE public.year_codes SET cancelled_at = now()
+WHERE batch = 'kit-2027-01' AND redeemed_at IS NULL AND cancelled_at IS NULL;
+```
+
+To end one redeemed year by hand, set its `ends_at` to `now()`.
 
 ## Before the flip — any order
 
@@ -509,10 +634,19 @@ badge or copy addressed to Founders is addressed to both.
 ## Stripe environment (#253)
 
 Production's Stripe keys are the **business account's live keys**, set in
-Netlify's Production deploy context only. Deploy previews carry none, so a
-preview can never start a live checkout. Run `scripts/setup-stripe-netlify.sh`
-to set or rotate them. It opens each dashboard page, says what to copy, and
-probes the webhook at the end.
+Netlify's Production deploy context. Every variable marked secret is set for
+**Production only**. A preview runs the code of whoever opened the pull request,
+and the repo is public, so a preview holding `SUPABASE_SERVICE_ROLE_KEY` could
+hand over the whole database. Checkout, account deletion and gallery and
+commission emails therefore don't work on previews; test them locally. Keep
+**Untrusted deploys policy** (Project configuration → Developer settings →
+Continuous deployment) on **Require approval**, and read an outside pull
+request's code before approving its preview.
+
+If a deploy ever does run with a sandbox Stripe key against the live database,
+checkout and account deletion never treat a customer that key can't find as
+stale. Run `scripts/setup-stripe-netlify.sh` to set or rotate the variables. It
+opens each dashboard page, says what to copy, and probes the webhook at the end.
 
 | Variable | Source | Secret |
 | --- | --- | --- |

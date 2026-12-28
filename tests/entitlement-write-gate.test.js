@@ -57,6 +57,7 @@ const fakeClient = {
   },
   auth: {
     getSession: async () => ({ data: { session: { user: { id: 'u1' } } } }),
+    getUser: async () => ({ data: { user: { id: 'u1' } }, error: null }), // an empty cloud is confirmed (#563)
     onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } })
   }
 };

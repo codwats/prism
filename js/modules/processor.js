@@ -3,7 +3,7 @@
  * Handles card deduplication and stripe assignment across multiple decks
  */
 
-import { normalizeCardName } from "./parser.js";
+import { normalizeCardName, markingCards } from "./parser.js";
 
 /**
  * Default color palette - paint pen colors
@@ -103,6 +103,7 @@ export function createDeck({
 	createdAt,
 	updatedAt,
 	cardsUpdatedAt,
+	sourceUrl,
 }) {
 	const now = new Date().toISOString();
 	return {
@@ -116,6 +117,7 @@ export function createDeck({
 		createdAt: createdAt || now,
 		updatedAt: updatedAt || now,
 		cardsUpdatedAt: cardsUpdatedAt || createdAt || now,
+		...(sourceUrl ? { sourceUrl } : {}),
 	};
 }
 
@@ -128,6 +130,11 @@ export function createDeck({
  */
 export function commanderNames(deck) {
 	return (deck.cards || []).filter(c => c.isCommander).map(c => c.name).sort();
+}
+
+// A deck with no commander is Constructed (#29): not stored, no bracket.
+export function isConstructedDeck(deck) {
+	return !(deck.cards || []).some(c => c.isCommander);
 }
 
 /**
@@ -171,6 +178,13 @@ export function createPrism(name = "") {
 		markedCardsUpdatedAt: now,
 		useDedicatedCommanderCopies: false, // Synced per-PRISM setting (#145)
 		useDedicatedCommanderCopiesUpdatedAt: now,
+		useProxies: false, // Synced per-PRISM setting (#547)
+		useProxiesUpdatedAt: now,
+		usePoolMarks: false, // Synced per-PRISM setting (#548)
+		usePoolMarksUpdatedAt: now,
+		useProxyMarks: false, // Synced per-PRISM setting, nested under Proxies (#549)
+		useProxyMarksUpdatedAt: now,
+		nameUpdatedAt: now, // name merges on its own timestamp (#506)
 		removedCards: [], // Track cards removed from decks that need marks removed
 		createdAt: now,
 		updatedAt: now,
@@ -190,16 +204,23 @@ export function createPrism(name = "") {
  * Emits the same stripe entry shapes as processCards, including 'membership'
  * anchors so deck-filtering keeps working on batch rows.
  * @param {Array} decks - prism.decks
- * @param {Array} splitGroups - prism.splitGroups
+ * @param {Map} groupMap - split group id -> group
  * @param {Set} participantIds - deck ids participating in this batch
  * @param {Map} quantities - deckId -> quantity for this card
  * @returns {Array} stripes, Side A first then by position
  */
-function marksForParticipants(decks, splitGroups, participantIds, quantities) {
+// A deck's split group, only if that group exists and lists it; any other
+// deck (including one with an orphaned splitGroupId, #420) is standalone.
+function groupOf(deck, groupMap) {
+	const group = deck.splitGroupId ? groupMap.get(deck.splitGroupId) : null;
+	return group?.childDeckIds.includes(deck.id) ? group : null;
+}
+
+function marksForParticipants(decks, groupMap, participantIds, quantities) {
 	const stripes = [];
 
 	for (const deck of decks) {
-		if (!deck.splitGroupId && participantIds.has(deck.id)) {
+		if (!groupOf(deck, groupMap) && participantIds.has(deck.id)) {
 			stripes.push({
 				position: deck.stripePosition,
 				color: deck.color,
@@ -213,10 +234,10 @@ function marksForParticipants(decks, splitGroups, participantIds, quantities) {
 		}
 	}
 
-	for (const group of splitGroups) {
+	for (const group of groupMap.values()) {
 		const variantDecks = group.childDeckIds
 			.map((id) => decks.find((d) => d.id === id))
-			.filter(Boolean);
+			.filter((d) => d && groupOf(d, groupMap) === group);
 		const inBatch = variantDecks.filter((d) => participantIds.has(d.id));
 		if (inBatch.length === 0) continue;
 
@@ -278,9 +299,9 @@ export function processCards(prism) {
 	const cardMap = new Map();
 
 	for (const deck of decks) {
-		const group = deck.splitGroupId ? groupMap.get(deck.splitGroupId) : null;
+		const group = groupOf(deck, groupMap);
 
-		for (const card of deck.cards) {
+		for (const card of markingCards(deck.cards)) {
 			const normalizedName = normalizeCardName(card.name);
 
 			if (!cardMap.has(normalizedName)) {
@@ -348,7 +369,7 @@ export function processCards(prism) {
 	for (const group of splitGroups) {
 		const variantDecks = group.childDeckIds
 			.map(id => decks.find(d => d.id === id))
-			.filter(Boolean);
+			.filter(d => d && groupOf(d, groupMap) === group);
 		const isDotStyle = (group.splitStyle || 'stripes') === 'dots';
 
 		for (const [, cardData] of cardMap) {
@@ -455,16 +476,41 @@ export function processCards(prism) {
 		const batches = [];
 		const logicalIdOf = (deckId) => {
 			const deck = decks.find((d) => d.id === deckId);
-			return (deck?.splitGroupId && groupMap.has(deck.splitGroupId)) ? deck.splitGroupId : deckId;
+			return (deck && groupOf(deck, groupMap)) ? deck.splitGroupId : deckId;
+		};
+		// One batch per distinct quantity tier of `tierParts`, stamped with
+		// `flags`. With equal quantities this is one batch at that quantity.
+		const pushTiers = (tierParts, flags = {}) => {
+			const tiers = [...new Set(tierParts.map((p) => p.qty))].sort((a, b) => a - b);
+			let prevTier = 0;
+			for (const tier of tiers) {
+				const participantIds = tierParts
+					.filter((p) => p.qty >= tier)
+					.map((p) => p.deckId)
+					.sort();
+				const logical = new Set(participantIds.map(logicalIdOf));
+				const copyCount = tier - prevTier;
+				batches.push({
+					copyCount,
+					participantIds,
+					key: `${cardData.name}|#b|${participantIds.join(",")}|${copyCount}`,
+					logicalDeckCount: logical.size,
+					isPool: logical.size > 1,
+					...flags,
+					stripes: marksForParticipants(decks, groupMap, new Set(participantIds), cardData.quantities),
+				});
+				prevTier = tier;
+			}
 		};
 
 		// Dedicated commander copies (#150): one rule per (commander card,
-		// logical deck) — emit a dedicated batch at the logical deck's full
-		// quantity carrying its normal marks, and REMOVE that logical deck from
-		// the remaining threshold derivation (replace, not add on top: a
+		// logical deck) — emit that logical deck's quantity tiers as dedicated
+		// batches carrying their normal marks (#424), and REMOVE that logical
+		// deck from the shared derivation (replace, not add on top: a
 		// commander with no other home still costs exactly one copy). A group
-		// dedicates when the card is flagged in at least one child variant, and
-		// emits ONE batch for the whole group, never one per variant.
+		// dedicates when the card is flagged in at least one child variant, as
+		// a whole group, never per variant. Its tiers span one logical deck, so
+		// they are core by construction.
 		if (prism.useDedicatedCommanderCopies && cardData.commanderDeckIds.size > 0) {
 			const byLogical = new Map(); // logicalId -> parts[]
 			for (const p of parts) {
@@ -474,26 +520,15 @@ export function processCards(prism) {
 			}
 			const dedicatedDeckIds = new Set();
 			for (const [, logicalParts] of byLogical) {
-				const flagged = logicalParts.some((p) => cardData.commanderDeckIds.has(p.deckId));
-				if (!flagged) continue;
-				const participantIds = logicalParts.map((p) => p.deckId).sort();
-				const copyCount = Math.max(...logicalParts.map((p) => p.qty));
-				batches.push({
-					copyCount,
-					participantIds,
-					key: `${cardData.name}|#b|${participantIds.join(",")}|${copyCount}`,
-					logicalDeckCount: 1, // dedicated batches are core by construction
-					isPool: false,
-					isDedicated: true,
-					stripes: marksForParticipants(decks, splitGroups, new Set(participantIds), cardData.quantities),
-				});
+				if (!logicalParts.some((p) => cardData.commanderDeckIds.has(p.deckId))) continue;
+				pushTiers(logicalParts, { isDedicated: true });
 				logicalParts.forEach((p) => dedicatedDeckIds.add(p.deckId));
 			}
 			parts = parts.filter((p) => !dedicatedDeckIds.has(p.deckId));
 		}
 
-		// Separate sleeves (#309): rows sharing a sleeve id are one batch at
-		// their highest quantity, and leave the threshold derivation — the same
+		// Separate sleeves (#309): rows sharing a sleeve id get their own
+		// quantity tiers (#424) and leave the shared derivation — the same
 		// replace-not-add rule as dedication, which runs first and wins.
 		const sleeves = new Map(); // sleeve id -> parts[]
 		for (const p of parts) {
@@ -502,44 +537,14 @@ export function processCards(prism) {
 			if (!sleeves.has(id)) sleeves.set(id, []);
 			sleeves.get(id).push(p);
 		}
-		for (const [, sleeveParts] of sleeves) {
-			const participantIds = sleeveParts.map((p) => p.deckId).sort();
-			const copyCount = Math.max(...sleeveParts.map((p) => p.qty));
-			const logical = new Set(participantIds.map(logicalIdOf));
-			batches.push({
-				copyCount,
-				participantIds,
-				key: `${cardData.name}|#b|${participantIds.join(",")}|${copyCount}`,
-				logicalDeckCount: logical.size,
-				isPool: logical.size > 1,
-				isSeparateSleeve: true,
-				stripes: marksForParticipants(decks, splitGroups, new Set(participantIds), cardData.quantities),
-			});
-		}
+		for (const [, sleeveParts] of sleeves) pushTiers(sleeveParts, { isSeparateSleeve: true });
 		parts = parts.filter((p) => !sleeves.has(cardData.sleeveOf.get(p.deckId)));
 
-		const tiers = [...new Set(parts.map((p) => p.qty))].sort((a, b) => a - b);
-		let prevTier = 0;
-		for (const tier of tiers) {
-			const participantIds = parts
-				.filter((p) => p.qty >= tier)
-				.map((p) => p.deckId)
-				.sort();
-			const logical = new Set(participantIds.map(logicalIdOf));
-			const copyCount = tier - prevTier;
-			batches.push({
-				copyCount,
-				participantIds,
-				key: `${cardData.name}|#b|${participantIds.join(",")}|${copyCount}`,
-				logicalDeckCount: logical.size,
-				isPool: logical.size > 1,
-				stripes: marksForParticipants(decks, splitGroups, new Set(participantIds), cardData.quantities),
-			});
-			prevTier = tier;
-		}
+		pushTiers(parts);
 
 		// Physical total (#146 as amended by #150): the sum of batch quantities —
-		// dedicated batches plus the maximum across the remaining participants.
+		// dedicated and Separate sleeve tiers plus the maximum across the
+		// remaining participants.
 		// With dedication off this equals the plain max across decks. Singleton
 		// cards stay 1; basics and "any number" cards report the real count.
 		const totalQuantity = Math.max(1, batches.reduce((s, b) => s + b.copyCount, 0));
@@ -654,44 +659,6 @@ export function isDotVariant(deck, prism) {
 	if (!deck?.splitGroupId) return false;
 	const group = (prism.splitGroups || []).find((g) => g.id === deck.splitGroupId);
 	return (group?.splitStyle || 'stripes') === 'dots';
-}
-
-/**
- * Get a map of all occupied stripe positions with their occupant info
- * @param {Object} prism - The PRISM object
- * @returns {Map<number, {type: string, id: string, name: string, color: string}>}
- */
-export function getPositionOccupants(prism) {
-	const occupants = new Map();
-
-	// Add split group Side A positions
-	if (prism.splitGroups) {
-		for (const group of prism.splitGroups) {
-			occupants.set(group.sideAPosition, {
-				type: 'group',
-				id: group.id,
-				name: group.name,
-				color: group.sideAColor,
-			});
-		}
-	}
-
-	// Add deck positions (skip split group children for Side A — they share the group's position)
-	if (prism.decks) {
-		for (const deck of prism.decks) {
-			// Don't overwrite a group's Side A entry with a child deck
-			if (!occupants.has(deck.stripePosition)) {
-				occupants.set(deck.stripePosition, {
-					type: 'deck',
-					id: deck.id,
-					name: deck.name,
-					color: deck.color,
-				});
-			}
-		}
-	}
-
-	return occupants;
 }
 
 /**
@@ -965,10 +932,10 @@ export function updateDeckInPrism(prism, deckId, updates) {
  * @returns {Array} Array of removed card names
  */
 export function calculateRemovedCards(oldCards, newCards) {
-	const newByName = new Map(newCards.map((c) => [normalizeCardName(c.name), c]));
+	const newByName = new Map(markingCards(newCards).map((c) => [normalizeCardName(c.name), c]));
 	const removedCards = [];
 
-	for (const card of oldCards) {
+	for (const card of markingCards(oldCards)) {
 		const normalizedName = normalizeCardName(card.name);
 		const newCard = newByName.get(normalizedName);
 		const previousQuantity = card.quantity || 1;
@@ -980,6 +947,7 @@ export function calculateRemovedCards(oldCards, newCards) {
 				name: card.name,
 				normalizedName,
 				isBasicLand: card.isBasicLand,
+				isCommander: !!card.isCommander,
 				previousQuantity,
 				newQuantity,
 			});
@@ -987,6 +955,32 @@ export function calculateRemovedCards(oldCards, newCards) {
 	}
 
 	return removedCards;
+}
+
+/**
+ * Whether a deck or split group already holds `name` (trimmed, case-insensitive).
+ * Pass keys are `<card>|<name>`, so a deck and a group sharing a name would merge
+ * their passes (#419). Every path that sets a name calls this.
+ * @param {Object} prism
+ * @param {string} name
+ * @param {{ exceptDeckId?: string, exceptGroupId?: string }} [except]
+ * @returns {boolean}
+ */
+export function isNameTaken(prism, name, { exceptDeckId, exceptGroupId } = {}) {
+	const n = String(name).trim().toLowerCase();
+	return (
+		(prism.decks || []).some((d) => d.id !== exceptDeckId && d.name.trim().toLowerCase() === n) ||
+		(prism.splitGroups || []).some((g) => g.id !== exceptGroupId && g.name.trim().toLowerCase() === n)
+	);
+}
+
+export const nameTakenMessage = (name) => `A deck or group named "${name}" already exists.`;
+
+// `<base> (N)` with the first N >= from that no deck or group holds.
+function freeVariantName(prism, base, from = 1) {
+	let n = from;
+	while (isNameTaken(prism, `${base} (${n})`)) n++;
+	return `${base} (${n})`;
 }
 
 /**
@@ -1006,29 +1000,6 @@ export function updateSplitGroupInPrism(prism, groupId, updates) {
 		}),
 		updatedAt: now,
 	};
-}
-
-/**
- * Check if a card is still used in any other deck besides the specified one
- * @param {Object} prism - The PRISM object
- * @param {string} cardName - The card name to check
- * @param {string} excludeDeckId - The deck ID to exclude from check
- * @returns {boolean} True if the card is used in another deck
- */
-export function isCardInOtherDecks(prism, cardName, excludeDeckId) {
-	const normalizedName = normalizeCardName(cardName);
-
-	for (const deck of prism.decks) {
-		if (deck.id === excludeDeckId) continue;
-
-		for (const card of deck.cards) {
-			if (normalizeCardName(card.name) === normalizedName) {
-				return true;
-			}
-		}
-	}
-
-	return false;
 }
 
 // ============================================================================
@@ -1105,7 +1076,10 @@ export function splitDeck(prism, deckId, splitCount, splitStyle = 'stripes') {
 			}
 			const firstChild = {
 				...d,
-				name: `${d.name} (1)`,
+				name: freeVariantName({
+					decks: prism.decks.filter((x) => x.id !== deckId),
+					splitGroups: [...(prism.splitGroups || []), group],
+				}, d.name),
 				stripePosition: isDots ? null : firstPosition,
 				splitGroupId: group.id,
 				updatedAt: now,
@@ -1129,7 +1103,7 @@ export function splitDeck(prism, deckId, splitCount, splitStyle = 'stripes') {
 				}
 				const childColor = getNextColor(tempPrism);
 				const child = createDeck({
-					name: `${deck.name} (${i})`,
+					name: freeVariantName(tempPrism, deck.name, i),
 					bracket: deck.bracket,
 					color: childColor,
 					stripePosition: childPosition,
@@ -1196,7 +1170,7 @@ export function addSplitToGroup(prism, groupId) {
 	const splitNumber = Math.max(group.childDeckIds.length, ...existingNumbers) + 1;
 
 	const newChild = createDeck({
-		name: `${group.name} (${splitNumber})`,
+		name: freeVariantName(prism, group.name, splitNumber),
 		bracket: templateDeck.bracket,
 		color: childColor,
 		stripePosition: childPosition,
@@ -1226,13 +1200,13 @@ export function addSplitToGroup(prism, groupId) {
  * Uses the first child's card list and the group's Side A position/color.
  * @param {Object} prism - The PRISM object
  * @param {string} groupId - The split group ID
+ * @param {string} [now] - Stamp for the kept deck and the PRISM
  * @returns {Object} Updated PRISM with the group removed and a standalone deck restored
  */
-export function unsplitGroup(prism, groupId) {
+export function unsplitGroup(prism, groupId, now = new Date().toISOString()) {
 	const group = (prism.splitGroups || []).find((g) => g.id === groupId);
 	if (!group) return prism;
 
-	const now = new Date().toISOString();
 	const childIds = new Set(group.childDeckIds);
 
 	// Convert first child back to standalone at the group's Side A position
@@ -1330,5 +1304,6 @@ export function getPositionSide(position) {
  */
 export function formatSlotLabel(position, side) {
 	const sideLabel = side ? side.toUpperCase() : getPositionSide(position);
-	return `Side ${sideLabel} - Slot ${position}`;
+	// Callers put this in markup unescaped, and a stored slot can be any value.
+	return `Side ${sideLabel} - Slot ${Number.isInteger(position) ? position : '?'}`;
 }

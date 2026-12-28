@@ -1,5 +1,7 @@
 /**
- * Deck form: add deck submission, color swatches, form reset, parse errors.
+ * The deck form (#450): one form for Add and Edit, switched by
+ * state.deckFormMode. Inline on the empty Decks tab, else in #deck-dialog.
+ * Add submission, color swatches, slot row, form reset, parse errors.
  */
 
 import { state } from "../core/state.js";
@@ -18,15 +20,186 @@ import {
   MAX_STRIPE_SLOTS,
   DEFAULT_COLORS,
   getColorName,
+  isNameTaken,
+  nameTakenMessage,
+  formatSlotLabel,
+  processCards,
 } from "../modules/processor.js";
-import { savePrism, recordUnmarkedCards } from "../modules/storage.js";
+import { savePrism } from "../modules/storage.js";
 import { canonicalizeCards } from "../modules/scryfall.js";
+import { watchListedRemovals, trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
 import {
-  unmarkSharedCards,
-  autoClearRemovedCards,
+  getMarkTallies,
+  unmarkCardsWithNewStripes,
+  handleEditConfirm,
 } from "./deck-list.js";
-import { resetFileInput } from "./deck-import.js";
+import { resetFileInput, cancelDeckUrlImport, hideImportMessages } from "./deck-import.js";
 import { renderAll } from "./init.js";
+import { openStripeReorderDialog, openGroupReorderDialog } from "./stripe-reorder-dialog.js";
+
+const SLOTS_FULL_MESSAGE = `All ${MAX_STRIPE_SLOTS} slots in this PRISM carry a mark. Remove a deck to free one, or start another PRISM.`;
+
+// ============================================================================
+// Mode, placement and the dialog
+// ============================================================================
+
+/**
+ * Close or cancel: nothing pending survives into the next session. An Add
+ * import never reaches an Edit save or the reverse (#377), and an import
+ * still in flight is dropped.
+ */
+let formSession = 0;
+/** Bumped by every close, cancel and mode change; a save that awaited across one is stale. */
+export const currentFormSession = () => formSession;
+
+export function endDeckFormSession() {
+  formSession++;
+  cancelDeckUrlImport();
+  state.deckFormMode = "add";
+  state.deckToEdit = null;
+  state.addSourceUrl = null;
+  state.editSourceUrl = null;
+  state.editImported = false;
+}
+
+/** Start a session in `mode` ('add' | 'edit'; edit needs deckId) and relabel the form. */
+export function setDeckFormMode(mode, deckId = null) {
+  endDeckFormSession();
+  state.deckFormMode = mode;
+  state.deckToEdit = mode === "edit" ? deckId : null;
+
+  const els = state.elements;
+  const editing = mode === "edit";
+  const deck = editing ? state.currentPrism.decks.find((d) => d.id === deckId) : null;
+  els.deckDialog?.setAttribute("label", editing ? "Edit deck" : "Add a deck");
+  if (els.deckSubmitLabel) els.deckSubmitLabel.textContent = editing ? "Save changes" : "Add deck";
+  els.deckSubmitIcon?.setAttribute("name", editing ? "check" : "plus");
+  if (els.btnResetForm) els.btnResetForm.hidden = editing;
+  if (els.deckUrlHint) {
+    els.deckUrlHint.textContent = editing
+      ? "The deck must be public. Import replaces the list and keeps the name and color."
+      : "The deck must be public. Import fills in the name, commander, bracket and list.";
+  }
+  if (els.btnRefreshSource) {
+    els.btnRefreshSource.hidden = !deck?.sourceUrl;
+    els.btnRefreshSource.title = deck?.sourceUrl || "";
+  }
+  if (els.deckListUpdated) els.deckListUpdated.hidden = !editing;
+  renderDeckFormSlot();
+}
+
+export function openAddDeckDialog() {
+  if (getUsedPositions(state.currentPrism).size >= MAX_STRIPE_SLOTS) {
+    showError(SLOTS_FULL_MESSAGE);
+    return;
+  }
+  setDeckFormMode("add");
+  resetDeckForm();
+  state.elements.deckDialog?.setAttribute("open", "");
+}
+
+export function closeDeckDialog() {
+  state.elements.deckDialog?.removeAttribute("open");
+  endDeckFormSession();
+}
+
+/**
+ * The form is inline only while the PRISM has no deck; otherwise it lives
+ * in the dialog behind the Add deck button. Runs on every renderAll.
+ */
+export function placeDeckForm() {
+  const els = state.elements;
+  const empty = (state.currentPrism?.decks || []).length === 0;
+  if (els.addDeckCard) els.addDeckCard.style.display = empty ? "" : "none";
+  if (els.addDeckBar) els.addDeckBar.style.display = empty ? "none" : "";
+  if (els.btnCancelDeckForm) els.btnCancelDeckForm.hidden = empty;
+
+  const host = empty ? els.deckFormInlineHost : els.deckDialog;
+  if (els.deckForm && host && els.deckForm.parentElement !== host) {
+    const hadFocus = els.deckForm.contains(document.activeElement);
+    host.append(els.deckForm);
+    // First inline add moves the form into the closed dialog; keep keyboard focus on the page
+    if (!empty && hadFocus) els.btnOpenAddDeck?.focus();
+    if (empty) {
+      // The PRISM emptied (last deck deleted, sync, switch): a fresh add form
+      els.deckDialog?.removeAttribute("open");
+      setDeckFormMode("add");
+      resetDeckForm();
+    }
+  }
+  // The actions are the dialog footer in the dialog, so they stay on screen
+  // while the form scrolls; their submit button reaches the form by form="deck-form".
+  const actions = els.deckFormActions;
+  const actionsHost = empty ? els.deckForm : els.deckDialog;
+  if (actions && actionsHost && actions.parentElement !== actionsHost) {
+    if (empty) actions.removeAttribute("slot");
+    else actions.setAttribute("slot", "footer");
+    actionsHost.append(actions);
+  }
+  renderDeckFormSlot();
+}
+
+/**
+ * Where the form's deck sits, and what Change opens. Add mode shows the next
+ * free slot with Change off: the deck has no id to move until it is added
+ * (#450, no logic change). A dot variant owns no slot, so it shows its
+ * group's slot and Change moves the group.
+ */
+export function deckFormSlot(prism, mode, deckId) {
+  if (mode !== "edit") {
+    const next = getNextStripePosition(prism);
+    return next === null
+      ? { label: "No free slot", hint: "Every slot carries a mark. Remove a deck to free one.", change: null }
+      : { label: formatSlotLabel(next), hint: "The deck takes the next free slot. You can change it after you add the deck.", change: null };
+  }
+  const deck = prism.decks.find((d) => d.id === deckId);
+  if (!deck) return { label: "", hint: "", change: null };
+  const group = deck.splitGroupId ? (prism.splitGroups || []).find((g) => g.id === deck.splitGroupId) : null;
+  if (group && (group.splitStyle || "stripes") === "dots") {
+    return {
+      label: formatSlotLabel(group.sideAPosition, "a"),
+      hint: `Dot variants share the slot of "${group.name}". Change moves the whole group.`,
+      change: { groupId: group.id },
+    };
+  }
+  return { label: formatSlotLabel(deck.stripePosition), hint: "", change: { deckId: deck.id } };
+}
+
+export function renderDeckFormSlot() {
+  const els = state.elements;
+  if (!els?.deckSlotLabel || !state.currentPrism) return;
+  const slot = deckFormSlot(state.currentPrism, state.deckFormMode, state.deckToEdit);
+  els.deckSlotLabel.textContent = slot.label;
+  if (els.deckSlotHint) {
+    els.deckSlotHint.textContent = slot.hint;
+    els.deckSlotHint.hidden = !slot.hint;
+  }
+  if (els.btnChangeSlot) els.btnChangeSlot.disabled = !slot.change;
+}
+
+export function handleChangeSlot() {
+  const { change } = deckFormSlot(state.currentPrism, state.deckFormMode, state.deckToEdit);
+  if (change?.groupId) openGroupReorderDialog(change.groupId);
+  else if (change?.deckId) openStripeReorderDialog(change.deckId);
+}
+
+let _saving = false;
+
+/** The form's one submit: Add or Save changes by mode. */
+export async function handleDeckFormSubmit(e) {
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  if (_saving) return;
+  _saving = true;
+  try {
+    if (state.deckFormMode === "edit") await handleEditConfirm();
+    else await handleDeckSubmit();
+  } finally {
+    _saving = false;
+  }
+}
 
 // ============================================================================
 // Color Swatches
@@ -55,6 +228,8 @@ export function initColorSwatches() {
 
     state.elements.colorSwatches.appendChild(swatch);
   });
+  // The custom picker ends the row (the innerHTML reset above detached it)
+  if (state.elements.deckColor) state.elements.colorSwatches.appendChild(state.elements.deckColor);
 
   // Set initial color
   const nextColor = getNextColor(state.currentPrism);
@@ -64,6 +239,10 @@ export function initColorSwatches() {
 
 export function updateColorSwatchSelection() {
   const selectedColor = state.elements.deckColor.value.toUpperCase();
+  if (state.elements.deckColorName) {
+    const name = getColorName(selectedColor);
+    state.elements.deckColorName.textContent = name.toUpperCase() === selectedColor ? "Custom" : name;
+  }
 
   state.elements.colorSwatches
     .querySelectorAll(".color-swatch")
@@ -98,21 +277,12 @@ function getInputValue(element) {
   return "";
 }
 
-export function addCommanderRefs() {
+export function commanderRefs() {
   return {
     textarea: state.elements.deckList,
     field1: state.elements.deckCommander,
     field2: state.elements.deckCommander2,
     toggle: state.elements.deckTwoCommanders,
-  };
-}
-
-export function editCommanderRefs() {
-  return {
-    textarea: state.elements.editDeckList,
-    field1: state.elements.editDeckCommander,
-    field2: state.elements.editDeckCommander2,
-    toggle: state.elements.editDeckTwoCommanders,
   };
 }
 
@@ -128,6 +298,8 @@ export function syncCommanderFieldsFromText(refs) {
   const names = parseDecklist(refs.textarea.value || "")
     .cards.filter((c) => c.isCommander)
     .map((c) => c.name);
+  // A list with a commander is a Commander deck (#29)
+  if (names.length > 0 && isConstructedForm()) setDeckFormat("commander");
 
   const many = names.length > 2;
   if (names.length > 0) refs.field1.value = names[0];
@@ -153,7 +325,7 @@ export function syncCommanderFieldsFromText(refs) {
  * disabled (>2 flags: the text is being edited directly).
  */
 export function applyCommanderFieldsToText(refs) {
-  if (!refs.textarea || !refs.field1 || refs.field1.disabled) return;
+  if (!refs.textarea || !refs.field1 || refs.field1.disabled || isConstructedForm()) return;
   const names = [getInputValue(refs.field1)];
   if (refs.toggle?.checked) names.push(getInputValue(refs.field2));
   const wanted = names.filter(Boolean);
@@ -174,6 +346,46 @@ export function handleTwoCommandersToggle(refs) {
 }
 
 // ============================================================================
+// Format picker (#29)
+// ============================================================================
+// Commander | Constructed is not stored: a deck with no commander is a
+// Constructed deck (CONTEXT.md). Constructed hides the commander fields and
+// the bracket, keeps the Sideboard, and saves the placeholder bracket 2.
+
+export const isConstructedForm = () => state.elements.deckFormat?.value === "constructed";
+
+/** Pick a format; Constructed empties the commander fields and drops the text's Commander section. */
+export function setDeckFormat(format) {
+  const els = state.elements;
+  if (els.deckFormat) els.deckFormat.value = format;
+  const constructed = format === "constructed";
+  if (constructed) {
+    const refs = commanderRefs();
+    if (refs.textarea && parseDecklist(refs.textarea.value || "").cards.some((c) => c.isCommander)) {
+      refs.textarea.value = rewriteDecklistCommanders(refs.textarea.value, []);
+    }
+    for (const field of [refs.field1, refs.field2]) {
+      if (!field) continue;
+      field.value = "";
+      field.disabled = false;
+      field.hint = "";
+    }
+    if (refs.field2) refs.field2.hidden = true;
+    if (refs.toggle) {
+      refs.toggle.checked = false;
+      refs.toggle.disabled = false;
+    }
+  }
+  // A hidden required field would block the native submit
+  if (els.deckCommander) {
+    els.deckCommander.hidden = constructed;
+    els.deckCommander.required = !constructed;
+  }
+  if (els.deckTwoCommanders) els.deckTwoCommanders.hidden = constructed;
+  if (els.deckBracket) els.deckBracket.hidden = constructed;
+}
+
+// ============================================================================
 // Deck Submit
 // ============================================================================
 
@@ -190,7 +402,7 @@ export async function handleDeckSubmit(e) {
 
   // Spinner while card names are canonicalized via Scryfall — the await below
   // is network-bound and can exceed 300ms with no other feedback.
-  const submitBtn = state.elements.btnAddDeck;
+  const submitBtn = state.elements.btnSubmitDeck;
   submitBtn?.setAttribute("loading", "");
 
   try {
@@ -199,17 +411,18 @@ export async function handleDeckSubmit(e) {
     // Check slot limit — a new standalone deck consumes one of the 48 physical
     // stripe slots (dot variants don't own a slot, so they're excluded here).
     if (getUsedPositions(state.currentPrism).size >= MAX_STRIPE_SLOTS) {
-      showError(`All ${MAX_STRIPE_SLOTS} slots in this PRISM carry a mark. Remove a deck to free one, or start another PRISM.`);
+      showError(SLOTS_FULL_MESSAGE);
       return;
     }
 
     // Fields → text once at save entry (idempotent) so a commander typed
     // without blurring still lands in the Commander section (#147)
-    applyCommanderFieldsToText(addCommanderRefs());
+    applyCommanderFieldsToText(commanderRefs());
 
     const name = getInputValue(state.elements.deckName);
     const commander = getInputValue(state.elements.deckCommander);
-    const bracket = state.elements.deckBracket?.value || "2";
+    const constructed = isConstructedForm();
+    const bracket = constructed ? "2" : state.elements.deckBracket?.value || "2";
     const color = state.elements.deckColor?.value || "#FF0000";
     const decklistText = getInputValue(state.elements.deckList);
 
@@ -226,7 +439,7 @@ export async function handleDeckSubmit(e) {
       showError("Please enter a deck name.");
       return;
     }
-    if (!commander) {
+    if (!commander && !constructed) {
       showError("Please enter a commander name.");
       return;
     }
@@ -236,7 +449,7 @@ export async function handleDeckSubmit(e) {
     }
 
     // Parse decklist — the text is the sole commander authority
-    const parseResult = parseDecklist(decklistText);
+    const parseResult = parseDecklist(decklistText, { keepSideboard: constructed });
     const validation = validateDecklist(parseResult);
 
     debugLog("PRISM: Parse result:", {
@@ -257,13 +470,14 @@ export async function handleDeckSubmit(e) {
     }
 
     // Check for duplicate deck name
-    const existingDeck = state.currentPrism.decks.find(
-      (d) => d.name.toLowerCase() === name.toLowerCase(),
-    );
-    if (existingDeck) {
-      showError(`A deck named "${name}" already exists.`);
+    if (isNameTaken(state.currentPrism, name)) {
+      showError(nameTakenMessage(name));
       return;
     }
+
+    // The form can close or reopen during the Scryfall wait; this save keeps its own URL
+    const session = currentFormSession();
+    const sourceUrl = state.addSourceUrl;
 
     // Canonicalize card names via Scryfall
     try {
@@ -293,10 +507,11 @@ export async function handleDeckSubmit(e) {
       }
     }
 
-    // Get card names from the new deck (no processCards call)
-    const newCardNames = new Set(
-      parseResult.cards.map((c) => c.name.toLowerCase()),
-    );
+    // Copies per mark before the add: any mark the new deck gives copies to
+    // retires that mark's stale Done keys, even on a card that left the PRISM (#421)
+    const beforeTallies = getMarkTallies();
+    const beforeCards = processCards(state.currentPrism); // for the Pool mark ticks (#548)
+    const countAutoCleared = watchListedRemovals(state.currentPrism);
 
     // Create deck
     const deck = createDeck({
@@ -305,29 +520,32 @@ export async function handleDeckSubmit(e) {
       color,
       stripePosition: getNextStripePosition(state.currentPrism),
       cards: parseResult.cards,
+      sourceUrl,
     });
 
     // Add to PRISM
     state.currentPrism = addDeckToPrism(state.currentPrism, deck);
 
-    // Unmark marked cards that are now shared with this deck
-    const unmarkedKeys = unmarkSharedCards(newCardNames);
+    const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies);
     const unmarkedCount = unmarkedKeys.length;
-    if (unmarkedKeys.length > 0) {
-      recordUnmarkedCards(state.currentPrism.id, unmarkedKeys);
-    }
 
-    // Auto-clear any removed cards that are now back
-    const autoClearedCount = autoClearRemovedCards(parseResult.cards);
+    // A deck only adds copies: a stale Pool mark may be needed again, a ticked one on more copies (#548)
+    trackStalePoolMarks(state.currentPrism, beforeCards);
+    trackStaleProxyMarks(state.currentPrism); // copies back may close a proxy mark row (#549)
+    // Marks to Clear entries the new deck needs the mark of (#566)
+    const autoClearedCount = countAutoCleared(state.currentPrism);
 
     savePrism(state.currentPrism);
 
     debugLog("PRISM: Deck added:", deck.name);
     logToSupabase('info', 'deck_added', { name: deck.name, commander: commanderNames(deck).join(' / '), bracket: deck.bracket, cardCount: parseResult.uniqueCards });
 
-    // Reset form and re-render
-    resetDeckForm();
+    // Reset form and re-render; the first deck moves the form into the dialog.
+    // A newer form session keeps its own fields and stays open.
+    const stale = session !== currentFormSession();
+    if (!stale) resetDeckForm();
     renderAll();
+    if (!stale) closeDeckDialog();
 
     // Show success feedback
     let message = `Added "${name}" with ${parseResult.uniqueCards} cards.`;
@@ -335,7 +553,7 @@ export async function handleDeckSubmit(e) {
       message += ` ${unmarkedCount} card${unmarkedCount > 1 ? "s" : ""} unchecked (new stripes added).`;
     }
     if (autoClearedCount > 0) {
-      message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from removed list.`;
+      message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
     }
     showSuccess(message);
   } finally {
@@ -349,7 +567,12 @@ export async function handleDeckSubmit(e) {
 // ============================================================================
 
 export function resetDeckForm() {
+  state.addSourceUrl = null;
+  cancelDeckUrlImport();
+  hideImportMessages();
   if (state.elements.deckForm) state.elements.deckForm.reset();
+  if (state.elements.deckUrl) state.elements.deckUrl.value = "";
+  if (state.elements.deckListUpdated) state.elements.deckListUpdated.textContent = "";
   if (state.elements.deckName) state.elements.deckName.value = "";
   if (state.elements.deckCommander) {
     state.elements.deckCommander.value = "";
@@ -367,6 +590,7 @@ export function resetDeckForm() {
   }
   if (state.elements.deckBracket) state.elements.deckBracket.value = "2";
   if (state.elements.deckList) state.elements.deckList.value = "";
+  setDeckFormat("commander");
   resetFileInput(state.elements.deckFileInput);
 
   const nextColor = getNextColor(state.currentPrism);
@@ -381,7 +605,8 @@ export function checkColorWarning() {
   const color = state.elements.deckColor?.value;
   if (!color) return;
 
-  const existingDeck = isColorUsed(state.currentPrism, color);
+  // Editing: the deck's own color is not a clash
+  const existingDeck = isColorUsed(state.currentPrism, color, state.deckToEdit);
   if (existingDeck) {
     showColorWarning(`This color is already used by "${existingDeck.name}".`);
   } else {
@@ -428,7 +653,9 @@ export function hideParseErrors() {
 
 export function handlePrismNameChange(e) {
   const value = e.target.value || "Untitled PRISM";
+  const now = new Date().toISOString();
   state.currentPrism.name = value;
-  state.currentPrism.updatedAt = new Date().toISOString();
+  state.currentPrism.nameUpdatedAt = now; // own merge timestamp (#506)
+  state.currentPrism.updatedAt = now;
   savePrism(state.currentPrism);
 }

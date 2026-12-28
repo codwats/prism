@@ -3,6 +3,7 @@
 import { fetchCard } from './scryfall.js';
 import { getPreferences, getStripeNumbersMode } from './storage.js';
 import { stripeNumberLabel, countVisibleMarks, STRIPE_SPARSE_MAX } from '../core/utils.js';
+import { proxyMarkText, isHoleMark } from './proxy-mark.js';
 
 // Strip back-face name from DFCs for Scryfall lookup
 // "Bala Ged Recovery // Bala Ged Sanctuary" → "Bala Ged Recovery"
@@ -30,6 +31,28 @@ export function cornerToConfig(corner) {
   return {
     sideARight: c.includes('right'),  // Side A stripes on right edge
     topDown: c.includes('top'),        // Position 1 at top
+  };
+}
+
+// The jig's two holes on the Side B edge (#548), shared by every renderer
+// that draws a card (the preview here, MPC Stripes in #550): `inset` in from
+// the Side B edge, past the stripe lane, and `along` it from the Slot 1 end,
+// both as fractions of the card. The proxy mark at the Slot 1 end (#549), the
+// Pool mark at the other. `diameter` is a fraction of the card's width.
+// shortcut: placeholder values until the plate is measured (#551).
+export const MARK_HOLES = {
+  diameter: 0.03,
+  proxy: { inset: 0.15, along: 0.05 },
+  pool: { inset: 0.15, along: 0.95 },
+};
+
+// A hole's centre on a width × height card, for a cornerToConfig result:
+// Side B is the edge opposite Side A, and Slot 1's end follows topDown.
+export function markHolePoint(hole, { sideARight, topDown }, width, height) {
+  const { inset, along } = MARK_HOLES[hole];
+  return {
+    x: (sideARight ? inset : 1 - inset) * width,
+    y: (topDown ? along : 1 - along) * height,
   };
 }
 
@@ -138,6 +161,20 @@ function createStripeOverlay(stripes) {
     // Membership entries carry deckId for filtering only — not rendered visually
     if (stripe.markType === 'membership') continue;
 
+    // The Pool (#548) and proxy (#549) marks: a dot at its jig hole, wherever the corner puts it
+    if (isHoleMark(stripe)) {
+      const hole = document.createElement('div');
+      const { x, y } = markHolePoint(stripe.markType, { sideARight, topDown }, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+      const size = MARK_HOLES.diameter * DISPLAY_WIDTH;
+      hole.className = 'stripe-hole-mark';
+      Object.assign(hole.style, {
+        left: `${x - size / 2}px`, top: `${y - size / 2}px`, width: `${size}px`, height: `${size}px`, backgroundColor: stripe.color,
+      });
+      hole.title = stripe.deckName;
+      container.appendChild(hole);
+      continue;
+    }
+
     // Standard stripe rendering — edge derived purely from position + corner
     const mark = document.createElement('div');
     const { onRight } = getStripeEdge(stripe.position, sideARight);
@@ -226,11 +263,14 @@ function createPreviewElement(imageUri, stripes) {
 }
 
 // Type line and mana cost under the hover image. The Swap Planner prints these
-// too, so they must be free here (PRODUCT.md, "never the card data").
-function createCardCaption(cardData) {
+// too, so they must be free here (PRODUCT.md, "never the card data"). The
+// proxy mark's sleeve count (#549) is text too: the tooltip takes no hover, so
+// a title never shows.
+export function createCardCaption(cardData, stripes) {
   const caption = document.createElement('div');
   caption.className = 'card-preview-caption';
-  for (const text of [cardData.type_line, cardData.mana_cost]) {
+  const proxy = stripes?.find((s) => s.markType === 'proxy');
+  for (const text of [cardData.type_line, cardData.mana_cost, proxy && proxyMarkText(proxy.copies)]) {
     if (!text) continue;
     const line = document.createElement('div');
     line.textContent = text;
@@ -330,7 +370,7 @@ export async function showPreview(cardName, stripes, event) {
     currentStripes = stripes;
     tooltip.innerHTML = '';
     tooltip.appendChild(createPreviewElement(cardData.image_uri, stripes));
-    tooltip.appendChild(createCardCaption(cardData));
+    tooltip.appendChild(createCardCaption(cardData, stripes));
     positionTooltip(tooltip, event);
   } catch (error) {
     console.warn(`Failed to load card preview for "${cardName}":`, error.message);
@@ -360,7 +400,7 @@ export function refreshOpenPreview() {
   if (!tooltip || tooltip.hidden || !currentCardData || !currentStripes) return;
   tooltip.innerHTML = '';
   tooltip.appendChild(createPreviewElement(currentCardData.image_uri, currentStripes));
-  tooltip.appendChild(createCardCaption(currentCardData));
+  tooltip.appendChild(createCardCaption(currentCardData, currentStripes));
 }
 
 // Update tooltip position (for mousemove)
@@ -375,13 +415,22 @@ export function updatePosition(event) {
 // root. Desktop: hover to show, leave to hide. Mobile (≤768px, the same
 // breakpoint as the rest of the mobile layout): tap a name to open, tap
 // outside to dismiss — there is no mouseleave on touch.
-// stripesFor(name) → the stripes to draw over the image.
+// A cell with `data-preview="hover"` never opens on tap (its tap belongs to the
+// row, e.g. the Mark sleeves legend); a `.card-show-btn` cell opens on any
+// click, mouse or keyboard, on every screen size. Escape closes the preview.
+// stripesFor(name, cell) → the stripes to draw over the image.
 export function wireCardPreview(root, stripesFor) {
   const isMobile = () => window.matchMedia('(max-width: 768px)').matches;
   const cellOf = e => e.target.closest?.('.card-name-cell');
+  const clickOpens = e => {
+    const cell = cellOf(e);
+    if (!cell) return false;
+    return cell.classList.contains('card-show-btn') || (isMobile() && cell.dataset.preview !== 'hover');
+  };
   const open = e => {
-    const name = cellOf(e)?.dataset.cardName;
-    if (name) showPreview(name, stripesFor(name), e);
+    const cell = cellOf(e);
+    const name = cell?.dataset.cardName;
+    if (name) showPreview(name, stripesFor(name, cell), e);
   };
 
   root.addEventListener('mouseenter', e => { if (!isMobile()) open(e); }, true);
@@ -391,11 +440,12 @@ export function wireCardPreview(root, stripesFor) {
     hidePreview();
   }, true);
   root.addEventListener('mousemove', e => { if (!isMobile() && cellOf(e)) updatePosition(e); });
-  root.addEventListener('click', e => { if (isMobile()) open(e); });
+  root.addEventListener('click', e => { if (clickOpens(e)) open(e); });
   document.addEventListener('click', e => {
-    if (!isMobile() || cellOf(e)) return;
+    if (clickOpens(e) || (!isMobile() && cellOf(e))) return;
     const tooltip = getTooltip();
     if (!tooltip || tooltip.hidden || tooltip.contains(e.target)) return;
     hidePreview();
   });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hidePreview(); });
 }

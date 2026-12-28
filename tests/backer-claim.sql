@@ -57,7 +57,7 @@ END $$;
 SELECT set_config('request.jwt.claim.sub', '24000000-0000-0000-0000-000000000004', true);
 DO $$
 BEGIN
-  ASSERT public.claim_backer_membership(), 'an existing Founder can consume their entry';
+  ASSERT NOT public.claim_backer_membership(), 'an existing Founder leaves their entry for a gift';
   ASSERT public.is_entitled(), 'Founder overlap must preserve Membership';
 END $$;
 
@@ -67,6 +67,8 @@ BEGIN
   ASSERT (SELECT claimed_by = '24000000-0000-0000-0000-000000000001'::uuid
           AND claimed_at IS NOT NULL FROM public.backer_allowlist WHERE email = 'backer@example.invalid');
   ASSERT (SELECT claimed_at IS NULL FROM public.backer_allowlist WHERE email = 'unconfirmed@example.invalid');
+  ASSERT (SELECT claimed_at IS NULL FROM public.backer_allowlist WHERE email = 'founder@example.invalid'),
+    'an existing Founder must not consume their entry';
 END $$;
 UPDATE auth.users SET email_confirmed_at = now()
 WHERE id = '24000000-0000-0000-0000-000000000002';

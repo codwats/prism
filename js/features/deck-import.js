@@ -5,15 +5,18 @@
 import { state } from '../core/state.js';
 import { showError, showSuccess } from '../core/notifications.js';
 import { logToSupabase } from '../modules/supabase-client.js';
-import { savePrism, setCurrentPrism } from '../modules/storage.js';
-import { buildPrismFromJson } from '../modules/prism-import.js';
-import { importFromMoxfield, toDecklistText, extractMoxfieldId } from '../modules/moxfield.js';
-import { importFromArchidekt, extractArchidektId } from '../modules/archidekt.js';
+import { getPrism, savePrism, setCurrentPrism } from '../modules/storage.js';
+import { buildPrismFromJson, unreadableDecks } from '../modules/prism-import.js';
+import { toDecklistText } from '../modules/moxfield.js';
+import { resolveDeckSource } from '../modules/deck-source.js';
+import { extractCubeCobraId, fetchCube, cubeTags, cubeToPacks, packsToPrismJson } from '../modules/cubecobra.js';
+import { MAX_STRIPE_SLOTS, isConstructedDeck } from '../modules/processor.js';
+import { escapeHtml } from '../core/utils.js';
 import {
   initColorSwatches,
   syncCommanderFieldsFromText,
-  addCommanderRefs,
-  editCommanderRefs,
+  commanderRefs,
+  setDeckFormat,
 } from './deck-form.js';
 import { renderAll } from './init.js';
 
@@ -43,11 +46,18 @@ export function handleFileUpload(e) {
   const reader = new FileReader();
   reader.onload = (event) => {
     const content = event.target.result;
+    // An import still in flight must not overwrite the uploaded list
+    cancelDeckUrlImport();
     if (state.elements.deckList) state.elements.deckList.value = content;
+    // The list no longer comes from the imported URL
+    if (state.deckFormMode === 'edit') {
+      state.editSourceUrl = null;
+      state.editImported = true;
+    } else state.addSourceUrl = null;
     // Programmatic .value writes fire no change event — sync fields explicitly
-    syncCommanderFieldsFromText(addCommanderRefs());
+    syncCommanderFieldsFromText(commanderRefs());
 
-    if (state.elements.deckName && !state.elements.deckName.value) {
+    if (state.deckFormMode !== 'edit' && state.elements.deckName && !state.elements.deckName.value) {
       const nameWithoutExt = file.name.replace(/\.(txt|dec|dek|mwDeck)$/i, '');
       state.elements.deckName.value = nameWithoutExt;
     }
@@ -63,26 +73,163 @@ export function handleFileUpload(e) {
   resetFileInput(e.target);
 }
 
-export function handleEditFileUpload(e) {
-  const file = e.target.files?.[0];
-  if (!file) return;
+// ============================================================================
+// CubeCobra Import (#196)
+// ============================================================================
 
-  const reader = new FileReader();
-  reader.onload = (event) => {
-    const content = event.target.result;
-    if (state.elements.editDeckList) state.elements.editDeckList.value = content;
-    syncCommanderFieldsFromText(editCommanderRefs());
-    showSuccess(`Loaded ${file.name}`);
-  };
+let loadedCube = null;
+let cubeLoadGeneration = 0; // a response from an older load is ignored
 
-  reader.onerror = () => showError('Failed to read file. Please try again.');
-  reader.readAsText(file);
-  resetFileInput(e.target);
+function resetLoadedCube() {
+  const els = state.elements;
+  loadedCube = null;
+  if (els.cubeTags) { els.cubeTags.hidden = true; els.cubeTags.innerHTML = ''; }
+  if (els.cubeCapacity) els.cubeCapacity.hidden = true;
+  if (els.btnCreateCube) els.btnCreateCube.disabled = true;
+}
+
+export function openCubeDialog() {
+  const els = state.elements;
+  cubeLoadGeneration++;
+  resetLoadedCube();
+  if (els.cubeUrl) els.cubeUrl.value = '';
+  if (els.cubeError) els.cubeError.hidden = true;
+  if (els.btnLoadCube) els.btnLoadCube.loading = false;
+  els.cubeDialog?.setAttribute('open', '');
+}
+
+function showCubeError(message) {
+  if (!state.elements.cubeError) return;
+  state.elements.cubeError.textContent = message;
+  state.elements.cubeError.hidden = false;
+}
+
+function tickedCubeTags() {
+  return [...(state.elements.cubeTags?.querySelectorAll('wa-checkbox') || [])]
+    .filter(box => box.checked)
+    .map(box => box.dataset.tag);
+}
+
+export function updateCubeCapacity() {
+  const els = state.elements;
+  const ticked = tickedCubeTags().length;
+  const over = ticked > MAX_STRIPE_SLOTS;
+  if (els.cubeCapacity) {
+    els.cubeCapacity.textContent = over
+      ? `${ticked} packs ticked; a PRISM holds ${MAX_STRIPE_SLOTS}. Untick ${ticked - MAX_STRIPE_SLOTS} to continue.`
+      : `${ticked} of ${MAX_STRIPE_SLOTS} stripe slots used.`;
+    els.cubeCapacity.style.color = over ? 'var(--wa-color-danger-text)' : '';
+    els.cubeCapacity.hidden = false;
+  }
+  if (els.btnCreateCube) els.btnCreateCube.disabled = ticked === 0 || over;
+}
+
+export function setAllCubeTags(checked) {
+  state.elements.cubeTags?.querySelectorAll('wa-checkbox').forEach(box => { box.checked = checked; });
+  // Setting .checked fires no change event
+  updateCubeCapacity();
+}
+
+export async function handleLoadCube() {
+  const els = state.elements;
+  const cubeId = extractCubeCobraId(els.cubeUrl?.value);
+  const generation = ++cubeLoadGeneration;
+  resetLoadedCube();
+  if (els.cubeError) els.cubeError.hidden = true;
+  if (!cubeId) {
+    showCubeError('Paste a CubeCobra cube URL or cube id.');
+    return;
+  }
+
+  if (els.btnLoadCube) els.btnLoadCube.loading = true;
+  try {
+    const cube = await fetchCube(cubeId);
+    if (generation !== cubeLoadGeneration) return;
+    const tags = cubeTags(cube);
+    if (tags.length === 0) throw new Error('This cube has no tagged cards. Tag each card with its pack on CubeCobra first.');
+    loadedCube = cube;
+    els.cubeTags.innerHTML = `<div class="wa-split">
+        <span class="wa-caption-m">Tags that are packs in <strong>${escapeHtml(cube.name || cubeId)}</strong>:</span>
+        <div class="wa-cluster wa-gap-2xs">
+          <wa-button type="button" data-cube-tags-check="true" size="s" appearance="plain">Check all</wa-button>
+          <wa-button type="button" data-cube-tags-check="false" size="s" appearance="plain">Uncheck all</wa-button>
+        </div>
+      </div>`
+      + tags.map(({ tag, count }) =>
+        `<wa-checkbox checked data-tag="${escapeHtml(tag)}">${escapeHtml(tag)} (${count} card${count === 1 ? '' : 's'})</wa-checkbox>`
+      ).join('');
+    els.cubeTags.hidden = false;
+    updateCubeCapacity();
+  } catch (err) {
+    if (generation !== cubeLoadGeneration) return;
+    console.error('Cube import error:', err);
+    logToSupabase('error', 'cube_import_failed', { error: err.message });
+    resetLoadedCube();
+    showCubeError(err.message || 'Failed to load cube.');
+  } finally {
+    // A newer load owns the spinner
+    if (generation === cubeLoadGeneration && els.btnLoadCube) els.btnLoadCube.loading = false;
+  }
+}
+
+export function handleCreateCubePrism() {
+  if (!loadedCube) return;
+  try {
+    const { packs, skipped } = cubeToPacks(loadedCube, tickedCubeTags());
+    const newPrism = buildPrismFromJson(packsToPrismJson(loadedCube.name, packs), { preserveId: false });
+
+    savePrism(newPrism);
+    setCurrentPrism(newPrism.id);
+    state.currentPrism = newPrism;
+    initColorSwatches();
+    renderAll();
+    state.elements.cubeDialog?.removeAttribute('open');
+
+    logToSupabase('info', 'cube_import', { name: newPrism.name, deckCount: newPrism.decks.length, skipped });
+    const skippedNote = skipped > 0 ? ` Skipped ${skipped} card${skipped === 1 ? '' : 's'} with no ticked tag.` : '';
+    showSuccess(`Imported "${newPrism.name}" with ${newPrism.decks.length} pack${newPrism.decks.length === 1 ? '' : 's'}.${skippedNote}`);
+  } catch (err) {
+    console.error('Cube import error:', err);
+    showCubeError(err.message || 'Failed to import cube.');
+  }
 }
 
 // ============================================================================
 // JSON Import
 // ============================================================================
+
+let pendingImport = null; // waits for an answer in the replace dialog
+
+function jsonImportFailed(err) {
+  console.error('JSON import error:', err);
+  logToSupabase('error', 'json_import_failed', { error: err.message });
+  showError(err.message || 'Failed to parse JSON file. Please check the format.');
+}
+
+function finishJsonImport(newPrism, unread = 0) {
+  savePrism(newPrism, 'import');
+  setCurrentPrism(newPrism.id);
+  state.currentPrism = newPrism;
+
+  initColorSwatches();
+  renderAll();
+
+  const groupCount = newPrism.splitGroups.length;
+  logToSupabase('info', 'json_import', { name: newPrism.name, deckCount: newPrism.decks.length, splitGroupCount: groupCount });
+  const suffix = groupCount > 0 ? ` (${groupCount} split group${groupCount === 1 ? '' : 's'})` : '';
+  showSuccess(`Imported "${newPrism.name}" with ${newPrism.decks.length} decks${suffix}.${unread ? ` ${unread} deck${unread === 1 ? '' : 's'} could not be read, so this is a new PRISM.` : ''}`);
+}
+
+/** The answer to the replace dialog: replace the stored PRISM, or add the file as a new one. */
+export function answerImportReplace(replace) {
+  const { jsonData, newPrism } = pendingImport;
+  state.elements.importReplaceDialog.removeAttribute('open');
+  try {
+    finishJsonImport(replace ? newPrism : buildPrismFromJson(jsonData, { preserveId: false }));
+  } catch (err) {
+    jsonImportFailed(err);
+  }
+}
 
 export function handleJsonImport(e) {
   const file = e.target.files?.[0];
@@ -92,23 +239,21 @@ export function handleJsonImport(e) {
   reader.onload = (event) => {
     try {
       const jsonData = JSON.parse(event.target.result);
-      const newPrism = buildPrismFromJson(jsonData);
+      // Replacing the PRISM this file came from would delete the decks it can't give back.
+      const unread = unreadableDecks(jsonData);
+      const newPrism = buildPrismFromJson(jsonData, { preserveId: !unread });
 
-      savePrism(newPrism);
-      setCurrentPrism(newPrism.id);
-      state.currentPrism = newPrism;
-
-      initColorSwatches();
-      renderAll();
-
-      const groupCount = newPrism.splitGroups.length;
-      logToSupabase('info', 'json_import', { name: newPrism.name, deckCount: newPrism.decks.length, splitGroupCount: groupCount });
-      const suffix = groupCount > 0 ? ` (${groupCount} split group${groupCount === 1 ? '' : 's'})` : '';
-      showSuccess(`Imported "${newPrism.name}" with ${newPrism.decks.length} decks${suffix}.`);
+      // The file names the PRISM it replaces, and that can be one the player isn't looking at.
+      const stored = getPrism(newPrism.id);
+      if (stored && stored.id !== state.currentPrism?.id) {
+        pendingImport = { jsonData, newPrism };
+        state.elements.importReplaceName.textContent = stored.name;
+        state.elements.importReplaceDialog.setAttribute('open', '');
+        return;
+      }
+      finishJsonImport(newPrism, unread);
     } catch (err) {
-      console.error('JSON import error:', err);
-      logToSupabase('error', 'json_import_failed', { error: err.message });
-      showError(err.message || 'Failed to parse JSON file. Please check the format.');
+      jsonImportFailed(err);
     }
   };
 
@@ -118,90 +263,69 @@ export function handleJsonImport(e) {
 }
 
 // ============================================================================
-// Moxfield / Archidekt URL Import
+// Deck URL Import (Moxfield / Archidekt / DeckCheck / Commander Template)
 // ============================================================================
 
+let importGeneration = 0; // a response from an older import or form session is ignored
+
+/** Drop any in-flight import: a new form session, a reset or a file upload supersedes it. */
+export function cancelDeckUrlImport() {
+  importGeneration++;
+  if (state.elements?.btnImportDeckUrl) state.elements.btnImportDeckUrl.loading = false;
+  if (state.elements?.btnRefreshSource) state.elements.btnRefreshSource.loading = false;
+}
+
 /**
- * Detect a deck URL/ID's source and fetch it. Shared by the add-deck and
- * edit-deck URL importers so the detection rules stay in one place.
- * @returns {Promise<{serviceName: string, deckData: Object}>}
- * @throws if the source can't be detected.
+ * Fill the deck form from a deck URL. Add mode fills name, bracket and list
+ * and leaves the URL pending in state.addSourceUrl; edit mode replaces only
+ * the list and leaves it in state.editSourceUrl. Each save reads only its
+ * own (#377). Also the edit form's "Refresh from saved link", passing
+ * deck.sourceUrl.
  */
-async function resolveDeckSource(urlOrId) {
-  if (urlOrId.includes('archidekt.com') || extractArchidektId(urlOrId)) {
-    if (urlOrId.includes('archidekt.com') || /^\d+$/.test(urlOrId)) {
-      return { serviceName: 'Archidekt', deckData: await importFromArchidekt(urlOrId) };
+export async function handleDeckUrlImport(urlOrId = state.elements.deckUrl?.value?.trim(), btn = state.elements.btnImportDeckUrl) {
+  if (!urlOrId) {
+    showImportError('Please enter a deck URL.');
+    return;
+  }
+
+  hideImportMessages();
+  // Supersede any import in flight, spinner included (Refresh over Import)
+  cancelDeckUrlImport();
+  const generation = importGeneration;
+  const editing = state.deckFormMode === 'edit';
+  if (btn) btn.loading = true;
+
+  try {
+    const { serviceName, deckData } = await resolveDeckSource(urlOrId);
+    if (generation !== importGeneration) return;
+
+    if (!editing) {
+      if (state.elements.deckName) state.elements.deckName.value = deckData.name || '';
+      if (deckData.bracket && state.elements.deckBracket) state.elements.deckBracket.value = String(deckData.bracket);
     }
-    return { serviceName: 'Moxfield', deckData: await importFromMoxfield(urlOrId) };
-  }
-  if (urlOrId.includes('moxfield.com') || extractMoxfieldId(urlOrId)) {
-    return { serviceName: 'Moxfield', deckData: await importFromMoxfield(urlOrId) };
-  }
-  throw new Error('Could not detect deck source. Please use a Moxfield or Archidekt URL.');
-}
-
-export async function handleMoxfieldImport() {
-  const urlOrId = state.elements.moxfieldUrl?.value?.trim();
-  if (!urlOrId) {
-    showMoxfieldError('Please enter a deck URL.');
-    return;
-  }
-
-  hideMoxfieldMessages();
-  const btn = state.elements.btnImportMoxfield;
-  if (btn) btn.loading = true;
-
-  try {
-    const { serviceName, deckData } = await resolveDeckSource(urlOrId);
-
-    if (state.elements.deckName) state.elements.deckName.value = deckData.name || '';
     if (state.elements.deckList) state.elements.deckList.value = toDecklistText(deckData);
+    if (editing) {
+      state.editSourceUrl = deckData.sourceUrl || null;
+      state.editImported = true;
+    } else state.addSourceUrl = deckData.sourceUrl || null;
     // Commander fields auto-fill from the text's Commander section (#147)
-    syncCommanderFieldsFromText(addCommanderRefs());
+    syncCommanderFieldsFromText(commanderRefs());
+    // A deck with no commander is Constructed (#29); its importer kept the Sideboard
+    setDeckFormat(isConstructedDeck(deckData) ? 'constructed' : 'commander');
 
-    logToSupabase('info', 'url_import', { service: serviceName, name: deckData.name, cardCount: deckData.cards.length });
-    showMoxfieldSuccess(`Imported "${deckData.name}" from ${serviceName} (${deckData.cards.length} cards). Review the form and click "Add Deck" to save.`);
+    if (!editing) logToSupabase('info', 'url_import', { service: serviceName, name: deckData.name, cardCount: deckData.cards.length });
+    showImportSuccess(editing
+      ? `Imported "${deckData.name}" from ${serviceName} (${deckData.cards.length} cards). Review and select "Save changes" to update.`
+      : `Imported "${deckData.name}" from ${serviceName} (${deckData.cards.length} cards). Review the form and select "Add deck" to save.`);
 
-    if (state.elements.moxfieldUrl) state.elements.moxfieldUrl.value = '';
-    if (state.elements.moxfieldImportSection) state.elements.moxfieldImportSection.open = false;
-
+    if (state.elements.deckUrl) state.elements.deckUrl.value = '';
   } catch (err) {
+    if (generation !== importGeneration) return;
     console.error('Deck import error:', err);
-    logToSupabase('error', 'url_import_failed', { error: err.message });
-    showMoxfieldError(err.message || 'Failed to import deck.');
+    if (!editing) logToSupabase('error', 'url_import_failed', { error: err.message });
+    showImportError(err.message || 'Failed to import deck.');
   } finally {
-    if (btn) btn.loading = false;
-  }
-}
-
-// Edit dialog URL import
-export async function handleEditUrlImport() {
-  const urlOrId = state.elements.editImportUrl?.value?.trim();
-  if (!urlOrId) {
-    showEditImportError('Please enter a deck URL.');
-    return;
-  }
-
-  hideEditImportMessages();
-  const btn = state.elements.btnEditImportUrl;
-  if (btn) btn.loading = true;
-
-  try {
-    const { serviceName, deckData } = await resolveDeckSource(urlOrId);
-
-    if (state.elements.editDeckList) state.elements.editDeckList.value = toDecklistText(deckData);
-    syncCommanderFieldsFromText(editCommanderRefs());
-
-    showEditImportSuccess(`Imported "${deckData.name}" from ${serviceName} (${deckData.cards.length} cards). Review and click "Save Changes" to update.`);
-
-    if (state.elements.editImportUrl) state.elements.editImportUrl.value = '';
-    if (state.elements.editImportSection) state.elements.editImportSection.open = false;
-
-  } catch (err) {
-    console.error('Edit deck import error:', err);
-    showEditImportError(err.message || 'Failed to import deck.');
-  } finally {
-    if (btn) btn.loading = false;
+    if (btn && generation === importGeneration) btn.loading = false;
   }
 }
 
@@ -209,32 +333,17 @@ export async function handleEditUrlImport() {
 // Import message helpers
 // ============================================================================
 
-function showMoxfieldError(message) {
-  if (state.elements.moxfieldError) { state.elements.moxfieldError.textContent = message; state.elements.moxfieldError.hidden = false; }
-  if (state.elements.moxfieldSuccess) state.elements.moxfieldSuccess.hidden = true;
+function showImportError(message) {
+  if (state.elements.deckUrlError) { state.elements.deckUrlError.textContent = message; state.elements.deckUrlError.hidden = false; }
+  if (state.elements.deckUrlSuccess) state.elements.deckUrlSuccess.hidden = true;
 }
 
-function showMoxfieldSuccess(message) {
-  if (state.elements.moxfieldSuccess) { state.elements.moxfieldSuccess.textContent = message; state.elements.moxfieldSuccess.hidden = false; }
-  if (state.elements.moxfieldError) state.elements.moxfieldError.hidden = true;
+function showImportSuccess(message) {
+  if (state.elements.deckUrlSuccess) { state.elements.deckUrlSuccess.textContent = message; state.elements.deckUrlSuccess.hidden = false; }
+  if (state.elements.deckUrlError) state.elements.deckUrlError.hidden = true;
 }
 
-function hideMoxfieldMessages() {
-  if (state.elements.moxfieldError) state.elements.moxfieldError.hidden = true;
-  if (state.elements.moxfieldSuccess) state.elements.moxfieldSuccess.hidden = true;
-}
-
-function showEditImportError(message) {
-  if (state.elements.editImportError) { state.elements.editImportError.textContent = message; state.elements.editImportError.hidden = false; }
-  if (state.elements.editImportSuccess) state.elements.editImportSuccess.hidden = true;
-}
-
-function showEditImportSuccess(message) {
-  if (state.elements.editImportSuccess) { state.elements.editImportSuccess.textContent = message; state.elements.editImportSuccess.hidden = false; }
-  if (state.elements.editImportError) state.elements.editImportError.hidden = true;
-}
-
-export function hideEditImportMessages() {
-  if (state.elements.editImportError) state.elements.editImportError.hidden = true;
-  if (state.elements.editImportSuccess) state.elements.editImportSuccess.hidden = true;
+export function hideImportMessages() {
+  if (state.elements?.deckUrlError) state.elements.deckUrlError.hidden = true;
+  if (state.elements?.deckUrlSuccess) state.elements.deckUrlSuccess.hidden = true;
 }

@@ -1,13 +1,6 @@
 [build]
   publish = "."
-  functions = "netlify/functions"
-
-[functions]
-  node_bundler = "esbuild"
-  included_files = ["netlify/functions/**"]
-
-[context.production]
-  environment = { AWS_LAMBDA_JS_RUNTIME = "nodejs18.x" }
+  command = "node scripts/check-schema.mjs"
 
 # Edge Functions
 [[edge_functions]]
@@ -17,6 +10,14 @@
 [[edge_functions]]
   path = "/api/archidekt-edge"
   function = "archidekt-edge"
+
+[[edge_functions]]
+  path = "/api/deckcheck-edge"
+  function = "deckcheck-edge"
+
+[[edge_functions]]
+  path = "/api/commandertemplate-edge"
+  function = "commandertemplate-edge"
 
 [[edge_functions]]
   path = "/api/stripe-checkout"
@@ -31,6 +32,10 @@
   function = "stripe-webhook-edge"
 
 [[edge_functions]]
+  path = "/api/account-delete"
+  function = "account-delete-edge"
+
+[[edge_functions]]
   path = "/api/commission"
   function = "commission-edge"
 
@@ -42,13 +47,21 @@
   path = "/api/gallery-notify"
   function = "gallery-notify-edge"
 
-# Headers for the functions
-[[headers]]
-  for = "/.netlify/functions/*"
-  [headers.values]
-    Access-Control-Allow-Origin = "*"
-    Access-Control-Allow-Headers = "Content-Type"
-    Access-Control-Allow-Methods = "GET, POST, OPTIONS"
+[[edge_functions]]
+  path = "/api/prism-savings"
+  function = "prism-savings-edge"
+
+[[edge_functions]]
+  path = "/api/discord-interactions"
+  function = "discord-interactions-edge"
+
+# The address on the printed 1-year cards (#574). 302, so the cards outlive a
+# change of page. No fragment in `to`: the browser then keeps the visitor's own,
+# so /redeem#claim=CODE fills the code in like the emailed link.
+[[redirects]]
+  from = "/redeem"
+  to = "/profile.html?redeem=1"
+  status = 302
 
 # ============================================================
 # Stop serving repo internals
@@ -76,6 +89,18 @@
 
 [[redirects]]
   from = "/docs/*"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/research_notes/*"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/reports/*"
   to = "/404.html"
   status = 404
   force = true
