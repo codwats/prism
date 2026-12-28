@@ -65,7 +65,7 @@
     <wa-page mobile-breakpoint="1000">
       <main>
         <!-- Hero Section -->
-        <section class="wa-stack wa-gap-m wa-align-items-center" style="padding-block: clamp(var(--wa-space-s), 8vw, var(--wa-space-3xl));">
+        <section id="home-hero" class="wa-stack wa-gap-m wa-align-items-center" style="padding-block: clamp(var(--wa-space-s), 8vw, var(--wa-space-3xl));">
           <!-- Eyebrow role per DESIGN.md §3: halyard-micro 14px/500, 0.05em tracking.
                This string is named there as the eyebrow, so it takes the body face,
                not the heading serif it was rendering in. -->
@@ -352,7 +352,11 @@
     <script type="module">
       import { initLayout } from './js/layout.js';
       import { formatUsd as usd } from './js/modules/savings.js';
+      import { DEFAULT_COLORS } from './js/modules/processor.js';
+      import { initHeroLight } from './js/hero-light.js';
       initLayout({ activePage: 'home' });
+
+      initHeroLight(document.getElementById('home-hero'), DEFAULT_COLORS.slice(0, 5)).catch(console.warn);
 
       // Site savings counter: counts up once, when it first scrolls into view.
       fetch('/api/prism-savings').then(r => (r.ok ? r.json() : null)).then(data => {
