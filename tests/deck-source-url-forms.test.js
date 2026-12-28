@@ -181,3 +181,13 @@ test('slot row: Add shows the next free slot with Change off; Edit opens Move fo
 	assert.equal(dot.label, 'Side A - Slot 2');
 	assert.deepEqual(dot.change, { groupId: 'g' });
 });
+
+test('the open-list button links a saved web URL and hides for anything else', () => {
+	const [deck] = state.currentPrism.decks;
+	for (const [sourceUrl, shown] of [['https://moxfield.com/decks/first', true], ['javascript:alert(1)', false], [undefined, false]]) {
+		deck.sourceUrl = sourceUrl;
+		setDeckFormMode('edit', deck.id);
+		assert.equal(elements.btnOpenSource.hidden, !shown);
+		assert.equal(elements.btnOpenSource.href, shown ? sourceUrl : '');
+	}
+});
