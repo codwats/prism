@@ -16,11 +16,12 @@ import {
   syncCommanderFieldsFromText,
   applyCommanderFieldsToText,
   handleTwoCommandersToggle,
-  setDeckFormat,
+  handleFormatPick,
   commanderRefs,
   openAddDeckDialog,
-  closeDeckDialog,
-  endDeckFormSession,
+  requestCloseDeckDialog,
+  handleDeckDialogHide,
+  handleDiscardDeck,
   handleChangeSlot,
 } from './deck-form.js';
 import { handleFileUpload, handleJsonImport, answerImportReplace, handleDeckUrlImport, openCubeDialog, handleLoadCube, updateCubeCapacity, setAllCubeTags, handleCreateCubePrism } from './deck-import.js';
@@ -87,12 +88,10 @@ export function setupEventListeners() {
     state.elements.btnResetForm.addEventListener('click', resetDeckForm);
   }
   state.elements.btnOpenAddDeck?.addEventListener('click', openAddDeckDialog);
-  state.elements.btnCancelDeckForm?.addEventListener('click', closeDeckDialog);
-  // Escape or the close button: drop whatever the session left pending.
-  // wa-hide bubbles from components inside the form, so check the target.
-  state.elements.deckDialog?.addEventListener('wa-hide', (e) => {
-    if (e.target === state.elements.deckDialog) endDeckFormSession();
-  });
+  state.elements.btnCancelDeckForm?.addEventListener('click', requestCloseDeckDialog);
+  state.elements.deckDialog?.addEventListener('wa-hide', handleDeckDialogHide);
+  state.elements.btnKeepEditing?.addEventListener('click', () => state.elements.discardDeckDialog?.removeAttribute('open'));
+  state.elements.btnDiscardDeck?.addEventListener('click', handleDiscardDeck);
   state.elements.btnChangeSlot?.addEventListener('click', handleChangeSlot);
 
   // Commander fields <-> decklist text sync (#147)
@@ -101,7 +100,7 @@ export function setupEventListeners() {
   refs.field1?.addEventListener('change', () => applyCommanderFieldsToText(refs));
   refs.field2?.addEventListener('change', () => applyCommanderFieldsToText(refs));
   refs.toggle?.addEventListener('change', () => handleTwoCommandersToggle(refs));
-  state.elements.deckFormat?.addEventListener('change', () => setDeckFormat(state.elements.deckFormat.value));
+  state.elements.deckFormat?.addEventListener('change', handleFormatPick);
 
   // Dedicated commander copies (#145), Proxies (#547), Pool marks (#548) and the proxy mark (#549) — per-PRISM synced
   // settings; write path: flag + its own merge timestamp + prism.updatedAt,

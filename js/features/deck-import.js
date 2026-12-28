@@ -283,6 +283,10 @@ export function cancelDeckUrlImport() {
  * deck.sourceUrl.
  */
 export async function handleDeckUrlImport(urlOrId = state.elements.deckUrl?.value?.trim(), btn = state.elements.btnImportDeckUrl) {
+  // The answer shows under the button that asked
+  const { deckImportMessages: messages, deckSourceGroup, deckUrlGroup, btnRefreshSource } = state.elements;
+  const host = btn === btnRefreshSource ? deckSourceGroup : deckUrlGroup;
+  if (messages && messages.parentElement !== host) host?.append(messages);
   if (!urlOrId) {
     showImportError('Please enter a deck URL.');
     return;

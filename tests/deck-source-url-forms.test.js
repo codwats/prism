@@ -53,7 +53,7 @@ globalThis.fetch = async (url, init) => {
 const { state } = await import('../js/core/state.js');
 const { createPrism, createDeck } = await import('../js/modules/processor.js');
 const { handleDeckUrlImport } = await import('../js/features/deck-import.js');
-const { handleDeckFormSubmit, setDeckFormMode, openAddDeckDialog, closeDeckDialog, deckFormSlot } = await import('../js/features/deck-form.js');
+const { handleDeckFormSubmit, setDeckFormMode, openAddDeckDialog, closeDeckDialog, deckFormSlot, handleFormatPick, handleDeckDialogHide, handleDiscardDeck } = await import('../js/features/deck-form.js');
 const { handleEditClick } = await import('../js/features/deck-list.js');
 
 state.elements = elements;
@@ -190,4 +190,39 @@ test('the open-list button links a saved web URL and hides for anything else', (
 		assert.equal(elements.btnOpenSource.hidden, !shown);
 		assert.equal(elements.btnOpenSource.href, shown ? sourceUrl : '');
 	}
+});
+
+test('Commander → Constructed → Commander keeps the commander, unless it left the list', () => {
+	openAddDeckDialog();
+	elements.deckList.value = list('Opt');
+	const pick = (format) => { elements.deckFormat.value = format; handleFormatPick(); };
+	pick('constructed');
+	assert.ok(!elements.deckList.value.includes('Commander'));
+	pick('commander');
+	assert.equal(elements.deckCommander.value, 'Ayula, Queen Among Bears');
+	assert.match(elements.deckList.value, /^Commander\n1 Ayula, Queen Among Bears/);
+
+	pick('constructed');
+	elements.deckList.value = '4 Shock';
+	pick('commander');
+	assert.equal(elements.deckList.value, '4 Shock');
+	closeDeckDialog();
+});
+
+test('closing asks only when entries would be lost', () => {
+	const hide = () => {
+		let held = false;
+		handleDeckDialogHide({ target: elements.deckDialog, preventDefault: () => { held = true; } });
+		return held;
+	};
+	handleEditClick(state.currentPrism.decks[0].id);
+	assert.equal(hide(), false, 'nothing changed');
+
+	handleEditClick(state.currentPrism.decks[0].id);
+	elements.deckName.value = 'Half typed';
+	assert.equal(hide(), true, 'an edited name holds the dialog open');
+	assert.equal(state.deckFormMode, 'edit', 'the session is still running');
+	handleDiscardDeck();
+	assert.equal(hide(), false, 'discarding lets it close');
+	assert.equal(state.deckFormMode, 'add');
 });

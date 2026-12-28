@@ -63,6 +63,8 @@ import {
   showParseErrors,
   setDeckFormat,
   isConstructedForm,
+  rememberOpenedValues,
+  skippedLinesNote,
 } from "./deck-form.js";
 import { renderAll } from "./init.js";
 import { openStripeReorderDialog, openGroupReorderDialog } from "./stripe-reorder-dialog.js";
@@ -289,6 +291,7 @@ export function handleEditClick(deckId) {
       : "";
   }
 
+  rememberOpenedValues();
   state.elements.deckDialog?.setAttribute('open', '');
 }
 
@@ -420,6 +423,7 @@ export async function handleEditConfirm() {
     message += ` ${removedCount} card${removedCount > 1 ? "s" : ""} marked for removal.`;
   if (autoClearedCount > 0)
     message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
+  message += skippedLinesNote(parseResult.errors);
   showSuccess(message);
 }
 

@@ -54,12 +54,54 @@ export const currentFormSession = () => formSession;
 
 export function endDeckFormSession() {
   formSession++;
+  openedWith = null;
+  droppedCommanders = [];
   cancelDeckUrlImport();
   state.deckFormMode = "add";
   state.deckToEdit = null;
   state.addSourceUrl = null;
   state.editSourceUrl = null;
   state.editImported = false;
+}
+
+// What the dialog's fields held when it opened; null while no dialog session runs.
+let openedWith = null;
+
+function formValues() {
+  const els = state.elements;
+  return [
+    els.deckName, els.deckCommander, els.deckCommander2, els.deckFormat,
+    els.deckBracket, els.deckColor, els.deckList, els.deckUrl,
+  ].map((el) => String(el?.value ?? "")).join("\0");
+}
+
+/** Call once the dialog's fields are filled; closing asks only if they differ from this. */
+export function rememberOpenedValues() {
+  openedWith = formValues();
+}
+
+/** Unsaved entries in the dialog. A save under way still lands after a close, so it doesn't count. */
+const hasUnsavedEntries = () => openedWith !== null && !_saving && formValues() !== openedWith;
+
+/** Cancel: close, or ask first when that would lose entries. */
+export function requestCloseDeckDialog() {
+  if (hasUnsavedEntries()) state.elements.discardDeckDialog?.setAttribute("open", "");
+  else closeDeckDialog();
+}
+
+/** Escape or the close button: hold the dialog open and ask when entries would be lost. */
+export function handleDeckDialogHide(e) {
+  // wa-hide bubbles from components inside the form, so check the target.
+  if (e.target !== state.elements.deckDialog) return;
+  if (hasUnsavedEntries()) {
+    e.preventDefault();
+    state.elements.discardDeckDialog?.setAttribute("open", "");
+  } else endDeckFormSession();
+}
+
+export function handleDiscardDeck() {
+  state.elements.discardDeckDialog?.removeAttribute("open");
+  closeDeckDialog();
 }
 
 /** Start a session in `mode` ('add' | 'edit'; edit needs deckId) and relabel the form. */
@@ -80,6 +122,8 @@ export function setDeckFormMode(mode, deckId = null) {
       ? "The deck must be public. Import replaces the list and keeps the name and color."
       : "The deck must be public. Import fills in the name, commander, bracket and list.";
   }
+  // One loud link button at a time: Refresh when there is a saved link, else Import
+  if (els.btnImportDeckUrl) els.btnImportDeckUrl.appearance = deck?.sourceUrl ? "outlined" : "accent";
   if (els.btnRefreshSource) {
     els.btnRefreshSource.hidden = !deck?.sourceUrl;
     els.btnRefreshSource.title = deck?.sourceUrl || "";
@@ -90,6 +134,7 @@ export function setDeckFormMode(mode, deckId = null) {
     els.btnOpenSource.hidden = !url;
     els.btnOpenSource.href = url;
   }
+  if (els.deckSourceGroup) els.deckSourceGroup.hidden = !(deck?.sourceUrl || deck?.cardsUpdatedAt || deck?.createdAt);
   if (els.deckListUpdated) els.deckListUpdated.hidden = !editing;
   renderDeckFormSlot();
 }
@@ -101,6 +146,7 @@ export function openAddDeckDialog() {
   }
   setDeckFormMode("add");
   resetDeckForm();
+  rememberOpenedValues();
   state.elements.deckDialog?.setAttribute("open", "");
 }
 
@@ -388,7 +434,28 @@ export function setDeckFormat(format) {
     els.deckCommander.required = !constructed;
   }
   if (els.deckTwoCommanders) els.deckTwoCommanders.hidden = constructed;
+  if (els.deckCommanderGroup) els.deckCommanderGroup.hidden = constructed; // or its gap stays
   if (els.deckBracket) els.deckBracket.hidden = constructed;
+}
+
+// Commanders the picker's switch to Constructed took the flag from.
+let droppedCommanders = [];
+
+/** The player changed the format. Back to Commander restores what Constructed dropped, if still in the list. */
+export function handleFormatPick() {
+  const refs = commanderRefs();
+  const cards = parseDecklist(refs.textarea?.value || "").cards;
+  if (isConstructedForm()) {
+    droppedCommanders = cards.filter((c) => c.isCommander).map((c) => c.name);
+    setDeckFormat("constructed");
+    return;
+  }
+  setDeckFormat("commander");
+  const inList = new Set(cards.map((c) => normalizeCardName(c.name)));
+  const back = droppedCommanders.filter((name) => inList.has(normalizeCardName(name)));
+  if (back.length === 0) return;
+  refs.textarea.value = rewriteDecklistCommanders(refs.textarea.value, back);
+  syncCommanderFieldsFromText(refs);
 }
 
 // ============================================================================
@@ -561,6 +628,7 @@ export async function handleDeckSubmit(e) {
     if (autoClearedCount > 0) {
       message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
     }
+    message += skippedLinesNote(parseResult.errors);
     showSuccess(message);
   } finally {
     _submitting = false;
@@ -648,6 +716,12 @@ export function showParseErrors(errors) {
       </ul>
     </wa-callout>
   `;
+}
+
+/** The form closes on save, so the toast is the only place left to say a line was dropped. */
+export function skippedLinesNote(errors) {
+  if (errors.length === 0) return "";
+  return ` ${errors.length} line${errors.length > 1 ? "s" : ""} couldn't be read and ${errors.length > 1 ? "were" : "was"} skipped.`;
 }
 
 export function hideParseErrors() {

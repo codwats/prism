@@ -37,6 +37,12 @@ function getElements() {
 
     // Deck form (#450): one form for Add and Edit
     deckForm: document.getElementById('deck-form'),
+    deckSourceGroup: document.getElementById('deck-source-group'),
+    deckUrlGroup: document.getElementById('deck-url-group'),
+    deckImportMessages: document.getElementById('deck-import-messages'),
+    discardDeckDialog: document.getElementById('discard-deck-dialog'),
+    btnKeepEditing: document.getElementById('btn-keep-editing'),
+    btnDiscardDeck: document.getElementById('btn-discard-deck'),
     deckFormInlineHost: document.getElementById('deck-form-inline-host'),
     deckFormActions: document.getElementById('deck-form-actions'),
     addDeckCard: document.getElementById('add-deck-card'),
@@ -46,6 +52,7 @@ function getElements() {
     deckName: document.getElementById('deck-name'),
     deckCommander: document.getElementById('deck-commander'),
     deckCommander2: document.getElementById('deck-commander-2'),
+    deckCommanderGroup: document.getElementById('deck-commander-group'),
     deckTwoCommanders: document.getElementById('deck-two-commanders'),
     deckBracket: document.getElementById('deck-bracket'),
     deckFormat: document.getElementById('deck-format'),
