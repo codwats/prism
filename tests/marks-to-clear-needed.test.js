@@ -421,6 +421,53 @@ test('the same for a dot variant, whose whole group moves: its dot and the group
 	assert.deepEqual(toClear(), listed);
 });
 
+// #617: V gains Opt, so W's own mark on it goes stale; both cards are then ticked.
+const GREEN = '#00FF00';
+async function useStaleSibling(splitStyle, extra = []) {
+	const g = createSplitGroup({ name: 'G', sideAPosition: 1, sideAColor: BLUE, splitStyle });
+	g.childDeckIds = ['V', 'W'];
+	const [v, w] = splitStyle === 'dots' ? [null, null] : [30, 31];
+	use([deck('V', v, RED, [card('Sol Ring'), ...extra], { splitGroupId: g.id }), deck('W', w, GREEN, [card('Sol Ring'), card('Opt')], { splitGroupId: g.id })], [g]);
+	await edit('V', ['Sol Ring', 'Opt', ...extra.map((c) => c.name)].map((n) => `1 ${n}`).join('\n'));
+	assert.deepEqual(toClear(), [`Opt ${w ?? 1} ${GREEN} x1`]);
+	localStorage.removeItem('prism_recent_list_edits');
+	state.currentPrism.markedCards = ['Sol Ring', 'Opt'];
+	save(state.currentPrism);
+}
+
+test('a card leaving a dot variant in the save that moves the group keeps the other variant\'s old dot listed (#617)', async () => {
+	reset();
+	await useStaleSibling('dots');
+	await editAndMove('V', '1 Sol Ring', 5);
+	assert.equal(state.currentPrism.splitGroups[0].sideAPosition, 5);
+	assert.deepEqual(toClear(), [`Opt 1 ${GREEN} x1`]);
+	assert.deepEqual(S.getCurrentPrism().markedCards, ['Sol Ring']);
+});
+
+test('the same save still lists the marks of a card that leaves at the slot they are painted on', async () => {
+	reset();
+	await useStaleSibling('dots', [card('Island')]);
+	await editAndMove('V', '1 Sol Ring', 5);
+	assert.deepEqual(toClear().toSorted(), [`Island 1 ${BLUE} x1`, `Island 1 ${RED} x1`, `Opt 1 ${GREEN} x1`]);
+});
+
+test('with no move the other variant\'s dot is needed where it is: nothing to clear, still Done', async () => {
+	reset();
+	await useStaleSibling('dots');
+	await edit('V', '1 Sol Ring');
+	assert.deepEqual(toClear(), []);
+	assert.deepEqual(S.getCurrentPrism().markedCards, ['Sol Ring', 'Opt']);
+});
+
+test('a stripe variant that moves leaves the other variant\'s stripe in place: nothing to clear, still Done', async () => {
+	reset();
+	await useStaleSibling('stripes');
+	await editAndMove('V', '1 Sol Ring', 40);
+	assert.equal(state.currentPrism.decks[0].stripePosition, 40);
+	assert.deepEqual(toClear(), []);
+	assert.deepEqual(S.getCurrentPrism().markedCards, ['Sol Ring', 'Opt']);
+});
+
 // ---------------------------------------------------------------------------
 // Copies back in a multi-batch card (#618)
 // ---------------------------------------------------------------------------
