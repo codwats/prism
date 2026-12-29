@@ -409,6 +409,8 @@ export async function handleEditConfirm() {
   // The deck moves in this save: a card coming back needs its mark at the new
   // slot, so its rows at the old one must not count as painted again below. Nor
   // must another dot variant's row for a card leaving this one: its dot moves too (#617).
+  // Nor this variant's own for a card leaving it for good (#626); a partial cut
+  // stays in, or trackStaleMarks writes a second row for the same mark.
   const oldSlotRows = new Set();
   if (slotMove) {
     const slot = getRemovalStripePosition(state.currentPrism, deck);
@@ -416,11 +418,12 @@ export async function handleEditConfirm() {
     const removedNames = new Set(removedFromDeck.map((c) => c.normalizedName));
     const dotGroup = state.currentPrism.splitGroups?.find((g) => g.id === slotMove.groupId);
     const otherVariants = (dotGroup?.childDeckIds || []).filter((id) => id !== deck.id);
+    const goneNames = new Set(dotGroup?.splitStyle === "dots" ? removedFromDeck.filter((c) => !c.newQuantity).map((c) => c.normalizedName) : []);
     for (const rc of state.currentPrism.removedCards) {
       if (rc.stripePosition !== slot) continue;
       const cardName = normalizeCardName(rc.cardName);
       const own = rc.deckId === deck.id || rc.deckId === deck.splitGroupId;
-      if ((own && addedNames.has(cardName))
+      if ((own && (addedNames.has(cardName) || goneNames.has(cardName)))
         || (otherVariants.includes(rc.deckId) && removedNames.has(cardName))) oldSlotRows.add(rc);
     }
     state.currentPrism.removedCards = state.currentPrism.removedCards.filter((rc) => !oldSlotRows.has(rc));
