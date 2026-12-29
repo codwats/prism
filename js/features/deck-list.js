@@ -419,7 +419,7 @@ export async function handleEditConfirm() {
   const stillPainted = clearReturnedRemovals(state.currentPrism, deck, now);
   const stalePainted = trackStaleMarks(state.currentPrism, beforeCards, now);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
-  const unmarkedCount = unmarkedKeys.length;
+  const unmarkedCount = new Set(unmarkedKeys.map((key) => key.split("|")[0])).size; // cards: one can lose several keys
 
   state.currentPrism.updatedAt = now;
   // Moved last: the Marks to Clear rows above must name the slot that is painted now

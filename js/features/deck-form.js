@@ -629,7 +629,7 @@ export async function handleDeckSubmit(e) {
     state.currentPrism = addDeckToPrism(state.currentPrism, deck);
 
     const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies);
-    const unmarkedCount = unmarkedKeys.length;
+    const unmarkedCount = new Set(unmarkedKeys.map((key) => key.split("|")[0])).size; // cards: one can lose several keys
 
     // A deck only adds copies: a stale Pool mark may be needed again, a ticked one on more copies (#548)
     trackStalePoolMarks(state.currentPrism, beforeCards);

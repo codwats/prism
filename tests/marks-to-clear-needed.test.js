@@ -24,10 +24,11 @@ Object.assign(globalThis.document, { getElementById: () => fakeElement(), queryS
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
-const { createPrism, createDeck, createSplitGroup, addDeckToPrism, moveStripeToPosition } = await import('../js/modules/processor.js');
+const { createPrism, createDeck, createSplitGroup, addDeckToPrism, moveStripeToPosition, processCards } = await import('../js/modules/processor.js');
 const { applySwap, listedRemovals, watchListedRemovals, removalKey } = await import('../js/modules/swap.js');
 const { planSleeveReuse } = await import('../js/modules/sleeve-reuse.js');
 const { state } = await import('../js/core/state.js');
+const { isCardDone } = await import('../js/core/utils.js');
 const { handleClearRemoved, handleDeleteConfirm, handleEditClick, handleEditConfirm, handleUnsplit } = await import('../js/features/deck-list.js');
 const { setPendingSlot } = await import('../js/features/deck-form.js');
 state.elements = new Proxy({}, { get: (t, k) => (t[k] ??= fakeElement()) });
@@ -418,4 +419,144 @@ test('the same for a dot variant, whose whole group moves: its dot and the group
 	await editAndMove('V', '1 Sol Ring\n1 Opt', 5);
 	assert.equal(state.currentPrism.splitGroups[0].sideAPosition, 5);
 	assert.deepEqual(toClear(), listed);
+});
+
+// ---------------------------------------------------------------------------
+// Copies back in a multi-batch card (#618)
+// ---------------------------------------------------------------------------
+
+const SHARED = 'Island|#b|A,B|1';
+const EXTRA = 'Island|#b|A|2';
+const forgetListEdits = () => localStorage.removeItem('prism_recent_list_edits'); // a list put back is another path (#565)
+const islandDone = () => {
+	const p = S.getCurrentPrism();
+	return isCardDone(processCards(p).find((c) => c.name === 'Island'), new Set(p.markedCards));
+};
+function useIslands() {
+	const prism = use([deck('A', 1, RED, [card('Island', 3)]), deck('B', 2, BLUE, [card('Island')])]);
+	prism.markedCards = [SHARED, EXTRA];
+	save(prism);
+	assert.equal(islandDone(), true);
+}
+async function cutIslands() {
+	useIslands();
+	await edit('A', '1 Island');
+	forgetListEdits();
+}
+
+test('copies back in a deck that moved are not Done; the batch that stayed keeps its tick', async () => {
+	reset();
+	await cutIslands();
+	move('A', 7);
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), false);
+	assert.deepEqual(S.getCurrentPrism().markedCards, [SHARED]);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`]);
+});
+
+test('the same when the deck moves in the save that brings the copies back', async () => {
+	reset();
+	await cutIslands();
+	await editAndMove('A', '3 Island', 7);
+	assert.equal(islandDone(), false);
+	assert.deepEqual(S.getCurrentPrism().markedCards, [SHARED]);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`]);
+});
+
+test('copies back in a deck recolored since are not Done', async () => {
+	reset();
+	await cutIslands();
+	await recolor('A', '#00FF00');
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), false);
+	assert.deepEqual(S.getCurrentPrism().markedCards, [SHARED]);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`]);
+});
+
+test('copies back after their old marks were cleared are not Done, at the same slot too', async () => {
+	reset();
+	await cutIslands();
+	handleClearRemoved('Island', removalKey(state.currentPrism.removedCards[0]));
+	assert.deepEqual(toClear(), []);
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), false);
+	assert.deepEqual(S.getCurrentPrism().markedCards, [SHARED]);
+});
+
+test('copies a Swap brings back to a deck that moved are not Done', () => {
+	reset();
+	useIslands();
+	swap('Island', 'Opt', ['A'], { copies: 2 });
+	move('A', 7);
+	swap('Opt', 'Island', ['A'], { copies: 2 });
+	assert.equal(islandDone(), false);
+	assert.deepEqual(S.getCurrentPrism().markedCards, [SHARED]);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`, `Opt 7 ${RED} x2`]);
+});
+
+test('copies back at the same slot and color, old marks still painted, stay Done (#307)', async () => {
+	reset();
+	await cutIslands();
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), true);
+	assert.deepEqual(toClear(), []);
+});
+
+test('a deck that only moves un-ticks nothing', () => {
+	reset();
+	useIslands();
+	move('A', 7);
+	assert.equal(islandDone(), true);
+});
+
+test('sync: the tick returned copies lost stays off on both devices', async () => {
+	reset();
+	await on('A', T(0), async () => {
+		await cutIslands();
+		await S.forceSyncCurrentPrism();
+	});
+	await on('B', T(1), async () => {
+		await S.syncWithSupabase();
+		assert.deepEqual(S.getCurrentPrism().markedCards.toSorted(), [SHARED, EXTRA].toSorted());
+	});
+	await on('A', T(2), async () => {
+		state.currentPrism = S.getCurrentPrism();
+		move('A', 7);
+		await edit('A', '3 Island');
+		await S.forceSyncCurrentPrism();
+	});
+	await on('B', T(3), async () => {
+		// An unrelated change made before B hears of it
+		const p = S.getCurrentPrism();
+		p.name = 'Renamed';
+		S.savePrism(p);
+		await S.syncWithSupabase();
+	});
+	await on('A', T(4), () => S.syncWithSupabase());
+	for (const name of ['A', 'B']) {
+		await on(name, T(5), () => {
+			assert.deepEqual(S.getCurrentPrism().markedCards, [SHARED], name);
+			assert.equal(islandDone(), false, name);
+		});
+	}
+});
+
+test('the save message counts cards unchecked, not their ticks', async () => {
+	reset();
+	const prism = use([deck('A', 1, RED, [card('Sol Ring'), card('Island', 2)])]);
+	prism.markedCards = ['Sol Ring', 'Island', 'Island|#b|A|2'];
+	save(prism);
+	await edit('A', '1 Sol Ring');
+	forgetListEdits();
+	move('A', 7);
+	const messages = [];
+	const { querySelector } = document;
+	document.querySelector = (q) => (q === '#toast-container' ? { create: (m) => messages.push(m) } : querySelector(q));
+	try {
+		await edit('A', '1 Sol Ring\n2 Island');
+	} finally {
+		document.querySelector = querySelector;
+	}
+	assert.deepEqual(S.getCurrentPrism().markedCards, ['Sol Ring']);
+	assert.match(messages.at(-1), / 1 card unchecked/);
 });
