@@ -718,6 +718,47 @@ test('the same when older ticks are left from other counts (#619)', async () => 
 	assert.equal(islandDone(), true);
 });
 
+// Which outdated ticks stay when A goes to 5 decides whether A back on 3 is Done.
+async function raiseAndLowerA() {
+	assert.equal(islandDone(), true);
+	await edit('A', '5 Island');
+	forgetListEdits();
+	assert.equal(islandDone(), false);
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), true);
+}
+
+test('ticks that were batches just before are kept over older ones (#619)', async () => {
+	reset();
+	use([deck('A', 1, RED, [card('Island', 3)]), deck('B', 2, BLUE, [card('Island', 2)])]);
+	tick('Island|#b|A,B|2', 'Island|#b|A|1');
+	await edit('B', '1 Island');
+	forgetListEdits();
+	tick(SHARED, EXTRA);
+	await raiseAndLowerA();
+});
+
+test('ticks for the same deck at two counts are one claim (#619)', async () => {
+	reset();
+	useIslands();
+	await edit('A', '2 Island');
+	forgetListEdits();
+	tick('Island|#b|A|1');
+	await raiseAndLowerA();
+});
+
+test('a tick naming a deleted deck costs no other tick (#619)', async () => {
+	reset();
+	use([deck('A', 1, RED, [card('Island', 3)]), deck('B', 2, BLUE, [card('Island')]), deck('C', 3, GREEN, [card('Island')])]);
+	tick('Island|#b|A,B,C|1', EXTRA);
+	del('C');
+	tick(SHARED);
+	await edit('A', '2 Island');
+	forgetListEdits();
+	tick('Island|#b|A|1');
+	await raiseAndLowerA();
+});
+
 test('the same for a split variant, whose own stripe is on fewer copies than its group\'s (#619)', async () => {
 	reset();
 	const g = createSplitGroup({ name: 'G', sideAPosition: 1, sideAColor: BLUE, splitStyle: 'stripes' });

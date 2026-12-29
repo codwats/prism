@@ -647,22 +647,22 @@ function dropOverclaimed(prism, card, before, marks, dropped) {
 export function unmarkCardsWithNewStripes(prism, before, stillPainted = []) {
   if (!prism?.markedCards?.length) return [];
   const gained = new Map(); // card name -> deck names of the marks that gained copies
-  const batchKeys = new Set(); // batch keys to drop
+  const keysToDrop = new Set(); // batch keys
   for (const card of processCards(prism)) {
     const marks = gainedMarks(card, before.get(card.name), stillPainted);
     if (!marks.length) continue;
     gained.set(card.name, new Set(marks.map((m) => m.stripe.deckName)));
     const carries = (batch, mark) => batch.stripes.some((s) => markId(s) === markId(mark.stripe));
     const newBatches = card.batches.filter((b) => !before.batchKeys.has(b.key));
-    for (const b of newBatches) if (marks.some((m) => carries(b, m))) batchKeys.add(b.key);
+    for (const b of newBatches) if (marks.some((m) => carries(b, m))) keysToDrop.add(b.key);
     // A recolor alone makes no new batch: the ticks stay, as for a deck that moves.
-    dropOverclaimed(prism, card, before, marks.filter((m) => newBatches.some((b) => carries(b, m))), batchKeys);
+    dropOverclaimed(prism, card, before, marks.filter((m) => newBatches.some((b) => carries(b, m))), keysToDrop);
   }
   const unmarkedKeys = [];
   prism.markedCards = prism.markedCards.filter((cardKey) => {
     const bar = cardKey.indexOf("|");
     const deckNames = gained.get(bar < 0 ? cardKey : cardKey.slice(0, bar));
-    if (!batchKeys.has(cardKey) && (!deckNames || (bar >= 0 && !deckNames.has(cardKey.slice(bar + 1))))) return true;
+    if (!keysToDrop.has(cardKey) && (!deckNames || (bar >= 0 && !deckNames.has(cardKey.slice(bar + 1))))) return true;
     unmarkedKeys.push(cardKey);
     return false;
   });
