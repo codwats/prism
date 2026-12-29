@@ -10,7 +10,7 @@ import { setCardMarked } from './deck-list.js';
 import { renderResults, updateMarkedProgress } from './results.js';
 import { getColorName, formatSlotLabel } from '../modules/processor.js';
 import { escapeHtml, rowDoneKey, rowImageName } from '../core/utils.js';
-import { printingLabel } from '../modules/printings.js';
+import { printingLabel, batchPrintsLabel, allPlanned } from '../modules/printings.js';
 import { openPrintingPicker, isPrintingPickerOpen } from './printing-picker.js';
 import { isHoleMark, holeMarkText } from '../modules/proxy-mark.js';
 
@@ -184,8 +184,8 @@ async function renderCurrentScryCard() {
   const side = document.createElement('div');
   side.className = 'scry-legend';
   const printing = card.isToken ? '' : `<div class="scry-printing wa-cluster wa-gap-xs">
-    ${card.printingKey ? `<span>${escapeHtml(printingLabel(card.printingKey))}</span>` : ''}
-    <wa-button size="s" appearance="outlined" variant="neutral" class="card-printing-btn">Choose printing</wa-button>
+    ${card.printingKey ? `<span>${escapeHtml(card.prints ? batchPrintsLabel(card) : printingLabel(card.printingKey))}</span>` : ''}
+    ${allPlanned(card) ? '' : '<wa-button size="s" appearance="outlined" variant="neutral" class="card-printing-btn">Choose printing</wa-button>'}
   </div>`;
   side.innerHTML = `${copiesLine}<ul class="stripe-detail">${legend}</ul>${printing}`;
   side.querySelector('.card-printing-btn')?.addEventListener('click', () => choosePrinting(card));
@@ -234,7 +234,7 @@ function choosePrinting(card) {
   const s = session;
   openPrintingPicker(screenName(card), {
     onPick: (key) => {
-      for (const row of s.rows) if (!row.isToken && screenName(row) === screenName(card)) row.printingKey = key;
+      for (const row of s.rows) if (!row.isToken && !row.prints && screenName(row) === screenName(card)) row.printingKey = key;
       if (s === session) renderCurrentScryCard();
     },
   });

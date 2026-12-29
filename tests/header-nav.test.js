@@ -8,7 +8,7 @@ const { initLayout, navHtml, navFocusTarget, updateNavForMembership } = await im
 
 const hrefs = (html) => [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
 const FREE = ['build', 'surplus', 'calendar', 'gallery', 'guide', 'tools'].map((p) => `${p}.html`);
-const EXTRAS = ['swap-planner.html', 'compare-prisms.html', 'mpc-stripes.html'];
+const EXTRAS = ['swap-planner.html', 'compare-prisms.html', 'mpc-stripes.html', 'land-planner.html'];
 
 for (const [who, member, pages] of [['anyone else', false, FREE], ['a Member', true, [...FREE, ...EXTRAS]]]) {
   test(`the nav for ${who} links each page once on desktop and once on phones, and no others`, () => {

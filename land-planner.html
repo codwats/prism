@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en" class="wa-cloak">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Members-only Extra: not for search engines -->
+    <meta name="robots" content="noindex,nofollow" />
+    <title>Land Planner - PRISM</title>
+    <style>.wa-cloak { visibility: hidden; }</style>
+    <style>wa-page:not(:defined) { visibility: hidden; }</style>
+    <!-- CDN resilience. Both rules above hide the page until Web Awesome loads, and
+         nothing removes them if it never does, so a blocked or stalled kit leaves a
+         blank white document. Reveal at 5s regardless: unstyled but readable beats
+         invisible. WA removes the class itself on a normal load, well before this. -->
+    <style>
+      @keyframes prism-uncloak { to { visibility: visible; } }
+      .wa-cloak,
+      wa-page:not(:defined) { animation: prism-uncloak 0s linear 5s forwards; }
+    </style>
+    <!-- iOS Home Screen icon (layout.js injects these as a fallback) -->
+    <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+    <link rel="manifest" href="./assets/site.webmanifest" />
+    <meta name="theme-color" content="#281645" />
+    <meta name="apple-mobile-web-app-title" content="PRISM" />
+    <!-- Preconnect to CDNs (Supabase SDK on cdn.jsdelivr.net is lazy-loaded for logged-in users) -->
+    <link rel="preconnect" href="https://ka-p.webawesome.com" />
+    <link rel="preconnect" href="https://ka-p.webawesome.com" crossorigin />
+    <link rel="preconnect" href="https://fonts.bunny.net" />
+    <link rel="preconnect" href="https://fonts.bunny.net" crossorigin />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+    <link rel="preconnect" href="https://use.typekit.net" />
+    <link rel="preconnect" href="https://use.typekit.net" crossorigin />
+    <!-- Web Awesome, fonts, and app CSS as static tags so the browser preload scanner
+         starts them immediately; layout.js injectHeadResources skips tags already present -->
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/themes/default.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/native.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/utilities.css" />
+    <script type="module" src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/webawesome.loader.js"></script>
+    <link rel="stylesheet" href="https://fonts.bunny.net/css2?family=Geist+Mono:wght@100..900&display=swap" />
+    <link rel="stylesheet" href="https://use.typekit.net/gbw6ibc.css" />
+    <link rel="stylesheet" href="css/custom.css" />
+  </head>
+  <body>
+    <wa-page mobile-breakpoint="1000">
+      <main class="land-planner">
+        <div class="wa-stack wa-gap-xl">
+          <div class="wa-stack wa-gap-s">
+            <div>
+              <wa-button href="build.html#results" appearance="plain" size="s">
+                <wa-icon slot="start" name="arrow-left"></wa-icon>
+                Back to Mark sleeves
+              </wa-button>
+            </div>
+            <h1 class="wa-heading-xl">Land Planner</h1>
+            <p class="wa-color-text-quiet lp-intro">
+              Choose which decks share each basic land, and which printing goes in each sleeve. It
+              starts from the split PRISM suggests.
+            </p>
+          </div>
+
+          <!-- Members-only Extra (ADR 0003): initExtraGate() in modules/membership.js.
+               A former Member keeps [data-extra-tool], read-only, under the pitch. -->
+          <div data-extra-loading class="skeleton-deck-card" aria-hidden="true">
+            <wa-skeleton effect="pulse" class="skeleton-line-title"></wa-skeleton>
+            <wa-skeleton effect="pulse" class="skeleton-line"></wa-skeleton>
+            <wa-skeleton effect="pulse" class="skeleton-line-short"></wa-skeleton>
+          </div>
+
+          <wa-card data-extra-pitch hidden>
+            <div class="wa-stack wa-gap-m">
+              <p>The Land Planner is one of the Extras included with Membership.</p>
+              <div class="wa-cluster wa-gap-m">
+                <wa-button variant="brand" data-extra-signin>Log in</wa-button>
+                <wa-button variant="brand" data-open-membership>See Membership</wa-button>
+              </div>
+            </div>
+          </wa-card>
+
+          <div data-extra-tool hidden>
+            <div class="wa-stack wa-gap-xl">
+              <p id="lp-note" hidden></p>
+              <wa-radio-group id="lp-land" label="Land" orientation="horizontal" hidden></wa-radio-group>
+              <div id="lp-summary" class="wa-stack wa-gap-m"></div>
+              <div id="lp-view"></div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </wa-page>
+
+    <wa-dialog id="printing-dialog" label="Choose printing" class="lp-printing-dialog">
+      <div class="wa-stack wa-gap-m">
+        <div class="wa-cluster wa-gap-m wa-align-items-end">
+          <wa-number-input id="printing-copies" class="lp-number" label="Copies" min="1" value="1"></wa-number-input>
+          <wa-input id="printing-filter" type="search" label="Filter by set" placeholder="Set name or code" with-clear autocomplete="off">
+            <wa-icon slot="start" name="magnifying-glass"></wa-icon>
+          </wa-input>
+        </div>
+        <p id="printing-status" class="wa-caption-m" role="status"></p>
+        <ul id="printing-list" class="printing-list" aria-label="Printings"></ul>
+      </div>
+    </wa-dialog>
+
+    <!-- Confirm window: the sleeves that need work, shown once and not stored -->
+    <wa-dialog id="lp-save-dialog" label="Save this Land plan?" class="lp-save-dialog">
+      <div id="lp-save-body" class="wa-stack wa-gap-m"></div>
+      <div slot="footer" class="wa-cluster wa-gap-s">
+        <wa-button variant="neutral" appearance="outlined" data-dialog="close">Keep editing</wa-button>
+        <wa-button id="lp-confirm" variant="brand">Save plan</wa-button>
+      </div>
+    </wa-dialog>
+
+    <wa-drawer id="membership-drawer" label="Membership" placement="end">
+      <div data-membership-content></div>
+      <wa-button slot="footer" appearance="plain" data-drawer="close">Close</wa-button>
+    </wa-drawer>
+
+    <!-- Toast notification container -->
+    <wa-toast placement="bottom-end" id="toast-container"></wa-toast>
+
+    <script type="module" src="js/land-planner.js"></script>
+  </body>
+</html>

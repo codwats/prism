@@ -3156,3 +3156,242 @@ html:has(wa-page[view='mobile']) {
   font-weight: var(--wa-font-weight-bold);
   overflow-wrap: anywhere;
 }
+
+/* ==========================================================================
+   Land Planner (#625)
+   ========================================================================== */
+
+.land-planner {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--wa-space-xl);
+}
+
+.land-planner :is(h2, h3, p, ul), .lp-save-dialog :is(p, ul) {
+  margin: 0;
+}
+
+.lp-intro {
+  max-width: 70ch;
+}
+
+.lp-swatch {
+  display: inline-block;
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  border-radius: var(--wa-border-radius-s);
+  border: var(--wa-border-width-s) solid var(--wa-color-neutral-border-loud);
+}
+
+.lp-swatch[data-dot] {
+  border-radius: var(--wa-border-radius-circle);
+}
+
+.lp-need {
+  padding: var(--wa-space-2xs) var(--wa-space-s);
+  border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  border-radius: var(--wa-border-radius-m);
+  font-size: var(--wa-font-size-s);
+}
+
+.lp-need[data-off] {
+  border-color: var(--wa-color-warning-border-loud);
+  background: var(--wa-color-warning-fill-quiet);
+  color: var(--wa-color-warning-on-quiet);
+}
+
+.lp-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  grid-auto-flow: dense; /* later tiles fill the row the open editor sits under */
+  gap: var(--wa-space-l);
+  align-items: start;
+}
+
+.lp-tile {
+  all: unset;
+  display: flex;
+  flex-direction: column;
+  gap: var(--wa-space-xs);
+  min-inline-size: 0;
+}
+
+button.lp-tile {
+  cursor: pointer;
+}
+
+.lp-tile:focus-visible .lp-frame,
+.lp-tile[aria-expanded='true'] .lp-frame {
+  outline: var(--wa-focus-ring);
+  outline-offset: var(--wa-focus-ring-offset);
+}
+
+/* The border is the marks' colors; the names below say the same in text */
+.lp-frame {
+  position: relative;
+  display: block;
+  padding: var(--wa-space-xs);
+  border-radius: var(--wa-border-radius-l);
+  background: var(--lp-ring);
+  box-shadow: inset 0 0 0 var(--wa-border-width-s) var(--wa-color-neutral-border-loud);
+}
+
+.lp-arts {
+  display: grid;
+  background: var(--wa-color-surface-default);
+  border-radius: var(--wa-border-radius-m);
+  padding: var(--wa-space-3xs);
+}
+
+.lp-img {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 146 / 204;
+  object-fit: cover;
+  border-radius: var(--wa-border-radius-m);
+  background: var(--wa-color-surface-lowered);
+}
+
+span.lp-img {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  font-size: var(--wa-font-size-s);
+  color: var(--wa-color-text-quiet);
+}
+
+/* Several printings: each art shows a slice */
+.lp-arts:not([data-n='1']) {
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-rows: 100%;
+  gap: var(--wa-space-3xs);
+  aspect-ratio: 146 / 204;
+}
+
+.lp-arts:not([data-n='1']) .lp-img {
+  aspect-ratio: auto;
+  block-size: 100%;
+  min-block-size: 0;
+}
+
+.lp-count {
+  position: absolute;
+  inset-block-start: var(--wa-space-m);
+  inset-inline-end: var(--wa-space-m);
+  font-size: var(--wa-font-size-m);
+}
+
+.lp-names {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wa-space-3xs);
+  font-size: var(--wa-font-size-s);
+  overflow-wrap: anywhere;
+}
+
+.lp-names > span {
+  display: flex;
+  gap: var(--wa-space-2xs);
+  align-items: center;
+}
+
+.lp-editor {
+  grid-column: 1 / -1;
+  background: var(--wa-color-surface-lowered);
+  border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  border-radius: var(--wa-border-radius-l);
+  padding: var(--wa-space-l);
+}
+
+.lp-editor-cols {
+  --min-column-size: 14rem;
+  gap: var(--wa-space-xl);
+  align-items: start;
+}
+
+.lp-number {
+  inline-size: 11rem;
+  max-inline-size: 100%;
+}
+
+.lp-prints {
+  padding: 0;
+  list-style: none;
+}
+
+.lp-print {
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+  gap: var(--wa-space-2xs) var(--wa-space-s);
+  align-items: center;
+  margin: 0;
+  font-size: var(--wa-font-size-s);
+}
+
+.lp-print > .lp-img {
+  grid-row: 1 / span 3;
+  font-size: var(--wa-font-size-2xs);
+}
+
+.lp-print > .lp-print-copies,
+.lp-print > .lp-change {
+  grid-column: 2;
+  justify-self: start;
+}
+
+.lp-print > .lp-print-x {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.lp-save-dialog {
+  --width: min(36rem, 94vw);
+}
+
+.lp-printing-dialog {
+  --width: min(60rem, 96vw);
+}
+
+.lp-save-list {
+  padding: 0;
+  list-style: none;
+}
+
+.lp-save-row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: var(--wa-space-m);
+  align-items: start;
+  margin: 0;
+  padding-block: var(--wa-space-m);
+  border-block-start: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+}
+
+.lp-save-row .lp-frame {
+  padding: var(--wa-space-2xs);
+}
+
+.lp-chip {
+  display: inline-flex;
+  gap: var(--wa-space-2xs);
+  align-items: center;
+  margin-inline-end: var(--wa-space-2xs);
+}
+
+@media (max-width: 768px) {
+  .land-planner {
+    padding: var(--wa-space-m);
+  }
+
+  .lp-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--wa-space-m);
+  }
+
+  .lp-editor {
+    padding: var(--wa-space-m);
+  }
+}

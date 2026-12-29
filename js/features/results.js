@@ -10,8 +10,9 @@ import { processCards, formatSlotLabel } from '../modules/processor.js';
 import { normalizeCardName } from '../modules/parser.js';
 import { listedRemovals, openRemovals, removalKey, trackStaleProxyMarks } from '../modules/swap.js';
 import { planSleeveReuse } from '../modules/sleeve-reuse.js';
-import { FINISHES, printingParts } from '../modules/printings.js';
+import { FINISHES, printingParts, batchPrintsLabel, allPlanned, withBatchPrints } from '../modules/printings.js';
 import { openPrintingPicker } from './printing-picker.js';
+import { syncLandPlannerButton } from './land-planner-entry.js';
 import { prefetchCards, getCardAttributes, cachedCardAttributes, LOCKOUT_MS } from '../modules/scryfall.js';
 import { savedCopiesByCard, savedDollars, formatUsd } from '../modules/savings.js';
 import { proxyCopies, setProxyCopies } from '../modules/proxies.js';
@@ -381,6 +382,7 @@ export function renderResults({ preserveRows = false } = {}) {
   if (state.elements.resultsStats) state.elements.resultsStats.style.display = hasDecks ? '' : 'none';
   if (state.elements.noResults) state.elements.noResults.style.display = hasDecks ? 'none' : 'flex';
   syncMarkingPrereq();
+  syncLandPlannerButton();
   if (!hasDecks) return;
 
   // Apply filters
@@ -449,7 +451,7 @@ export function renderResults({ preserveRows = false } = {}) {
     const marked = new Set(state.currentPrism.markedCards || []);
     displayCards = filteredCards.flatMap(card => (card.batches || [])
       .filter(b => b.isPool && !marked.has(poolMarkKey(card, b)))
-      .map(b => ({
+      .map(b => withBatchPrints({
         name: card.name,
         printingKey: card.printingKey,
         isBasicLand: card.isBasicLand,
@@ -459,7 +461,7 @@ export function renderResults({ preserveRows = false } = {}) {
         doneKey: poolMarkKey(card, b),
         poolBatchKey: b.key,
         stripes: [...b.stripes, POOL_MARK],
-      })));
+      }, b)));
   } else if (filter === 'proxy-marks') {
     // Proxy marks to add (#549): one row per card with fewer proxy marks
     // ticked than proxies, for the marks still to paint; its tick says every
@@ -586,9 +588,9 @@ export function renderResults({ preserveRows = false } = {}) {
     if (card.isRemoved || card.isPassRow) return [card];
     if (batches.length <= 1) {
       const stripes = marksWithHoles(state.currentPrism, card);
-      return [stripes === card.stripes ? card : { ...card, stripes }];
+      return [withBatchPrints(stripes === card.stripes ? card : { ...card, stripes }, batches[0])];
     }
-    return batches.map(b => ({
+    return batches.map(b => withBatchPrints({
       name: card.name,
       printingKey: card.printingKey,
       isBasicLand: card.isBasicLand,
@@ -596,7 +598,7 @@ export function renderResults({ preserveRows = false } = {}) {
       copyCount: b.copyCount,
       totalQuantity: b.copyCount,
       stripes: marksWithHoles(state.currentPrism, card, b)
-    }));
+    }, b));
   });
 
   // Snapshot for SCRY-Mode: deck/undone filters and sort, but not the text
@@ -768,6 +770,8 @@ export function renderResults({ preserveRows = false } = {}) {
   const copiesTag = (q) => (q > 1 ? ` <span class="card-copies">×${q}</span>` : '');
   // The printing's set code and foil (#624); the number is in the picker and SCRY.
   const printingTag = (card) => {
+    // A Land plan batch's own printings (#625)
+    if (card.prints) return ` <span class="card-printing">${escapeHtml(batchPrintsLabel(card))}</span>`;
     if (!card.printingKey) return '';
     const { set, finish } = printingParts(card.printingKey);
     return ` <span class="card-printing">${escapeHtml(set.toUpperCase())}${finish ? ` ${FINISHES[finish]}` : ''}</span>`;
@@ -839,17 +843,18 @@ export function renderResults({ preserveRows = false } = {}) {
       // `<name>|<deckName>` key.
       const cardKey = rowKey(card);
       const isMarked = markedSetForRows.has(cardKey);
-      const previewName = rowImageName(card);
+      const shown = withBatchPrints(card, batches[0]);
+      const previewName = rowImageName(shown);
       // A Pool marks to add row (#548) previews its own batch, as a batch row does.
       const batchAttr = card.poolBatchKey ? ` data-batch-key="${escapeHtml(card.poolBatchKey)}"` : '';
-      const stripes = stripesCell(marksWithHoles(state.currentPrism, card), band, previewName, card.poolBatchKey, card.isToken ? '' : card.displayName || card.name);
+      const stripes = stripesCell(marksWithHoles(state.currentPrism, card), band, previewName, card.poolBatchKey, card.isToken || allPlanned(batches[0] ?? card) ? '' : card.displayName || card.name);
       const tokenExtras = card.isToken ? tokenRowExtras(card) : '';
       return `
         <tr class="${isMarked ? 'marked-row' : ''}${band}" data-card-key="${escapeHtml(cardKey)}">
           <td style="text-align: center;">
             <label class="mark-checkbox-hit"><input type="checkbox" class="mark-checkbox" aria-label="Mark ${escapeHtml(card.name)} done" ${isMarked ? "checked" : ""}></label>
           </td>
-          <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(previewName)}"${batchAttr}>${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${printingTag(card)}${tokenExtras}${typeCaption(card)}</td>
+          <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(previewName)}"${batchAttr}>${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${printingTag(shown)}${tokenExtras}${typeCaption(card)}</td>
           ${typeCell(card)}
           ${proxyCell(card)}
           ${stripes.cell}
@@ -891,13 +896,14 @@ export function renderResults({ preserveRows = false } = {}) {
         ? 'Core (dedicated)'
         : `${b.isPool ? 'Pool' : 'Core'}${b.isSeparateSleeve ? ' (separate sleeve)' : ''}`;
       const markNames = b.stripes.filter(s => s.markType !== 'membership').map(s => s.deckName).join(' + ');
-      const stripes = stripesCell(marksWithHoles(state.currentPrism, card, b), band, rowImageName(card), b.key, card.name);
+      const shown = withBatchPrints(card, b);
+      const stripes = stripesCell(marksWithHoles(state.currentPrism, card, b), band, rowImageName(shown), b.key, allPlanned(b) ? '' : card.name);
       return `
         <tr class="batch-subrow ${marked ? 'marked-row' : ''}${band}" data-card-key="${escapeHtml(b.key)}">
           <td style="text-align: center;">
             <label class="mark-checkbox-hit"><input type="checkbox" class="mark-checkbox" aria-label="Mark ${b.copyCount} ${batchLabel} ${escapeHtml(card.name)} copies (${escapeHtml(markNames)}) done" ${marked ? "checked" : ""}></label>
           </td>
-          <td class="batch-subrow-label card-name-cell" data-preview="hover" data-card-name="${escapeHtml(rowImageName(card))}">${b.copyCount} ${b.copyCount === 1 ? 'copy' : 'copies'}, ${batchLabel}</td>
+          <td class="batch-subrow-label card-name-cell" data-preview="hover" data-card-name="${escapeHtml(rowImageName(shown))}">${b.copyCount} ${b.copyCount === 1 ? 'copy' : 'copies'}, ${batchLabel}${b.prints ? printingTag(shown) : ''}</td>
           ${showType ? '<td class="card-type-cell"></td>' : ''}
           ${proxyCell(null)}
           ${stripes.cell}

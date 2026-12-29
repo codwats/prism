@@ -532,6 +532,17 @@
                       <wa-icon slot="start" name="clipboard-check"></wa-icon>
                       Audit marks
                     </wa-button>
+                    <!-- Land Planner (#625, land-planner-entry.js). On a plain wrapper: wa-cluster's display overrides [hidden]. -->
+                    <div id="land-planner-entry" hidden>
+                      <div class="wa-cluster wa-gap-xs wa-align-items-center">
+                        <wa-button id="btn-land-planner" href="land-planner.html" appearance="outlined" variant="neutral" size="s">
+                          <wa-icon slot="start" name="mountain"></wa-icon>
+                          Land Planner<span class="visually-hidden"></span>
+                          <wa-badge slot="end" variant="warning" pill hidden></wa-badge>
+                        </wa-button>
+                        <span class="wa-caption-s" data-note aria-hidden="true"></span>
+                      </div>
+                    </div>
                   </div>
 
                   <!-- Row 2: view switch, search and filters -->

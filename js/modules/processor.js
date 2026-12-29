@@ -521,7 +521,9 @@ export function processCards(prism) {
 				.map((p) => ({ ...p, qty: p.qty - groups.reduce((n, g) => n + (g.decks.includes(p.deckId) ? g.copies : 0), 0) }))
 				.filter((p) => p.qty > 0);
 			pushTiers(outside, {}, count);
-			for (const [ids, n] of copies) pushBatch(ids.split(","), n);
+			// A group's own printings ride its batch, for Mark sleeves and SCRY-Mode.
+			const prints = new Map(groups.filter((g) => g.prints).map((g) => [g.decks.join(), g.prints]));
+			for (const [ids, n] of copies) pushBatch(ids.split(","), n, prints.has(ids) ? { prints: prints.get(ids) } : {});
 			parts = [];
 		}
 

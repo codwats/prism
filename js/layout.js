@@ -38,6 +38,7 @@ const NAV_PAGES = {
   build: { href: 'build.html', label: 'My PRISM', icon: 'layer-group' },
   swap: { href: 'swap-planner.html', label: 'Swap Planner', icon: 'right-left' },
   surplus: { href: 'surplus.html', label: 'Surplus list', icon: 'box-open' },
+  land: { href: 'land-planner.html', label: 'Land Planner', icon: 'mountain' },
   compare: { href: 'compare-prisms.html', label: 'Compare PRISMs', icon: 'code-compare' },
   mpc: { href: 'mpc-stripes.html', label: 'MPC Stripes', icon: 'print' },
   calendar: { href: 'calendar.html', label: 'Calendar', icon: 'calendar' },
@@ -56,7 +57,7 @@ const VISITOR_NAV = { links: ['build', 'surplus'], tabs: ['build', 'surplus', 'g
 const MEMBER_NAV = {
   links: ['build', 'swap'],
   tabs: ['build', 'swap', 'surplus'],
-  groups: [{ title: 'Tools', pages: ['surplus', 'compare', 'mpc'] }, ...NAV_GROUPS],
+  groups: [{ title: 'Tools', pages: ['surplus', 'land', 'compare', 'mpc'] }, ...NAV_GROUPS],
 };
 
 /**
