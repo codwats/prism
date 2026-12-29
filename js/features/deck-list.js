@@ -402,14 +402,21 @@ export async function handleEditConfirm() {
   if (cardsChanged) deck.cardsUpdatedAt = now;
 
   // The deck moves in this save: a card coming back needs its mark at the new
-  // slot, so its rows at the old one must not count as painted again below.
+  // slot, so its rows at the old one must not count as painted again below. Nor
+  // must another dot variant's row for a card leaving this one: its dot moves too (#617).
   const oldSlotRows = new Set();
   if (slotMove) {
     const slot = getRemovalStripePosition(state.currentPrism, deck);
     const addedNames = new Set(calculateRemovedCards(parseResult.cards, oldCards).map((c) => c.normalizedName));
+    const removedNames = new Set(removedFromDeck.map((c) => c.normalizedName));
+    const dotGroup = state.currentPrism.splitGroups?.find((g) => g.id === slotMove.groupId);
+    const otherVariants = (dotGroup?.childDeckIds || []).filter((id) => id !== deck.id);
     for (const rc of state.currentPrism.removedCards) {
-      if (rc.stripePosition === slot && (rc.deckId === deck.id || rc.deckId === deck.splitGroupId)
-        && addedNames.has(normalizeCardName(rc.cardName))) oldSlotRows.add(rc);
+      if (rc.stripePosition !== slot) continue;
+      const cardName = normalizeCardName(rc.cardName);
+      const own = rc.deckId === deck.id || rc.deckId === deck.splitGroupId;
+      if ((own && addedNames.has(cardName))
+        || (otherVariants.includes(rc.deckId) && removedNames.has(cardName))) oldSlotRows.add(rc);
     }
     state.currentPrism.removedCards = state.currentPrism.removedCards.filter((rc) => !oldSlotRows.has(rc));
   }
