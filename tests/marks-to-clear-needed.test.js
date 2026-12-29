@@ -899,3 +899,16 @@ test('sync: the own old dot kept by a moving save stays listed on both devices (
 		await on(name, T(5), () => assert.deepEqual(toClear(), [`Opt 1 ${RED} x1`], name));
 	}
 });
+
+test('a card leaving after earlier cuts does not list the group stripe row twice (#626)', async () => {
+	reset();
+	useDotPair(2, 2, RED);
+	state.currentPrism.markedCards = ['Sol Ring', 'Opt'];
+	save(state.currentPrism);
+	await edit('W', '1 Sol Ring');
+	await edit('V', '1 Sol Ring\n1 Opt');
+	localStorage.removeItem('prism_recent_list_edits');
+	await editAndMove('V', '1 Sol Ring', 5);
+	const stripes = toClear().filter((row) => row.includes(BLUE));
+	assert.deepEqual(toClear(), [`Opt 1 ${BLUE} x2`, `Opt 1 ${RED} x2`]);
+});

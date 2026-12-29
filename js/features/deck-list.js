@@ -423,7 +423,9 @@ export async function handleEditConfirm() {
       if (rc.stripePosition !== slot) continue;
       const cardName = normalizeCardName(rc.cardName);
       const own = rc.deckId === deck.id || rc.deckId === deck.splitGroupId;
-      if ((own && (addedNames.has(cardName) || goneNames.has(cardName)))
+      // Not the group's stripe row for goneNames: trackStaleParentStripes would list it twice.
+      if ((own && addedNames.has(cardName))
+        || (rc.deckId === deck.id && goneNames.has(cardName))
         || (otherVariants.includes(rc.deckId) && removedNames.has(cardName))) oldSlotRows.add(rc);
     }
     state.currentPrism.removedCards = state.currentPrism.removedCards.filter((rc) => !oldSlotRows.has(rc));
