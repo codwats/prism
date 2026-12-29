@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en" class="wa-cloak">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- PROTOTYPE for #625, throwaway. Question: tiles or table for setting which decks share each
+         basic land and which printings to use? Two variants, ?variant=A (tiles) or ?variant=B (table).
+         Sample decks, state in memory only, nothing is saved. Never merge to main. -->
+    <meta name="robots" content="noindex,nofollow" />
+    <title>PROTOTYPE Land Planner - PRISM</title>
+    <style>.wa-cloak { visibility: hidden; }</style>
+    <style>wa-page:not(:defined) { visibility: hidden; }</style>
+    <!-- CDN resilience. Both rules above hide the page until Web Awesome loads, and
+         nothing removes them if it never does, so a blocked or stalled kit leaves a
+         blank white document. Reveal at 5s regardless: unstyled but readable beats
+         invisible. WA removes the class itself on a normal load, well before this. -->
+    <style>
+      @keyframes prism-uncloak { to { visibility: visible; } }
+      .wa-cloak,
+      wa-page:not(:defined) { animation: prism-uncloak 0s linear 5s forwards; }
+    </style>
+    <!-- iOS Home Screen icon (layout.js injects these as a fallback) -->
+    <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+    <link rel="manifest" href="./assets/site.webmanifest" />
+    <meta name="theme-color" content="#281645" />
+    <meta name="apple-mobile-web-app-title" content="PRISM" />
+    <!-- Preconnect to CDNs (Supabase SDK on cdn.jsdelivr.net is lazy-loaded for logged-in users) -->
+    <link rel="preconnect" href="https://ka-p.webawesome.com" />
+    <link rel="preconnect" href="https://ka-p.webawesome.com" crossorigin />
+    <link rel="preconnect" href="https://fonts.bunny.net" />
+    <link rel="preconnect" href="https://fonts.bunny.net" crossorigin />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+    <link rel="preconnect" href="https://use.typekit.net" />
+    <link rel="preconnect" href="https://use.typekit.net" crossorigin />
+    <!-- Web Awesome, fonts, and app CSS as static tags so the browser preload scanner
+         starts them immediately; layout.js injectHeadResources skips tags already present -->
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/themes/default.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/native.css" />
+    <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/styles/utilities.css" />
+    <script type="module" src="https://ka-p.webawesome.com/kit/da021fed1e5141f2/webawesome@3.16.0/webawesome.loader.js"></script>
+    <link rel="stylesheet" href="https://fonts.bunny.net/css2?family=Geist+Mono:wght@100..900&display=swap" />
+    <link rel="stylesheet" href="https://use.typekit.net/gbw6ibc.css" />
+    <link rel="stylesheet" href="css/custom.css" />
+    <style>
+      .lp { max-width: 1200px; margin: 0 auto; padding: var(--wa-space-xl); padding-block-end: var(--wa-space-4xl); }
+      .lp h1, .lp h2, .lp h3, .lp p, .lp ul { margin: 0; }
+      .lp-swatch { inline-size: 1em; block-size: 1em; flex: none; display: inline-block; border-radius: var(--wa-border-radius-s); border: var(--wa-border-width-s) solid var(--wa-color-neutral-stroke); }
+      .lp-need { padding: var(--wa-space-2xs) var(--wa-space-s); border: var(--wa-border-width-s) solid var(--wa-color-surface-border); border-radius: var(--wa-border-radius-m); font-size: var(--wa-font-size-s); }
+      .lp-need[data-off] { border-color: var(--wa-color-warning-border-loud); background: var(--wa-color-warning-fill-quiet); color: var(--wa-color-warning-on-quiet); }
+      .lp-demo { padding: var(--wa-space-m); border: var(--wa-border-width-s) dashed var(--wa-color-surface-border); border-radius: var(--wa-border-radius-l); }
+      .lp-img { display: block; inline-size: 100%; aspect-ratio: 146 / 204; object-fit: cover; border-radius: var(--wa-border-radius-m); background: var(--wa-color-surface-2); }
+      span.lp-img { display: grid; place-items: center; text-align: center; font-size: var(--wa-font-size-s); color: var(--wa-color-text-quiet); }
+
+      /* A: tiles */
+      .lp-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-flow: dense; gap: var(--wa-space-l); align-items: start; }
+      .lp-tile { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: var(--wa-space-xs); min-inline-size: 0; }
+      .lp-tile:focus-visible .lp-frame, .lp-tile[aria-expanded='true'] .lp-frame { outline: var(--wa-focus-ring); outline-offset: var(--wa-focus-ring-offset); }
+      .lp-frame { position: relative; padding: var(--wa-space-xs); border-radius: 12px; background: var(--ring); box-shadow: inset 0 0 0 1px var(--wa-color-neutral-stroke); }
+      .lp-frame > .lp-arts { display: grid; background: var(--wa-color-surface-default); border-radius: var(--wa-border-radius-m); padding: var(--wa-space-3xs); }
+      /* Several printings: each art shows a slice, widest first */
+      .lp-arts[data-n='2'] { grid-template-columns: 1fr 1fr; } .lp-arts[data-n='3'] { grid-template-columns: 1fr 1fr 1fr; }
+      .lp-arts:not([data-n='1']) .lp-img { aspect-ratio: auto; block-size: 100%; min-block-size: 0; }
+      .lp-arts:not([data-n='1']) { aspect-ratio: 146 / 204; grid-auto-rows: 100%; gap: var(--wa-space-3xs); }
+      .lp-count { position: absolute; inset-block-start: var(--wa-space-m); inset-inline-end: var(--wa-space-m); font-size: var(--wa-font-size-m); }
+      .lp-names { font-size: var(--wa-font-size-s); display: flex; flex-direction: column; gap: var(--wa-space-3xs); }
+      .lp-names > span { display: flex; gap: var(--wa-space-2xs); align-items: center; }
+      .lp-editor { grid-column: 1 / -1; background: var(--wa-color-surface-2); border: var(--wa-border-width-s) solid var(--wa-color-surface-border); border-radius: var(--wa-border-radius-l); padding: var(--wa-space-l); }
+      .lp-editor-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: var(--wa-space-xl); }
+      .lp-editor wa-number-input { inline-size: 11rem; } .lp-table wa-number-input, .lp-print wa-number-input { inline-size: 9.5rem; }
+      .lp-print { display: grid; grid-template-columns: 44px 1fr auto; gap: var(--wa-space-s); align-items: center; font-size: var(--wa-font-size-s); }
+
+      .lp-print > .lp-img { grid-row: 1 / span 3; } .lp-print > .lp-change.lp-change { grid-column: 2; grid-row: 3; justify-self: start; } .lp-print > wa-number-input { grid-column: 2; grid-row: 2; } .lp-print > wa-button { grid-column: 3; grid-row: 1 / span 2; }
+
+      /* B: table */
+      .lp-scroll { overflow-x: auto; border: var(--wa-border-width-s) solid var(--wa-color-surface-border); border-radius: var(--wa-border-radius-l); }
+      .lp-table { inline-size: 100%; border-collapse: collapse; font-size: var(--wa-font-size-s); margin: 0; }
+      .lp-table th, .lp-table td { padding: var(--wa-space-s); border-block-end: var(--wa-border-width-s) solid var(--wa-color-surface-border); text-align: center; vertical-align: middle; white-space: nowrap; background: var(--wa-color-surface-default); }
+      .lp-table thead th, .lp-table tfoot > tr > * { background: var(--wa-color-surface-2); }
+      .lp-table th:first-child, .lp-table td:first-child { position: sticky; inset-inline-start: 0; z-index: 1; text-align: start; }
+      .lp-table thead th { vertical-align: bottom; font-size: var(--wa-font-size-xs); }
+      .lp-table .lp-head { display: inline-flex; flex-direction: column; gap: var(--wa-space-2xs); align-items: center; max-inline-size: 6rem; white-space: normal; }
+      .lp-table td[data-on] { background: color-mix(in srgb, var(--c) 28%, var(--wa-color-surface-default)); }
+      .lp-table td[data-off] { background: var(--wa-color-warning-fill-quiet); color: var(--wa-color-warning-on-quiet); font-weight: var(--wa-font-weight-semibold); }
+      .lp-thumbs { display: flex; flex: none; gap: var(--wa-space-3xs); } .lp-thumbs .lp-img { flex: none; inline-size: 40px; font-size: var(--wa-font-size-2xs); }
+
+      .lp-save-list { list-style: none; padding: 0; }
+      .lp-save-row { display: grid; grid-template-columns: 72px 1fr; gap: var(--wa-space-m); align-items: start; padding-block: var(--wa-space-m); border-block-start: var(--wa-border-width-s) solid var(--wa-color-surface-border); }
+      .lp-save-row .lp-frame { padding: var(--wa-space-2xs); border-radius: var(--wa-border-radius-l); }
+      .lp-chip { display: inline-flex; gap: var(--wa-space-2xs); align-items: center; margin-inline-end: var(--wa-space-2xs); }
+      #save-dialog { --width: min(36rem, 94vw); }
+      #print-dialog { --width: min(60rem, 94vw); }
+      .lp-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--wa-space-m); }
+      .lp-pick { all: unset; cursor: pointer; font-size: var(--wa-font-size-xs); display: flex; flex-direction: column; gap: var(--wa-space-2xs); }
+      .lp-pick:focus-visible { outline: var(--wa-focus-ring); outline-offset: var(--wa-focus-ring-offset); }
+
+      /* Not part of the design */
+      .proto-bar { position: fixed; z-index: 20; inset-block-end: var(--wa-space-l); inset-inline: 0; margin-inline: auto; inline-size: max-content; display: flex; align-items: center; gap: var(--wa-space-s); padding: var(--wa-space-2xs) var(--wa-space-s); border-radius: var(--wa-border-radius-pill); background: #121218; color: #fff; box-shadow: var(--wa-shadow-l); font-size: var(--wa-font-size-s); }
+      .proto-bar button { all: unset; cursor: pointer; padding: var(--wa-space-xs) var(--wa-space-s); }
+      .proto-bar button:focus-visible { outline: 2px solid #fff; }
+      @media (max-width: 999px) { .proto-bar { inset-block-end: calc(var(--tab-bar-height) + var(--wa-space-s)); } }
+      @media (max-width: 768px) { .lp { padding: var(--wa-space-m); } .lp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--wa-space-m); } }
+    </style>
+  </head>
+  <body>
+    <wa-page mobile-breakpoint="1000">
+      <main class="lp">
+        <div class="wa-stack wa-gap-xl">
+          <div class="wa-stack wa-gap-s">
+            <h1 class="wa-heading-xl">Land Planner</h1>
+            <p class="wa-color-text-quiet" style="max-width: 70ch;">Choose which decks share each basic land, and which printing goes in each sleeve. It starts from the split PRISM suggests.</p>
+          </div>
+          <wa-radio-group id="land" label="Land" orientation="horizontal"></wa-radio-group>
+          <div id="summary" class="wa-stack wa-gap-m"></div>
+          <div id="view"></div>
+          <div class="lp-demo wa-stack wa-gap-s">
+            <p class="wa-caption-m">Preview: the button on Mark sleeves, before and after a new deck arrives</p>
+            <div id="flag-demo" class="wa-cluster wa-gap-m"></div>
+          </div>
+          <wa-details summary="Prototype state"><pre id="dump"></pre></wa-details>
+        </div>
+      </main>
+    </wa-page>
+
+    <wa-dialog id="print-dialog" label="Choose printing">
+      <div class="wa-stack wa-gap-m">
+        <div class="wa-cluster wa-gap-m wa-align-items-end">
+          <wa-number-input id="print-copies" label="Copies" min="1" value="1" style="inline-size: 11rem"></wa-number-input>
+          <wa-input id="print-filter" label="Set name" with-clear></wa-input>
+        </div>
+        <p id="print-status" class="wa-caption-m" role="status"></p>
+        <div id="print-list" class="lp-picks"></div>
+      </div>
+      <wa-button slot="footer" appearance="outlined" data-dialog="close">Close</wa-button>
+    </wa-dialog>
+    <wa-dialog id="save-dialog" label="Save this Land plan?">
+      <div id="save-body" class="wa-stack wa-gap-m"></div>
+      <wa-button slot="footer" appearance="outlined" data-dialog="close">Keep editing</wa-button>
+      <wa-button slot="footer" variant="brand" data-act="confirm">Save plan</wa-button>
+    </wa-dialog>
+    <div class="proto-bar" aria-label="Prototype layouts"><button data-act="flip" aria-label="Previous layout">&larr;</button><span id="proto-label"></span><button data-act="flip" aria-label="Next layout">&rarr;</button></div>
+    <wa-toast placement="bottom-end" id="toast-container"></wa-toast>
+
+    <script type="module">
+      import { initLayout } from './js/layout.js';
+      import { searchPrintings } from './js/modules/scryfall.js';
+      import { showSuccess, showError } from './js/core/notifications.js';
+      import { escapeHtml as esc } from './js/core/utils.js';
+      initLayout({ activePage: 'swap' });
+      const $ = (id) => document.getElementById(id);
+
+      // ---- Sample PRISM ----
+      const KINNAN = { name: 'Kinnan', color: '#EEB41B' };
+      const DECKS = [
+        { id: 'tat', name: 'Tatyova', color: '#4FAB33' },
+        { id: 'tal', name: 'Talrand', color: '#3995D9' },
+        { id: 'mul', name: 'Muldrotha', color: '#8662D2' },
+        { id: 'kca', name: 'Kinnan Casual', color: '#E2484B', group: KINNAN },
+        { id: 'kce', name: 'Kinnan cEDH', color: '#3C5890', group: KINNAN },
+        { id: 'urz', name: 'Urza', color: '#C76B61', isNew: true },
+      ];
+      const COUNTS = {
+        Island: { tat: 8, tal: 14, mul: 5, kca: 6, kce: 3, urz: 6 },
+        Forest: { tat: 10, mul: 6, kca: 5, kce: 2 },
+        Swamp: { mul: 5 },
+      };
+      const LANDS = Object.keys(COUNTS);
+      let nextId = 1;
+      const group = (copies, decks, extra) => ({ id: nextId++, copies, decks, prints: [], painted: false, ...extra });
+      const suggest = (counts, ids) => {
+        const out = []; let prev = 0;
+        for (const t of [...new Set(ids.map((d) => counts[d]))].sort((a, b) => a - b)) { out.push(group(t - prev, ids.filter((d) => counts[d] >= t))); prev = t; }
+        return out;
+      };
+      const plans = Object.fromEntries(LANDS.map((land) => {
+        const planned = DECKS.filter((d) => COUNTS[land][d.id] && !d.isNew).map((d) => d.id);
+        const groups = suggest(COUNTS[land], planned);
+        return [land, { planned, groups, saved: structuredClone(groups) }];
+      }));
+      const printings = {}; // land -> list from Scryfall
+      let land = 'Island', open = null, printFor = null, changing = null; // changing: the printing being replaced
+      const variant = () => (new URLSearchParams(location.search).get('variant') === 'B' ? 'B' : 'A');
+
+      // ---- Sums ----
+      const plan = () => plans[land];
+      const deck = (id) => DECKS.find((d) => d.id === id);
+      const need = (id) => COUNTS[land][id];
+      const inLand = () => DECKS.filter((d) => need(d.id));
+      const placed = (id) => plan().groups.reduce((n, g) => n + (g.decks.includes(id) ? g.copies : 0), 0);
+      const outside = () => inLand().filter((d) => !plan().planned.includes(d.id));
+      const sig = (g) => [...g.decks].sort().join();
+      const sumSig = (groups, s) => groups.reduce((n, g) => n + (sig(g) === s ? g.copies : 0), 0);
+      const isDone = (g) => g.painted || (g.decks.length > 0 && sumSig(plan().saved, sig(g)) >= sumSig(plan().groups, sig(g)));
+      const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+      // Marks as PRISM paints them: a split group's stripe, plus a variant's mark when only some variants use the copy
+      function marks(ids) {
+        const out = [];
+        for (const d of DECKS.filter((x) => ids.includes(x.id))) {
+          if (!d.group) { out.push({ name: d.name, color: d.color }); continue; }
+          if (!out.some((m) => m.name === d.group.name)) out.push({ ...d.group });
+          if (!DECKS.filter((x) => x.group === d.group && need(x.id)).every((x) => ids.includes(x.id))) out.push({ name: d.name, color: d.color });
+        }
+        return out;
+      }
+      const swatch = (c) => `<span class="lp-swatch" style="background:${c}"></span>`;
+      const ring = (ids) => {
+        const m = marks(ids); if (!m.length) return 'var(--wa-color-surface-3)';
+        const step = 360 / m.length;
+        return `conic-gradient(${m.map((x, i) => `${x.color} ${i * step}deg ${(i + 1) * step}deg`).join(',')})`;
+      };
+      const art = (p) => (p?.image ? `<img class="lp-img" src="${esc(p.image)}" alt="${esc(p.setName)}">` : `<span class="lp-img">${land}</span>`);
+      const chosen = (g) => g.prints.reduce((n, p) => n + p.n, 0);
+      const arts = (g) => [...g.prints, ...(chosen(g) < g.copies ? [printings[land]?.at(-1)] : [])].slice(0, 3);
+      const flag = (n) => n ? `<wa-button variant="warning" appearance="filled-outlined" size="s"><wa-icon slot="start" name="triangle-exclamation"></wa-icon>Land Planner<wa-badge slot="end" variant="warning" pill attention="pulse">${n}</wa-badge></wa-button><span class="wa-caption-m">${n} lands not in your plan yet (Urza)</span>` : '';
+
+      // ---- Shared bits ----
+      function renderSummary() {
+        const total = plan().groups.reduce((n, g) => n + g.copies, 0);
+        const suggested = Math.max(...plan().planned.map(need));
+        const diff = total - suggested;
+        const off = plan().planned.filter((id) => placed(id) !== need(id));
+        const empty = plan().groups.some((g) => !g.decks.length);
+        const out = outside();
+        $('summary').innerHTML = `
+          <div class="wa-split wa-gap-m">
+            <p class="wa-heading-l">${plural(total, land)}<span class="wa-body-m wa-color-text-quiet">, ${diff > 0 ? `${diff} more than suggested` : diff < 0 ? `${-diff} fewer than suggested` : 'same as suggested'}</span></p>
+            <div class="wa-cluster wa-gap-s">
+              <wa-button appearance="outlined" data-act="reset">Use suggested split</wa-button>
+              <wa-button variant="brand" data-act="save" ${off.length || empty ? 'disabled' : ''}>Save plan</wa-button>
+            </div>
+          </div>
+          ${out.map((d) => `<wa-callout variant="warning"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+            <div class="wa-split wa-gap-m"><span><strong>${d.name}</strong> is new. Its ${plural(need(d.id), land)} are not in your plan, so PRISM counts them as extra copies.</span>
+            <span class="wa-cluster wa-gap-s"><wa-button size="s" variant="warning" data-act="share" data-deck="${d.id}">Share ${plural(Math.min(need(d.id), total), 'copy', 'copies')} (adds a mark to ${plural(Math.min(need(d.id), total), 'sleeve')})</wa-button><wa-button size="s" appearance="outlined" data-act="hand" data-deck="${d.id}">Place by hand</wa-button></span></div></wa-callout>`).join('')}
+          <div class="wa-cluster wa-gap-s" role="status">${plan().planned.map((id) => {
+            const d = deck(id), gap = need(id) - placed(id);
+            return `<span class="lp-need wa-cluster wa-gap-xs" ${gap ? 'data-off' : ''}>${swatch(d.color)}${d.name} <strong>${placed(id)} of ${need(id)}</strong>${gap ? (gap > 0 ? `${gap} to place` : `${-gap} too many`) : '<wa-icon name="check" label="all placed"></wa-icon>'}</span>`;
+          }).join('')}</div>`;
+      }
+      const printRows = (g) => g.prints.map((p, i) => `<li class="lp-print">${art(p)}<span>${esc(p.setName)}<br><span class="wa-caption-s">${esc(p.set.toUpperCase())} ${esc(p.number)}</span></span>
+        <wa-number-input size="s" min="0" max="${g.copies}" value="${p.n}" data-k="p${g.id}-${i}" data-act="print-n" data-g="${g.id}" data-i="${i}" aria-label="Copies of this printing"></wa-number-input>
+        <wa-button class="lp-change" size="s" appearance="outlined" data-act="change-print" data-g="${g.id}" data-i="${i}"><wa-icon slot="start" name="image"></wa-icon>Change<span class="wa-visually-hidden"> ${esc(p.setName)} ${esc(p.number)}</span></wa-button>
+        <wa-button size="s" appearance="plain" data-act="print-x" data-g="${g.id}" data-i="${i}"><wa-icon name="xmark" label="Remove printing"></wa-icon></wa-button></li>`).join('');
+      const status = (g) => (isDone(g) ? '<wa-tag size="s" variant="success">Done</wa-tag>' : '<wa-tag size="s" variant="neutral">To mark</wa-tag>');
+
+      // ---- A: tiles, one per group. Picking one opens its editor under that row. ----
+      function VariantA() {
+        return `<div class="lp-tiles">${plan().groups.map((g) => `
+          <button class="lp-tile" data-act="open" data-g="${g.id}" data-k="t${g.id}" aria-expanded="${open === g.id}">
+            <span class="lp-frame" style="--ring:${ring(g.decks)}"><span class="lp-arts" data-n="${arts(g).length}">${arts(g).map(art).join('')}</span><wa-badge class="lp-count" variant="neutral" pill>&times;${g.copies}</wa-badge></span>
+            <span class="lp-names">${marks(g.decks).map((m) => `<span>${swatch(m.color)}${m.name}</span>`).join('') || 'No deck'}</span>
+            <span>${status(g)}</span>
+          </button>${open === g.id ? editor(g) : ''}`).join('')}
+          <button class="lp-tile" data-act="add"><span class="lp-frame" style="--ring:var(--wa-color-surface-3)"><span class="lp-arts" data-n="1"><span class="lp-img"><span><wa-icon name="plus"></wa-icon><br>Add copies</span></span></span></span></button>
+        </div>`;
+      }
+      const editor = (g) => `<section class="lp-editor" aria-label="Edit these copies"><div class="lp-editor-cols">
+          <div class="wa-stack wa-gap-m"><wa-number-input label="Copies" min="1" value="${g.copies}" data-k="c${g.id}" data-act="copies" data-g="${g.id}"></wa-number-input>
+            ${g.copies > 1 ? `<wa-button size="s" appearance="outlined" data-act="split" data-g="${g.id}"><wa-icon slot="start" name="clone"></wa-icon>Move 1 copy to its own tile</wa-button>` : ''}
+            <wa-button size="s" appearance="outlined" variant="danger" data-act="remove" data-g="${g.id}">Remove these copies</wa-button></div>
+          <div class="wa-stack wa-gap-s"><h3 class="wa-heading-s">Shared by</h3>${plan().planned.map((id) => `<wa-checkbox ${g.decks.includes(id) ? 'checked' : ''} data-k="d${g.id}-${id}" data-act="deck" data-g="${g.id}" data-deck="${id}"><span class="wa-cluster wa-gap-xs">${swatch(deck(id).color)}${deck(id).name}</span></wa-checkbox>`).join('')}</div>
+          <div class="wa-stack wa-gap-s"><h3 class="wa-heading-s">Printings</h3><ul class="wa-stack wa-gap-s" style="padding:0;list-style:none">${printRows(g)}</ul>
+            ${chosen(g) < g.copies ? `<p class="wa-caption-m">${plural(g.copies - chosen(g), 'copy', 'copies')} using the deck's own printing</p><wa-button size="s" appearance="outlined" data-act="pick" data-g="${g.id}"><wa-icon slot="start" name="image"></wa-icon>Choose printing</wa-button>` : ''}
+            ${isDone(g) && !g.painted ? '' : `<wa-checkbox ${g.painted ? 'checked' : ''} data-k="q${g.id}" data-act="painted" data-g="${g.id}">I've already painted these</wa-checkbox>`}</div>
+        </div></section>`;
+
+      // ---- B: one row per group, one column per deck. Everything edits in place. ----
+      function VariantB() {
+        const ids = plan().planned;
+        return `<div class="wa-stack wa-gap-m"><div class="lp-scroll" tabindex="0" role="region" aria-label="${land} plan"><table class="lp-table">
+          <thead><tr><th>Copies</th>${ids.map((id) => `<th><span class="lp-head">${swatch(deck(id).color)}${deck(id).name}</span></th>`).join('')}<th>Printings</th><th>Already painted</th><th><span class="wa-visually-hidden">Actions</span></th></tr></thead>
+          <tbody>${plan().groups.map((g) => `<tr>
+            <td><wa-number-input size="s" min="1" value="${g.copies}" data-k="c${g.id}" data-act="copies" data-g="${g.id}" aria-label="Copies"></wa-number-input></td>
+            ${ids.map((id) => `<td ${g.decks.includes(id) ? 'data-on' : ''} style="--c:${deck(id).color}"><wa-checkbox ${g.decks.includes(id) ? 'checked' : ''} data-k="d${g.id}-${id}" data-act="deck" data-g="${g.id}" data-deck="${id}"><span class="wa-visually-hidden">${deck(id).name}</span></wa-checkbox></td>`).join('')}
+            <td><span class="wa-cluster wa-gap-xs" style="flex-wrap:nowrap"><span class="lp-thumbs">${arts(g).map(art).join('')}</span><wa-button size="s" appearance="plain" data-act="pick" data-g="${g.id}">${g.prints.length ? g.prints.map((p) => `${p.n}&times; ${esc(p.set.toUpperCase())}`).join(', ') : 'Choose'}</wa-button></span></td>
+            <td>${isDone(g) && !g.painted ? status(g) : `<wa-checkbox ${g.painted ? 'checked' : ''} data-k="q${g.id}" data-act="painted" data-g="${g.id}"><span class="wa-visually-hidden">Already painted</span></wa-checkbox>`}</td>
+            <td><wa-button size="s" appearance="plain" data-act="split" data-g="${g.id}" ${g.copies > 1 ? '' : 'disabled'}><wa-icon name="clone" label="Move 1 copy to its own row"></wa-icon></wa-button><wa-button size="s" appearance="plain" data-act="remove" data-g="${g.id}"><wa-icon name="trash" label="Remove row"></wa-icon></wa-button></td>
+          </tr>`).join('')}</tbody>
+          <tfoot><tr><td>Placed</td>${ids.map((id) => `<td ${placed(id) !== need(id) ? 'data-off' : ''}>${placed(id)} of ${need(id)}</td>`).join('')}<td colspan="3"></td></tr></tfoot>
+        </table></div><div><wa-button appearance="outlined" data-act="add"><wa-icon slot="start" name="plus"></wa-icon>Add a row</wa-button></div></div>`;
+      }
+
+      function render() {
+        const k = document.activeElement?.dataset?.k;
+        renderSummary();
+        $('view').innerHTML = variant() === 'B' ? VariantB() : VariantA();
+        $('proto-label').textContent = `Prototype ${variant()}: ${variant() === 'B' ? 'Table' : 'Tiles'}`;
+        $('flag-demo').innerHTML = `<wa-button appearance="outlined" size="s">Land Planner</wa-button><wa-icon name="arrow-right" label="then"></wa-icon>${flag(COUNTS.Island.urz)}`;
+        $('dump').textContent = JSON.stringify({ land, planned: plan().planned, groups: plan().groups.map((g) => ({ copies: g.copies, decks: g.decks, printings: g.prints.map((p) => `${p.n}x ${p.set}/${p.number}`), done: isDone(g) })) }, null, 1);
+        if (k) requestAnimationFrame(() => document.querySelector(`[data-k="${k}"]`)?.focus());
+      }
+      async function loadPrintings(name) {
+        if (printings[name]) return;
+        printings[name] = [];
+        try { for await (const page of searchPrintings(name)) { printings[name].push(...page.filter((p) => p.image)); break; } } catch (e) { console.warn('Printings did not load', e); }
+        // Give the sample plan some art to judge the theming by
+        plans[name].groups.forEach((g, i) => { if (i < 2 && !g.prints.length) for (let j = 0, left = g.copies; j < 2 - i && left > 0; j++) { const p = printings[name][i * 9 + j * 4 + 2]; const n = j ? left : Math.ceil(g.copies / (2 - i)); if (p) g.prints.push({ ...p, n }); left -= n; } });
+        plans[name].saved.forEach((g, i) => { g.prints = structuredClone(plans[name].groups[i]?.prints || []); });
+        render();
+      }
+
+      // ---- Save: which painted sleeves no longer fit ----
+      function leftovers() {
+        const key = (ids) => marks(ids).map((m) => m.name).join(' + ');
+        const tally = (groups) => {
+          const t = new Map();
+          for (const g of groups) { const x = t.get(key(g.decks)) || { n: 0, unpainted: 0, ids: g.decks, prints: [] }; x.n += g.copies; x.unpainted += g.painted ? 0 : g.copies; x.prints.push(...g.prints); t.set(key(g.decks), x); }
+          return t;
+        };
+        const was = tally(plan().saved), now = tally(plan().groups);
+        const old = [], gaps = [];
+        for (const [k, x] of was) { const n = x.n - (now.get(k)?.n || 0); if (n > 0) old.push({ ...x, n, art: { copies: x.n, prints: x.prints } }); }
+        for (const [k, x] of now) { const n = x.n - (was.get(k)?.n || 0); if (n > 0) gaps.push({ ...x, n, done: Math.min(n, x.n - x.unpainted), art: { copies: x.n, prints: x.prints } }); }
+        const minus = (a, b) => marks(a).filter((m) => !marks(b).some((x) => x.name === m.name));
+        const cost = (a, b) => minus(a, b).length + minus(b, a).length;
+        const rows = [];
+        for (const o of old) while (o.n > 0) {
+          const fit = gaps.filter((g) => g.n > 0).sort((a, b) => cost(o.ids, a.ids) - cost(o.ids, b.ids))[0];
+          const n = fit ? Math.min(o.n, fit.n) : o.n;
+          const did = fit ? Math.min(n, fit.done) : 0; // already repainted by the player: nothing to say
+          if (n > did) rows.push({ n: n - did, from: o.ids, art: o.art, clear: fit ? minus(o.ids, fit.ids) : [], add: fit ? minus(fit.ids, o.ids) : [], spare: !fit });
+          o.n -= n; if (fit) { fit.n -= n; fit.done -= did; }
+        }
+        for (const g of gaps) if (g.n - g.done > 0) rows.push({ n: g.n - g.done, from: g.ids, art: g.art, fresh: true });
+        return rows;
+      }
+      const chips = (list) => list.map((m) => `<span class="lp-chip">${swatch(m.color)}${m.name}</span>`).join(' ');
+      const saveRow = (x) => {
+        const title = x.fresh ? `Mark ${plural(x.n, 'new sleeve')}` : x.spare ? `${plural(x.n, 'sleeve')} left over` : `Repaint ${plural(x.n, 'sleeve')}`;
+        const names = [...new Set(x.art.prints.map((p) => `${p.setName} ${p.number}`))];
+        return `<li class="lp-save-row"><span class="lp-frame" style="--ring:${ring(x.from)}"><span class="lp-arts" data-n="${arts(x.art).length}">${arts(x.art).map(art).join('')}</span></span>
+          <div class="wa-stack wa-gap-2xs"><strong>${title}</strong>
+            ${x.clear?.length ? `<span>Clear ${chips(x.clear)}</span>` : ''}${x.add?.length ? `<span>Add ${chips(x.add)}</span>` : ''}
+            <span class="wa-caption-m">${x.fresh ? 'Marks' : 'Marked now'}: ${chips(marks(x.from))}</span>
+            ${names.length ? `<span class="wa-caption-m">${esc(names.join(', '))}</span>` : ''}</div></li>`;
+      };
+
+      const copyText = () => {
+        const names = (list) => list.map((m) => m.name).join(', ');
+        return [`${land} plan`, ...leftovers().map((x) => {
+          const prints = [...new Set(x.art.prints.map((p) => `${p.setName} ${p.number}`))].join(', ');
+          const from = `${names(marks(x.from))}${prints ? `; ${prints}` : ''}`;
+          return x.fresh ? `- Mark ${plural(x.n, 'new sleeve')}: ${from}`
+            : x.spare ? `- ${plural(x.n, 'sleeve')} left over (marked now: ${from})`
+              : `- Repaint ${plural(x.n, 'sleeve')}: ${[x.clear.length && `clear ${names(x.clear)}`, x.add.length && `add ${names(x.add)}`].filter(Boolean).join('; ')} (marked now: ${from})`;
+        })].join('\n');
+      };
+      // Not a data-act: a render would do nothing for the open dialog
+      document.addEventListener('click', async (e) => {
+        if (!e.target.closest('[data-copy]')) return;
+        try { await navigator.clipboard.writeText(copyText()); showSuccess('List copied.'); } catch { showError("The list couldn't be copied. Select the text instead."); }
+      });
+
+      const find = (el) => plan().groups.find((g) => g.id === Number(el.dataset.g));
+      const trim = (g) => { while (chosen(g) > g.copies) { const p = g.prints.at(-1); p.n -= 1; if (!p.n) g.prints.pop(); } };
+      const splitOff = (g, n) => { g.copies -= n; const part = group(n, [...g.decks], { painted: g.painted }); let spare = chosen(g) - g.copies; while (spare > 0) { const p = g.prints.at(-1); const m = Math.min(p.n, spare); part.prints.unshift({ ...p, n: m }); p.n -= m; spare -= m; if (!p.n) g.prints.pop(); } plan().groups.splice(plan().groups.indexOf(g) + 1, 0, part); return part; };
+      const showPicks = () => {
+        const q = ($('print-filter').value || '').toLowerCase();
+        const list = (printings[land] || []).filter((p) => p.setName.toLowerCase().includes(q)).slice(0, 80);
+        $('print-status').textContent = list.length ? `${list.length} shown. Pick one to use it.` : 'No printings to show.';
+        $('print-list').innerHTML = list.map((p) => `<button class="lp-pick" data-act="use" data-i="${printings[land].indexOf(p)}">${art(p).replace('<img', '<img loading="lazy"')}<span>${esc(p.setName)}<br>${esc(p.set.toUpperCase())} ${esc(p.number)}, ${p.year}</span></button>`).join('');
+      };
+      const click = {
+        flip() { const u = new URL(location); u.searchParams.set('variant', variant() === 'A' ? 'B' : 'A'); history.replaceState(null, '', u); },
+        open(el) { const id = Number(el.dataset.g); open = open === id ? null : id; },
+        add() { const g = group(1, []); plan().groups.push(g); open = g.id; },
+        remove(el) { plan().groups = plan().groups.filter((g) => g !== find(el)); open = null; },
+        split(el) { open = splitOff(find(el), 1).id; },
+        reset() { plan().groups = suggest(COUNTS[land], plan().planned); open = null; },
+        hand(el) { plan().planned.push(el.dataset.deck); },
+        share(el) {
+          const id = el.dataset.deck; plan().planned.push(id); let left = need(id);
+          for (const g of [...plan().groups]) { if (!left) break; if (g.copies > left) splitOff(g, g.copies - left); g.decks.push(id); g.painted = false; left -= g.copies; }
+          if (left) plan().groups.push(group(left, [id]));
+        },
+        pick(el) { printFor = find(el); changing = null; $('print-dialog').label = 'Choose printing'; $('print-copies').max = printFor.copies; $('print-copies').value = String(printFor.copies - chosen(printFor) || printFor.copies); showPicks(); $('print-dialog').setAttribute('open', ''); },
+        'change-print'(el) { printFor = find(el); changing = printFor.prints[el.dataset.i]; $('print-dialog').label = `Change ${changing.setName} ${changing.number}`; $('print-copies').max = changing.n; $('print-copies').value = String(changing.n); showPicks(); $('print-dialog').setAttribute('open', ''); },
+        use(el) {
+          const p = printings[land][el.dataset.i], n = Math.min(Number($('print-copies').value) || 1, changing ? changing.n : printFor.copies);
+          if (changing) {
+            const same = printFor.prints.find((x) => x !== changing && x.set + x.number === p.set + p.number);
+            const at = printFor.prints.indexOf(changing);
+            if (p.set + p.number !== changing.set + changing.number) {
+              changing.n -= n;
+              if (same) same.n += n; else printFor.prints.splice(at + 1, 0, { ...p, n });
+              if (!changing.n) printFor.prints.splice(at, 1);
+            }
+            $('print-dialog').removeAttribute('open'); return;
+          }
+          // New copies take over from the printings already there
+          printFor.prints = printFor.prints.filter((x) => x.set + x.number !== p.set + p.number);
+          while (chosen(printFor) + n > printFor.copies) { const last = printFor.prints[0]; last.n -= 1; if (!last.n) printFor.prints.shift(); }
+          printFor.prints.push({ ...p, n }); $('print-dialog').removeAttribute('open');
+        },
+        'print-x'(el) { find(el).prints.splice(Number(el.dataset.i), 1); },
+        save() {
+          const rows = leftovers();
+          $('save-dialog').label = `Save your ${land} plan?`;
+          $('save-body').innerHTML = rows.length ? `<p>These sleeves need work to match the plan. They show as not Done until you tick them.</p>
+            <ul class="lp-save-list">${rows.map(saveRow).join('')}</ul>
+            <p class="wa-caption-m">${rows.some((x) => x.clear?.length || x.add?.length) ? 'You can use new sleeves instead of repainting. ' : ''}This list is only shown now, so copy it if you'll paint later.</p>
+            <div><wa-button size="s" appearance="outlined" data-copy><wa-icon slot="start" name="copy"></wa-icon>Copy list</wa-button></div>` : '<p>Your painted sleeves already match this plan.</p>';
+          $('save-dialog').setAttribute('open', '');
+        },
+        confirm() { plan().saved = structuredClone(plan().groups); open = null; $('save-dialog').removeAttribute('open'); showSuccess('Plan saved. This is a prototype, so a reload starts over.'); },
+      };
+      const change = {
+        copies(el) { const g = find(el); g.copies = Math.max(1, Number(el.value) || 1); trim(g); },
+        deck(el) { const g = find(el); g.decks = el.checked ? [...g.decks, el.dataset.deck] : g.decks.filter((d) => d !== el.dataset.deck); g.painted = false; },
+        painted(el) { find(el).painted = el.checked; },
+        'print-n'(el) { const g = find(el), p = g.prints[el.dataset.i]; p.n = Math.min(Number(el.value) || 0, g.copies - chosen(g) + p.n); if (!p.n) g.prints.splice(Number(el.dataset.i), 1); },
+      };
+      document.addEventListener('click', (e) => { const el = e.target.closest('[data-act]'); if (!el || el.disabled || !click[el.dataset.act]) return; click[el.dataset.act](el); render(); });
+      document.addEventListener('change', (e) => { const el = e.target.closest?.('[data-act]'); if (!el || !change[el.dataset.act]) return; change[el.dataset.act](el); render(); });
+      $('print-filter').addEventListener('input', showPicks);
+      document.addEventListener('keydown', (e) => { if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && document.activeElement === document.body) { click.flip(); render(); } });
+      $('land').innerHTML = LANDS.map((l) => `<wa-radio appearance="button" value="${l}">${l}</wa-radio>`).join('');
+      $('land').setAttribute('value', land);
+      $('land').addEventListener('change', () => { land = $('land').value; open = null; render(); loadPrintings(land); });
+      render();
+      loadPrintings(land);
+    </script>
+  </body>
+</html>
