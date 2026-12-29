@@ -414,8 +414,9 @@ export async function handleEditConfirm() {
     for (const rc of state.currentPrism.removedCards) {
       if (rc.stripePosition !== slot) continue;
       const cardName = normalizeCardName(rc.cardName);
-      if (otherVariants.includes(rc.deckId) ? removedNames.has(cardName)
-        : (rc.deckId === deck.id || rc.deckId === deck.splitGroupId) && addedNames.has(cardName)) oldSlotRows.add(rc);
+      const own = rc.deckId === deck.id || rc.deckId === deck.splitGroupId;
+      if ((own && addedNames.has(cardName))
+        || (otherVariants.includes(rc.deckId) && removedNames.has(cardName))) oldSlotRows.add(rc);
     }
     state.currentPrism.removedCards = state.currentPrism.removedCards.filter((rc) => !oldSlotRows.has(rc));
   }
