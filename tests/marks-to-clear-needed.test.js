@@ -540,3 +540,23 @@ test('sync: the tick returned copies lost stays off on both devices', async () =
 		});
 	}
 });
+
+test('the save message counts cards unchecked, not their ticks', async () => {
+	reset();
+	const prism = use([deck('A', 1, RED, [card('Sol Ring'), card('Island', 2)])]);
+	prism.markedCards = ['Sol Ring', 'Island', 'Island|#b|A|2'];
+	save(prism);
+	await edit('A', '1 Sol Ring');
+	forgetListEdits();
+	move('A', 7);
+	const messages = [];
+	const { querySelector } = document;
+	document.querySelector = (q) => (q === '#toast-container' ? { create: (m) => messages.push(m) } : querySelector(q));
+	try {
+		await edit('A', '1 Sol Ring\n2 Island');
+	} finally {
+		document.querySelector = querySelector;
+	}
+	assert.deepEqual(S.getCurrentPrism().markedCards, ['Sol Ring']);
+	assert.match(messages.at(-1), / 1 card unchecked/);
+});

@@ -621,10 +621,10 @@ export function unmarkCardsWithNewStripes(prism, before, stillPainted = []) {
   const gained = new Map(); // card name -> deck names of the marks that gained copies
   const returnedKeys = new Set();
   for (const card of processCards(prism)) {
-    const marks = gainedMarks(card, before.get(card.name), stillPainted).map((m) => m.stripe);
-    if (!marks.length) continue;
-    gained.set(card.name, new Set(marks.map((s) => s.deckName)));
-    const ids = new Set(marks.map(markId));
+    const stripes = gainedMarks(card, before.get(card.name), stillPainted).map((m) => m.stripe);
+    if (!stripes.length) continue;
+    gained.set(card.name, new Set(stripes.map((s) => s.deckName)));
+    const ids = new Set(stripes.map(markId));
     for (const batch of card.batches) {
       if (!before.batchKeys.has(batch.key) && batch.stripes.some((s) => ids.has(markId(s)))) returnedKeys.add(batch.key);
     }
