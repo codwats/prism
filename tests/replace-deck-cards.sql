@@ -2,9 +2,10 @@
 -- Supabase project's SQL editor after supabase-schema.sql.
 -- Never run on production. Fixtures roll back.
 -- replace_deck_cards (#395): writes exactly the given rows, sleeve (#309)
--- and is_sideboard (#29) included; an empty array clears the deck; SECURITY INVOKER plus RLS means a
+-- is_sideboard (#29) and printing (#624) included; an empty array clears the deck; SECURITY INVOKER plus RLS means a
 -- caller who doesn't own the deck changes nothing. With p_updated_at (#513) it stamps the deck in the
 -- same transaction, and writes nothing unless the deck still holds p_expected_updated_at.
+-- A stored printing survives a write with an older one or none (#624).
 BEGIN;
 
 INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
@@ -29,20 +30,38 @@ DECLARE
   got TEXT;
 BEGIN
   PERFORM public.replace_deck_cards('39500000-0000-0000-0002-000000000001', '[
-    {"card_name": "Sol Ring", "quantity": 2, "sleeve": "s1"},
+    {"card_name": "Sol Ring", "quantity": 2, "sleeve": "s1", "printing": {"key": "c21/263/foil"}},
     {"card_name": "Atraxa, Praetors'' Voice", "is_commander": true},
-    {"card_name": "Forest", "quantity": 30, "is_basic_land": true},
+    {"card_name": "Forest", "quantity": 30, "is_basic_land": true, "printing": null},
     {"card_name": "Sol Ring", "quantity": 1, "is_sideboard": true}
   ]'::jsonb, '2026-01-02T03:04:05Z');
 
-  SELECT string_agg(format('%s|%s|%s|%s|%s|%s|%s', card_name, quantity, is_commander,
-                           is_basic_land, coalesce(sleeve, '-'), is_sideboard, created_at = '2026-01-02T03:04:05Z'),
+  SELECT string_agg(format('%s|%s|%s|%s|%s|%s|%s|%s', card_name, quantity, is_commander,
+                           is_basic_land, coalesce(sleeve, '-'), is_sideboard, created_at = '2026-01-02T03:04:05Z', coalesce(printing->>'key', CASE WHEN printing IS NULL THEN '-' ELSE 'json null' END)),
                     ';' ORDER BY card_name, is_sideboard)
     INTO got FROM public.deck_cards WHERE deck_id = '39500000-0000-0000-0002-000000000001';
-  ASSERT got = 'Atraxa, Praetors'' Voice|1|t|f|-|f|t;Forest|30|f|t|-|f|t;Sol Ring|2|f|f|s1|f|t;Sol Ring|1|f|f|-|t|t',
+  ASSERT got = 'Atraxa, Praetors'' Voice|1|t|f|-|f|t|-;Forest|30|f|t|-|f|t|-;Sol Ring|2|f|f|s1|f|t|c21/263/foil;Sol Ring|1|f|f|-|t|t|-',
     'replace must write exactly the given rows, got ' || coalesce(got, 'nothing');
   ASSERT (SELECT card_name FROM public.deck_cards WHERE deck_id = '39500000-0000-0000-0002-000000000002') = 'Kept card',
     'replacing one deck must not touch another deck''s cards';
+
+  -- #624: a pick leaves updated_at alone, so an upload can carry an older printing, or
+  -- (a client from before #624) none. Pick and import each keep their newer value.
+  PERFORM public.replace_deck_cards('39500000-0000-0000-0002-000000000001', '[
+    {"card_name": "Sol Ring", "printing": {"key": "ltc/284", "updatedAt": "2026-01-03T00:00:00.000Z", "imported": "c21/263", "importedAt": "2026-01-01T00:00:00.000Z"}},
+    {"card_name": "Opt", "printing": {"key": "sta/19", "updatedAt": "2026-01-03T00:00:00.000Z"}},
+    {"card_name": "Shock", "printing": {"key": "sta/44", "updatedAt": "2026-01-03T00:00:00.000Z"}}
+  ]'::jsonb);
+  PERFORM public.replace_deck_cards('39500000-0000-0000-0002-000000000001', '[
+    {"card_name": "Sol Ring", "printing": {"key": "cmm/703", "updatedAt": "2026-01-02T00:00:00.000Z", "imported": "cmm/703", "importedAt": "2026-01-02T00:00:00.000Z"}},
+    {"card_name": "Opt"},
+    {"card_name": "Shock", "printing": {"key": "sta/107", "updatedAt": "2026-01-04T00:00:00.000Z"}},
+    {"card_name": "Ponder", "printing": null}
+  ]'::jsonb);
+  SELECT string_agg(concat_ws('|', card_name, printing->>'key', printing->>'updatedAt', printing->>'imported', printing->>'importedAt'), ';' ORDER BY card_name)
+    INTO got FROM public.deck_cards WHERE deck_id = '39500000-0000-0000-0002-000000000001';
+  ASSERT got = 'Opt|sta/19|2026-01-03T00:00:00.000Z;Ponder;Shock|sta/107|2026-01-04T00:00:00.000Z;Sol Ring|ltc/284|2026-01-03T00:00:00.000Z|cmm/703|2026-01-02T00:00:00.000Z',
+    'the newer pick and the newer import must stay, got ' || coalesce(got, 'nothing');
 
   PERFORM public.replace_deck_cards('39500000-0000-0000-0002-000000000001', '[]'::jsonb);
   ASSERT NOT EXISTS (SELECT 1 FROM public.deck_cards WHERE deck_id = '39500000-0000-0000-0002-000000000001'),

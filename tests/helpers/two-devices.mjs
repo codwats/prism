@@ -213,7 +213,16 @@ async function replaceDeckCards(args) {
 		if (!deck || !visible('decks', deck, uid) || Date.parse(deck.updated_at) !== Date.parse(args.p_expected_updated_at)) return { data: false, error: null };
 		deck.updated_at = args.p_updated_at;
 	}
-	tables.deck_cards.set(args.p_deck_id, structuredClone(args.p_cards));
+	// The newer printing and the newer import stay (#624, tests/replace-deck-cards.sql).
+	const stored = tables.deck_cards.get(args.p_deck_id) || [];
+	tables.deck_cards.set(args.p_deck_id, structuredClone(args.p_cards).map((card) => {
+		const old = stored.find((c) => c.card_name === card.card_name && c.printing)?.printing;
+		if (!old || !card.printing) return { ...card, printing: card.printing || old || null };
+		const newer = (field) => ((old[field] || '') > (card.printing[field] || '') ? old : card.printing);
+		const { key, updatedAt } = newer('updatedAt');
+		const { imported, importedAt } = newer('importedAt');
+		return { ...card, printing: { key, updatedAt, ...(imported ? { imported, importedAt } : {}) } };
+	}));
 	return { data: true, error: null };
 }
 

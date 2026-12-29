@@ -5,6 +5,7 @@
  */
 
 import { isBasicLand } from './parser.js';
+import { importedPrinting, keepPrintings, pickMostCopies } from './printings.js';
 import { DEFAULT_COLORS, MAX_STRIPE_SLOTS } from './processor.js';
 
 /**
@@ -64,6 +65,7 @@ export function cubeTags(cubeJson) {
  */
 export function cubeToPacks(cubeJson, packTags) {
   const packs = new Map(packTags.map(tag => [tag, new Map()]));
+  const listed = new Map(packTags.map(tag => [tag, []])); // every row's printing (#624)
   const sharedRows = new Set(); // pack entries holding a multi-pack row
   let skipped = 0;
 
@@ -78,6 +80,7 @@ export function cubeToPacks(cubeJson, packTags) {
     // One row per physical card, so quantity is the row count
     for (const tag of tags) {
       const cards = packs.get(tag);
+      listed.get(tag).push({ name, quantity: 1, ...importedPrinting(row.details.set, row.details.collector_number, row.finish) });
       const existing = cards.get(name);
       if (existing) existing.quantity++;
       else cards.set(name, { name, quantity: 1, isCommander: false, isBasicLand: isBasicLand(name) });
@@ -97,6 +100,11 @@ export function cubeToPacks(cubeJson, packTags) {
     for (const card of cards.values()) {
       if (packCount.get(card.name) > 1 && !sharedRows.has(card)) card.sleeve = crypto.randomUUID();
     }
+  }
+
+  for (const [tag, cards] of packs) {
+    pickMostCopies(cards.values(), listed.get(tag));
+    keepPrintings([], cards.values());
   }
 
   return {

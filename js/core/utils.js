@@ -2,6 +2,11 @@
  * Shared utility functions.
  */
 
+// A card's collector number, as part of a pattern (#624): letters, dashes and
+// symbols too (C21-263, 1560★). It comes from decklists, backups and the cloud
+// and reaches URLs and markup. Here because parser.js and printings.js import each other.
+export const COLLECTOR_NUMBER = String.raw`[^\s/?#%&"'<>|*\\]{1,20}`;
+
 /**
  * Get the "logical" deck count: standalone decks + split groups (each group = 1 deck).
  * Used for the header live count. Physical capacity is gated separately on the 48
@@ -157,11 +162,15 @@ export const rowDoneKey = (card) =>
 
 /**
  * The name a row's image is fetched and previewed by: a token row's
- * `token:<oracleId>` (#412), a pass row's card name, else the card name.
+ * `token:<oracleId>` (#412), a pass row's card name, else the card name. A
+ * card with a printing (#624) is `print:<set>/<number>|<front face name>`.
  * @param {Object} card
  * @returns {string}
  */
-export const rowImageName = (card) => card.imageName || (card.isPassRow ? card.displayName : card.name);
+export const rowImageName = (card) => {
+  const name = card.imageName || (card.isPassRow ? card.displayName : card.name);
+  return card.printingKey ? `print:${card.printingKey.split('/').slice(0, 2).join('/')}|${name.split(' // ')[0]}` : name;
+};
 
 /**
  * Whether a processed card is fully marked ("done"), per #151:

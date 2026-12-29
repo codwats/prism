@@ -10,6 +10,8 @@ import { setCardMarked } from './deck-list.js';
 import { renderResults, updateMarkedProgress } from './results.js';
 import { getColorName, formatSlotLabel } from '../modules/processor.js';
 import { escapeHtml, rowDoneKey, rowImageName } from '../core/utils.js';
+import { printingLabel } from '../modules/printings.js';
+import { openPrintingPicker, isPrintingPickerOpen } from './printing-picker.js';
 import { isHoleMark, holeMarkText } from '../modules/proxy-mark.js';
 
 // Search (#478) jumps within these rows; order and membership never change.
@@ -181,7 +183,12 @@ async function renderCurrentScryCard() {
   const copiesLine = copies > 1 ? `<p class="scry-copies">Mark ${copies} copies</p>` : '';
   const side = document.createElement('div');
   side.className = 'scry-legend';
-  side.innerHTML = `${copiesLine}<ul class="stripe-detail">${legend}</ul>`;
+  const printing = card.isToken ? '' : `<div class="scry-printing wa-cluster wa-gap-xs">
+    ${card.printingKey ? `<span>${escapeHtml(printingLabel(card.printingKey))}</span>` : ''}
+    <wa-button size="s" appearance="outlined" variant="neutral" class="card-printing-btn">Choose printing</wa-button>
+  </div>`;
+  side.innerHTML = `${copiesLine}<ul class="stripe-detail">${legend}</ul>${printing}`;
+  side.querySelector('.card-printing-btn')?.addEventListener('click', () => choosePrinting(card));
 
   // Show loading state
   const { outer: loadOuter, inner: loadInner } = makeScaledWrapper(scale);
@@ -220,6 +227,17 @@ async function renderCurrentScryCard() {
     .map(rowImageName)
     .filter(Boolean);
   if (nextNames.length > 0) prefetchCards(nextNames).catch(() => {});
+}
+
+// The session's rows are snapshots, so a pick (#624) goes onto each screen of the card.
+function choosePrinting(card) {
+  const s = session;
+  openPrintingPicker(screenName(card), {
+    onPick: (key) => {
+      for (const row of s.rows) if (!row.isToken && screenName(row) === screenName(card)) row.printingKey = key;
+      if (s === session) renderCurrentScryCard();
+    },
+  });
 }
 
 function showCompletionState() {
@@ -332,6 +350,8 @@ function handleScryKeydown(e) {
   // Typing a name, or Enter on a match, must not skip or mark the card (#478).
   if (state.elements.scrySearch && e.composedPath().includes(state.elements.scrySearch)) return;
   if (searchOpen()) return;
+  // The printing picker sits over the card, and Enter on its button opens it (#624).
+  if (isPrintingPickerOpen() || (e.key === 'Enter' && e.target.closest?.('.card-printing-btn'))) return;
 
   switch (e.key) {
     case 'ArrowRight':

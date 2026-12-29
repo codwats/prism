@@ -4,8 +4,8 @@ import { foldText } from '../core/utils.js';
 
 const CACHE_KEY = 'scryfall_card_cache';
 const CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours
-// Every request on the chain below is /cards/named or /cards/collection,
-// which Scryfall limits to 2 per second (#279). Autocomplete (10/s) stays
+// Every request on the chain below is /cards/named, /cards/collection or
+// /cards/search, which Scryfall limits to 2 per second (#279), or a /cards/<id>. Autocomplete (10/s) stays
 // off the chain.
 const REQUEST_DELAY = 500; // ms between requests
 const API_BASE = 'https://api.scryfall.com';
@@ -142,10 +142,29 @@ async function scryfallFetch(url, options) {
 
 // A Token pack row's image name (#412): `token:<oracleId>`, fetched by Scryfall id.
 const isTokenImageName = (name) => name.startsWith('token:');
+// A card row with a printing (#624): `print:<set>/<number>|<name>` (rowImageName).
+const isPrintingImageName = (name) => name.startsWith('print:');
+
+const hasFrontFace = (card, name) => foldText(card.name.split(' // ')[0]) === foldText(name);
+
+// The named printing, or the card's default art when Scryfall has no such
+// printing or it is another card (a pasted number can be wrong).
+async function fetchPrintedCard(imageName) {
+  const [printing, name] = imageName.slice(6).split('|');
+  const response = await scryfallFetch(`${API_BASE}/cards/${printing.split('/').map(encodeURIComponent).join('/')}`);
+  if (response.ok) {
+    const card = await response.json();
+    if (hasFrontFace(card, name)) return card;
+  } else if (response.status !== 404) {
+    throw new Error(`Scryfall API error: ${response.status}`);
+  }
+  return fetchFromScryfall(name);
+}
 
 // Fetch from Scryfall API
 async function fetchFromScryfall(cardName) {
   if (isTokenImageName(cardName)) return fetchTokenCard(cardName.slice(6));
+  if (isPrintingImageName(cardName)) return fetchPrintedCard(cardName);
   const encodedName = encodeURIComponent(cardName);
   const url = `${API_BASE}/cards/named?exact=${encodedName}`;
 
@@ -183,8 +202,8 @@ async function processQueue() {
       if (result.image_uri) {
         cacheCard(cardName, result);
         // Also cache under Oracle name if different (e.g. front-face lookup → full DFC name).
-        // Not a token's: "Treasure" must never answer a card lookup.
-        if (!isTokenImageName(cardName) && result.name && cacheKey(result.name) !== cacheKey(cardName)) {
+        // Not a token's ("Treasure" must never answer a card lookup) nor a printing's.
+        if (!isTokenImageName(cardName) && !isPrintingImageName(cardName) && result.name && cacheKey(result.name) !== cacheKey(cardName)) {
           cacheCard(result.name, result);
         }
       }
@@ -600,6 +619,34 @@ export async function searchTokens(query) {
   const types = ((await response.json()).data || []).slice(0, 8).map((card) => cacheTokenType(fresh, card)).filter(Boolean);
   saveTokenTypes(fresh);
   return types;
+}
+
+/**
+ * A card's paper printings, newest first, a page (up to 175) at a time: basic
+ * lands have hundreds. Includes what Scryfall files as extras (Collectors'
+ * Edition, 30th Anniversary), less its art cards. On the shared rate chain. Not cached.
+ * @returns {AsyncGenerator<Array<{set, number, setName, year, finishes: string[], image}>>}
+ */
+export async function* searchPrintings(name) {
+  // Scryfall ignores quotes inside an exact name, and has no escape for them.
+  const front = name.split(' // ')[0];
+  const q = encodeURIComponent(`!"${front.replace(/"/g, '')}" game:paper -is:oversized -layout:art_series -t:token`);
+  for (let page = 1, more = true; more; page++) {
+    const response = await scryfallFetch(`${API_BASE}/cards/search?q=${q}&unique=prints&include_extras=true&order=released&dir=desc&page=${page}`);
+    if (response.status === 404) return; // Scryfall's "no cards found"
+    if (!response.ok) throw new Error(`Scryfall printing search failed: ${response.status}`);
+    const result = await response.json();
+    more = result.has_more;
+    // An exact name also matches another card's back face.
+    yield result.data.filter((card) => hasFrontFace(card, front)).map((card) => ({
+      set: card.set,
+      number: card.collector_number,
+      setName: card.set_name,
+      year: (card.released_at || '').slice(0, 4),
+      finishes: card.finishes || [],
+      image: (card.image_uris || card.card_faces?.[0]?.image_uris)?.small,
+    }));
+  }
 }
 
 /**

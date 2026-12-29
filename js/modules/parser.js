@@ -3,12 +3,19 @@
  * Parses MTGO/Moxfield format decklists into structured card data
  */
 
+import { COLLECTOR_NUMBER } from '../core/utils.js';
+import { cleanPrinting, importedPrinting, pickMostCopies, printingParts } from './printings.js';
+
 // Basic land names for special handling
 const BASIC_LANDS = [
   'island', 'mountain', 'plains', 'forest', 'swamp', 'wastes',
   'snow-covered island', 'snow-covered mountain', 'snow-covered plains',
   'snow-covered forest', 'snow-covered swamp'
 ];
+
+// `(SET) number *F*`, and the `(SET) [number]` stripped off a name
+const PRINTING_SUFFIX = new RegExp(String.raw`\s+\(([A-Za-z0-9]{2,6})\)\s+(${COLLECTOR_NUMBER})(?:\s+\*([A-Za-z]+)\*)?$`);
+const SET_SUFFIX = new RegExp(String.raw`\s+\([A-Za-z0-9]{2,6}\)(\s+${COLLECTOR_NUMBER})?$`);
 
 /**
  * Check if a card name is a basic land
@@ -46,6 +53,7 @@ export function parseLine(line) {
   
   const quantity = parseInt(match[1], 10);
   const cardName = stripPrintingSuffix(match[2].trim());
+  const [, set, number, foil] = match[2].match(PRINTING_SUFFIX) || [];
 
   if (quantity < 1 || !cardName) {
     return { error: true, line: trimmed };
@@ -55,7 +63,8 @@ export function parseLine(line) {
     name: cardName,
     quantity: quantity,
     isBasicLand: isBasicLand(cardName),
-    isCommander: false // Will be set later based on deck commander
+    isCommander: false, // Will be set later based on deck commander
+    ...importedPrinting(set, number, { F: 'foil', E: 'etched' }[foil?.toUpperCase()])
   };
 }
 
@@ -82,6 +91,7 @@ export function parseDecklist(decklist, { keepSideboard = false } = {}) {
   const lines = decklist.split('\n');
   const cards = [];
   const rows = new Map(); // the same cards by row, for lists of thousands (#514)
+  const listed = []; // every line's copies and printing (#624)
   const errors = [];
   const excludedLines = [];
 
@@ -156,6 +166,8 @@ export function parseDecklist(decklist, { keepSideboard = false } = {}) {
     }
     if (currentSection === 'sideboard') result.isSideboard = true;
 
+    listed.push({ name: result.name, quantity: result.quantity, printing: result.printing });
+
     // Main and sideboard copies of one card stay separate rows (the text and
     // export keep the split); processCards sums them for marking.
     const rowKey = `${result.name.toLowerCase().trim()}|${!!result.isSideboard}`;
@@ -174,6 +186,7 @@ export function parseDecklist(decklist, { keepSideboard = false } = {}) {
     cards.push(result);
     rows.set(rowKey, result);
   }
+  pickMostCopies(cards, listed);
 
   return {
     cards,
@@ -188,12 +201,16 @@ export function parseDecklist(decklist, { keepSideboard = false } = {}) {
  * Serialize cards to decklist text with a Commander/Deck section structure.
  * The Commander section is the lossless carrier for N commander flags (#147);
  * it is omitted when no card is flagged. A trailing Sideboard section carries
- * isSideboard rows (#29).
- * @param {Array} cards - Card objects ({ name, quantity, isCommander, isSideboard? })
+ * isSideboard rows (#29). A printing (#624) follows its card as `(C21) 263 *F*`.
+ * @param {Array} cards - Card objects ({ name, quantity, isCommander, isSideboard?, printing? })
  * @returns {string}
  */
 export function cardsToDecklistText(cards) {
-  const line = (c) => `${c.quantity} ${c.name}`;
+  const line = (c) => {
+    const { set, number, finish } = printingParts(cleanPrinting(c.printing)?.key || '');
+    const foil = { foil: ' *F*', etched: ' *E*' }[finish] || '';
+    return `${c.quantity} ${c.name}${set ? ` (${set.toUpperCase()}) ${number}${foil}` : ''}`;
+  };
   const side = (cards || []).filter(c => c.isSideboard);
   const commanders = (cards || []).filter(c => c.isCommander && !c.isSideboard);
   const rest = (cards || []).filter(c => !c.isCommander && !c.isSideboard);
@@ -293,7 +310,7 @@ export const cardRowKey = (row) => `${normalizeCardName(row.name)}${row.isSidebo
 export function stripPrintingSuffix(name) {
   return name
     .replace(/\s+\*[A-Za-z]+\*$/, '')                       // foil/etch markers: *F*, *E*
-    .replace(/\s+\([A-Za-z0-9]{2,6}\)(\s+[A-Za-z0-9★†-]+)?$/, '') // (SET) [collector]
+    .replace(SET_SUFFIX, '') // (SET) [collector]
     .trim();
 }
 

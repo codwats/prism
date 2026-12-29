@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS deck_cards (
   is_basic_land BOOLEAN DEFAULT false,
   sleeve TEXT DEFAULT NULL,
   is_sideboard BOOLEAN DEFAULT false,
+  printing JSONB DEFAULT NULL,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
@@ -217,9 +218,21 @@ BEGIN
     END IF;
   END IF;
 
-  DELETE FROM deck_cards WHERE deck_id = p_deck_id;
-
-  INSERT INTO deck_cards (deck_id, card_name, quantity, is_commander, is_basic_land, sleeve, is_sideboard, created_at)
+  -- A pick leaves updated_at alone (#624), so the check above can pass with an
+  -- older printing in p_cards, or none (a client from before #624). The newer of
+  -- the stored and the given pick stays, and the newer import, as in
+  -- mergePrintings (printings.js). The times are ISO text, compared as text.
+  WITH removed AS (
+    DELETE FROM deck_cards WHERE deck_id = p_deck_id
+    RETURNING lower(split_part(card_name, ' // ', 1)) AS card, printing
+  ), stored AS (
+    SELECT DISTINCT ON (card) card, printing FROM removed
+    WHERE printing IS NOT NULL
+    ORDER BY card, printing->>'updatedAt' COLLATE "C" DESC NULLS LAST
+  ), given AS (
+    SELECT c, NULLIF(c->'printing', 'null'::jsonb) AS printing FROM jsonb_array_elements(p_cards) AS c
+  )
+  INSERT INTO deck_cards (deck_id, card_name, quantity, is_commander, is_basic_land, sleeve, is_sideboard, printing, created_at)
   SELECT
     p_deck_id,
     (c->>'card_name')::TEXT,
@@ -228,9 +241,18 @@ BEGIN
     COALESCE((c->>'is_basic_land')::BOOLEAN, false),
     c->>'sleeve',
     COALESCE((c->>'is_sideboard')::BOOLEAN, false),
+    CASE
+      WHEN stored.printing IS NULL THEN given.printing
+      WHEN given.printing IS NULL THEN stored.printing
+      ELSE
+        (CASE WHEN COALESCE(stored.printing->>'updatedAt', '') COLLATE "C" > COALESCE(given.printing->>'updatedAt', '')
+          THEN stored.printing ELSE given.printing END - ARRAY['imported', 'importedAt'])
+        || (CASE WHEN COALESCE(stored.printing->>'importedAt', '') COLLATE "C" > COALESCE(given.printing->>'importedAt', '')
+          THEN stored.printing ELSE given.printing END - ARRAY['key', 'updatedAt'])
+    END,
     p_created_at
-  FROM jsonb_array_elements(p_cards) AS c
-  WHERE jsonb_array_length(p_cards) > 0;
+  FROM given
+  LEFT JOIN stored ON stored.card = lower(split_part(c->>'card_name', ' // ', 1));
 
   RETURN true;
 END;
@@ -2955,4 +2977,17 @@ BEGIN;
   CREATE TRIGGER app_logs_limit
     BEFORE INSERT ON app_logs
     FOR EACH ROW EXECUTE FUNCTION app_logs_limit();
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Add deck_cards.printing (#624)
+-- ============================================
+-- The printing the player owns, one per card per deck: {key, updatedAt, imported, importedAt}
+-- (js/modules/printings.js). It merges on its own updatedAt, not the deck's.
+-- replace_deck_cards writes it, so run that block again too (the RPC section
+-- above). Schema-first: PRISM_SELECT reads the column.
+-- Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE deck_cards
+    ADD COLUMN IF NOT EXISTS printing JSONB DEFAULT NULL;
 COMMIT;

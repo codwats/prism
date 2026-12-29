@@ -4,6 +4,7 @@
  */
 
 import { importError } from './import-error.js';
+import { importedPrinting } from './printings.js';
 
 /**
  * Extract deck ID from an Archidekt URL or raw ID
@@ -87,7 +88,8 @@ export function transformArchidektDeck(archidektDeck) {
         quantity,
         isCommander,
         isBasicLand,
-        ...(isSideboard ? { isSideboard } : {})
+        ...(isSideboard ? { isSideboard } : {}),
+        ...importedPrinting(card.edition?.editioncode, card.collectorNumber, cardEntry.modifier)
       });
     }
   }

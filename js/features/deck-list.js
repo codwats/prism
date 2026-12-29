@@ -43,6 +43,7 @@ import {
   removalKey,
 } from "../modules/swap.js";
 import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
+import { keepPrintings } from "../modules/printings.js";
 import { startListEdit, finishListEdit } from "../modules/list-edits.js";
 import { trackEvent } from "../modules/supabase-client.js";
 import { openMembershipDrawer } from "../modules/membership.js";
@@ -276,8 +277,9 @@ export function handleEditClick(deckId) {
   checkColorWarning();
 
   if (state.elements.deckList) {
-    // Sections carry the commander flags through the textarea round-trip (#147)
-    state.elements.deckList.value = cardsToDecklistText(deck.cards);
+    // Sections carry the commander flags through the textarea round-trip (#147).
+    // Printings stay out: one in the box is one the source gave (#624).
+    state.elements.deckList.value = cardsToDecklistText(deck.cards.map((c) => ({ ...c, printing: undefined })));
   }
   // Not stored (#29): a deck with no commander opens as Constructed
   setDeckFormat(isConstructedDeck(deck) ? "constructed" : "commander");
@@ -360,6 +362,7 @@ export async function handleEditConfirm() {
   }
 
   const cardsChanged = cardListChanged(deck.cards, parseResult.cards);
+  const listBefore = deck.cards;
   // Cards an earlier edit changed and nobody touched since count from before it (#565)
   const beforeEdit = startListEdit(state.currentPrism, deck);
   const oldCards = beforeEdit.cards;
@@ -389,6 +392,8 @@ export async function handleEditConfirm() {
   }
 
   keepSeparateSleeves(oldCards, parseResult.cards);
+  // listBefore too: a printing picked since a rewound row was remembered (#624)
+  keepPrintings([...listBefore, ...oldCards], parseResult.cards);
 
   deck.name = name;
   deck.bracket = parseInt(bracket, 10);

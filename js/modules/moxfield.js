@@ -5,6 +5,7 @@
 
 import { cardsToDecklistText } from './parser.js';
 import { importError } from './import-error.js';
+import { importedPrinting } from './printings.js';
 
 /**
  * Extract deck ID from a Moxfield URL or raw ID
@@ -60,7 +61,8 @@ export function transformMoxfieldDeck(moxfieldDeck) {
         name: cardData.card.name,
         quantity: cardData.quantity || 1,
         isCommander: true,
-        isBasicLand: false
+        isBasicLand: false,
+        ...importedPrinting(cardData.card.set, cardData.card.cn, cardData.finish)
       });
     }
   }
@@ -75,7 +77,8 @@ export function transformMoxfieldDeck(moxfieldDeck) {
         name: card.name,
         quantity: cardData.quantity || 1,
         isCommander: false,
-        isBasicLand
+        isBasicLand,
+        ...importedPrinting(cardData.card.set, cardData.card.cn, cardData.finish)
       });
     }
   }
@@ -87,7 +90,8 @@ export function transformMoxfieldDeck(moxfieldDeck) {
         name: cardData.card.name,
         quantity: cardData.quantity || 1,
         isCommander: false,
-        isBasicLand: false
+        isBasicLand: false,
+        ...importedPrinting(cardData.card.set, cardData.card.cn, cardData.finish)
       });
     }
   }
@@ -101,7 +105,8 @@ export function transformMoxfieldDeck(moxfieldDeck) {
         quantity: cardData.quantity || 1,
         isCommander: false,
         isBasicLand: isBasicLandCard(cardData.card),
-        isSideboard: true
+        isSideboard: true,
+        ...importedPrinting(cardData.card.set, cardData.card.cn, cardData.finish)
       });
     }
   }

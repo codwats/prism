@@ -30,7 +30,7 @@ function objectText(s, start) {
 
 /**
  * @param {string} html - the deck page
- * @returns {{id: string, name: string, bracket: number|null, cards: Array<{name: string, quantity: number, isCommander: boolean, isBasicLand: boolean}>}}
+ * @returns {{id: string, name: string, bracket: number|null, cards: Array<{name: string, quantity: number, isCommander: boolean, isBasicLand: boolean, printing?: {key: string}}>}}
  */
 export function readDeckPage(html) {
   let deck;
@@ -50,17 +50,21 @@ export function readDeckPage(html) {
   if (typeof id !== 'string' || typeof name !== 'string' || !name) fail();
   if (!Array.isArray(commanders) || commanders.length === 0 || !Array.isArray(instances)) fail();
 
-  // One instance per copy: group by name. The maybeboard is a separate field and never read.
-  const cards = commanders.map((c) => (typeof c?.name === 'string' ? { name: c.name, quantity: 1, isCommander: true, isBasicLand: false } : fail()));
-  const byName = new Map();
+  // The page names no finish. A card without a printing still imports.
+  const printing = ({ set, collector_number: number }) => (set && number ? { printing: { key: `${set}/${number}` } } : {});
+
+  // One instance per copy: group by name and printing (#624). The maybeboard is a separate field and never read.
+  const cards = commanders.map((c) => (typeof c?.name === 'string' ? { name: c.name, quantity: 1, isCommander: true, isBasicLand: false, ...printing(c) } : fail()));
+  const byPrinting = new Map();
   for (const { cardData } of instances) {
     if (typeof cardData?.name !== 'string') fail();
     const typeLine = (cardData.type_line || '').toLowerCase();
-    const card = byName.get(cardData.name)
-      || byName.set(cardData.name, { name: cardData.name, quantity: 0, isCommander: false, isBasicLand: typeLine.includes('basic') && typeLine.includes('land') }).get(cardData.name);
+    const row = `${cardData.name}|${printing(cardData).printing?.key}`;
+    const card = byPrinting.get(row)
+      || byPrinting.set(row, { name: cardData.name, quantity: 0, isCommander: false, isBasicLand: typeLine.includes('basic') && typeLine.includes('land'), ...printing(cardData) }).get(row);
     card.quantity++;
   }
-  cards.push(...byName.values());
+  cards.push(...byPrinting.values());
 
   // The page states its own card count; a list that doesn't add up is a partial read.
   // shortcut: a companion may or may not be in mainCount, so either is accepted, and it is not imported.
