@@ -40,7 +40,18 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL;
   END;
 
-  -- A write with an older time, or without the land at all, keeps the stored plan.
+  -- The same land: an older time loses, an equal or newer one wins, plan and time together.
+  UPDATE public.prisms SET land_plans = '{"island": [{"copies": 3, "decks": ["a"]}]}', land_plan_times = '{"island": "2026-12-02T09:00:00.000Z"}' WHERE id = p.id;
+  SELECT * INTO p FROM public.prisms WHERE id = p.id;
+  ASSERT p.land_plans = '{"island": [{"copies": 2, "decks": ["a"]}]}' AND p.land_plan_times = '{"island": "2026-12-02T10:00:00.000Z"}', 'an older plan must lose: ' || p.land_plans::text;
+  UPDATE public.prisms SET land_plans = '{"island": [{"copies": 4, "decks": ["a"]}]}', land_plan_times = '{"island": "2026-12-02T10:00:00.000Z"}' WHERE id = p.id;
+  SELECT * INTO p FROM public.prisms WHERE id = p.id;
+  ASSERT p.land_plans = '{"island": [{"copies": 4, "decks": ["a"]}]}', 'a plan at the same time must win: ' || p.land_plans::text;
+  UPDATE public.prisms SET land_plans = '{"island": [{"copies": 5, "decks": ["a"]}]}', land_plan_times = '{"island": "2026-12-02T10:01:00.000Z"}' WHERE id = p.id;
+  SELECT * INTO p FROM public.prisms WHERE id = p.id;
+  ASSERT p.land_plans = '{"island": [{"copies": 5, "decks": ["a"]}]}' AND p.land_plan_times = '{"island": "2026-12-02T10:01:00.000Z"}', 'a newer plan must win: ' || p.land_plans::text;
+
+  -- A write without the land at all keeps the stored plan.
   UPDATE public.prisms SET
     land_plans = '{"forest": [{"copies": 1, "decks": ["a"]}]}', land_plan_times = '{"forest": "2026-12-02T10:05:00.000Z"}'
   WHERE id = p.id;
@@ -51,6 +62,7 @@ BEGIN
   UPDATE public.prisms SET land_plans = '{}', land_plan_times = '{"island": "2026-12-02T11:00:00.000Z"}' WHERE id = p.id;
   SELECT * INTO p FROM public.prisms WHERE id = p.id;
   ASSERT NOT p.land_plans ? 'island' AND p.land_plans ? 'forest', 'the newer removal must win: ' || p.land_plans::text;
+  ASSERT p.land_plan_times->>'island' = '2026-12-02T11:00:00.000Z', 'the removal must keep its time: ' || p.land_plan_times::text;
 END $$;
 RESET ROLE;
 

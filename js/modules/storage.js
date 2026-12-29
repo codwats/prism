@@ -624,8 +624,7 @@ function buildPrismFromRow(prism) {
     useProxyMarksUpdatedAt: prism.use_proxy_marks_updated_at || null,
     proxies: prism.proxies || {},
     proxyTimes: prism.proxy_times || {},
-    // Every deck row counts as known, one still uploading its cards too (#625).
-    landPlans: cleanLandPlans(prism.land_plans, new Set((prism.decks || []).map(deck => deck.id))),
+    landPlans: cleanLandPlans(prism.land_plans),
     landPlanTimes: prism.land_plan_times || {},
     nameUpdatedAt: prism.name_updated_at || null,
     removedCards: (prism.removed_cards || []).map(removed => (isObject(removed) ? cleanRemovedCard(removed) : removed)),

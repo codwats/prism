@@ -511,7 +511,7 @@ export function processCards(prism) {
 		// A Land plan (#625) decides this basic land's split instead: its groups,
 		// then the copies outside it split the suggested way, joining a group
 		// with the same decks (a batch key holds only decks and count).
-		const plan = isBasicLand(cardData.name) && prism.landPlans?.[normalizedName];
+		const plan = isBasicLand(normalizedName) && prism.landPlans?.[normalizedName];
 		if (plan) {
 			const copies = new Map(); // deck ids -> copies
 			const count = (ids, n) => copies.set(ids.join(), (copies.get(ids.join()) || 0) + n);

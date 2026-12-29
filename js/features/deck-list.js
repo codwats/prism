@@ -364,6 +364,7 @@ export async function handleEditConfirm() {
 
   const cardsChanged = cardListChanged(deck.cards, parseResult.cards);
   const listBefore = deck.cards;
+  const plansBefore = state.currentPrism.landPlans; // startListEdit can put one back (#625)
   // Cards an earlier edit changed and nobody touched since count from before it (#565)
   const beforeEdit = startListEdit(state.currentPrism, deck);
   const oldCards = beforeEdit.cards;
@@ -444,7 +445,7 @@ export async function handleEditConfirm() {
   state.currentPrism.removedCards.push(...oldSlotRows);
   const slotMessage = slotMove ? ` ${applySlotMove(slotMove)}.` : "";
   const autoClearedCount = countAutoCleared(state.currentPrism);
-  const changedPlans = fitLandPlans(state.currentPrism);
+  const changedPlans = fitLandPlans(state.currentPrism, plansBefore);
   savePrism(state.currentPrism, editKind);
   finishListEdit(state.currentPrism, deck, beforeEdit);
   if (current) {

@@ -83,7 +83,7 @@ function quantities(prism, name) {
   return need;
 }
 
-const setPlan = (prism, name, groups) => {
+export const setPlan = (prism, name, groups) => {
   const plans = { ...prism.landPlans };
   if (groups.length) plans[name] = groups;
   else delete plans[name];
@@ -92,17 +92,17 @@ const setPlan = (prism, name, groups) => {
 
 /**
  * After a deck change: cuts every plan to what the decks now run. Mutates; the
- * caller saves. Returns the names of the lands whose plan changed.
+ * caller saves. Returns the names of the lands whose plan differs from `before`:
+ * pass the plans from before the change when more than this cut can alter them.
  */
-export function fitLandPlans(prism) {
-  const changed = [];
+export function fitLandPlans(prism, before = prism.landPlans) {
+  const same = (a = [], b = []) => JSON.stringify(tidy(a)) === JSON.stringify(tidy(b));
   for (const [name, groups] of Object.entries(prism.landPlans || {})) {
     const fitted = fitPlan(groups, quantities(prism, name));
-    if (JSON.stringify(fitted) === JSON.stringify(tidy(groups))) continue;
-    setPlan(prism, name, fitted);
-    changed.push(landTitle(name));
+    if (!same(fitted, groups)) setPlan(prism, name, fitted);
   }
-  return changed;
+  return Object.keys({ ...before, ...prism.landPlans })
+    .filter((name) => !same(before?.[name], prism.landPlans?.[name])).map(landTitle);
 }
 
 const landTitle = (name) => name.replace(/\b\w/g, (c) => c.toUpperCase());
@@ -112,7 +112,12 @@ export const planChangeNote = (names = []) => (names.length
   ? ` Your ${new Intl.ListFormat('en').format([...new Set(names)])} plan${new Set(names).size > 1 ? 's' : ''} changed to match.`
   : '');
 
-/** Plans from a file or the cloud: basic lands, known decks and whole numbers only. */
+/**
+ * Plans from a file or the cloud: basic lands and whole numbers only, and known
+ * decks only when `deckIds` is given. A cloud read gives none: a plan uploads
+ * before its new decks do, and dropping one here would send the plan back
+ * without it. fitPlan ignores a deck that isn't there.
+ */
 export function cleanLandPlans(value, deckIds, mapId = (id) => id) {
   const isCount = (n) => Number.isInteger(n) && n > 0 && n <= MAX_COPIES;
   const list = (v) => (Array.isArray(v) ? v : []);
@@ -121,7 +126,7 @@ export function cleanLandPlans(value, deckIds, mapId = (id) => id) {
     if (!isBasicLand(name) || name !== normalizeCardName(name)) continue;
     const clean = tidy(list(groups).filter((g) => isObject(g) && isCount(g.copies)).map((g) => ({
       copies: g.copies,
-      decks: list(g.decks).filter((id) => typeof id === 'string').map(mapId).filter((id) => deckIds.has(id)),
+      decks: list(g.decks).filter((id) => typeof id === 'string').map(mapId).filter((id) => !deckIds || deckIds.has(id)),
       prints: list(g.prints).filter((p) => isCount(p?.copies) && cleanPrinting({ key: p.key })),
     })));
     if (clean.length) plans[name] = clean;

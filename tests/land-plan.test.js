@@ -99,6 +99,13 @@ test('a save refuses a deck with other than its decklist count', () => {
 	assert.equal(prism.landPlans, undefined);
 });
 
+test('a name with a printing suffix still uses its plan', () => {
+	const prism = P.createPrism('P');
+	prism.decks = ['A', 'B'].map((id, i) => deck(id, i + 1, '#FF0000', [card('Island (M21) 263', 2)]));
+	prism.landPlans = { island: [group(2, ['A']), group(2, ['B'])] };
+	assert.deepEqual(shape(prism, 'Island (M21) 263'), ['2 A', '2 B']);
+});
+
 test('groups with the same decks are one group, and copies outside join it', () => {
 	const prism = threeDecks();
 	L.saveLandPlan(prism, 'Island', [group(1, ['B', 'A']), group(1, ['A', 'B']), group(3, ['B'])]);
@@ -194,6 +201,7 @@ test('Edit deck: cut copies leave the plan, and the message says so', async () =
 	assert.equal(said(), true);
 	// The very next save undoing the cut is a wrong list put right (#565).
 	await paste('B', '5 Island');
+	assert.equal(said(), true, 'the plan coming back is a change too');
 	assert.deepEqual(stored(state.currentPrism), ['2 ABC', '3 B', '7 C']);
 });
 
@@ -280,6 +288,23 @@ test('a Sleeve swap takes copies from the group picked', () => {
 	const { prism: next } = applySwap(prism, { outgoing: 'Island', incoming: 'Forest', deckIds: ['A', 'B', 'C'], copies: 2, sleeve: true });
 	assert.deepEqual(stored(next), ['3 B', '7 C']);
 	assert.deepEqual(shape(next), ['3 B', '7 C']);
+});
+
+test('a Sleeve swap keeps the other groups shown when the decks have outgrown the plan', () => {
+	const prism = P.createPrism('P');
+	prism.decks = [['A', 1], ['B', 2], ['C', 1]].map(([id, n], i) => deck(id, i + 1, '#FF0000', [card('Island', n)]));
+	prism.landPlans = { island: [group(2, ['A', 'B'])] };
+	assert.deepEqual(shape(prism), ['1 AB', '1 B', '1 C']);
+	const { prism: next } = applySwap(prism, { outgoing: 'Island', incoming: 'Forest', deckIds: ['A', 'B'], copies: 1, sleeve: true });
+	assert.deepEqual(shape(next), ['1 B', '1 C']);
+});
+
+test('a Sleeve swap of the last group leaves no plan', () => {
+	const prism = threeDecks();
+	L.saveLandPlan(prism, 'Island', [group(2, ['A'])]);
+	const { prism: next, summary } = applySwap(prism, { outgoing: 'Island', incoming: 'Forest', deckIds: ['A'], copies: 2, sleeve: true });
+	assert.deepEqual(next.landPlans, {});
+	assert.deepEqual(summary.changedPlans, ['Island']);
 });
 
 // --- Done ticks ---
@@ -394,7 +419,7 @@ test('a stale page keeps a plan another tab saved', async () => {
 	});
 });
 
-test('a cloud row is cleaned of unknown decks and bad numbers', async () => {
+test('a cloud row is cleaned of bad numbers, and a deck not there yet stays in its group', async () => {
 	const id = await paired();
 	await on('A', T(10), () => save('Island', [group(2, ['A'])]));
 	await on('A', T(11), sync);
@@ -406,7 +431,9 @@ test('a cloud row is cleaned of unknown decks and bad numbers', async () => {
 			forest: 'junk',
 		} });
 		await load();
-		assert.deepEqual(S.getPrism(id).landPlans, { island: [{ copies: 2, decks: ['A'] }] });
+		// 'gone' may be a deck still uploading: this device must not send the plan back without it.
+		assert.deepEqual(S.getPrism(id).landPlans, { island: [{ copies: 2, decks: ['A', 'gone'] }] });
+		assert.equal(land(S.getPrism(id)).batches.some((b) => b.participantIds.includes('gone')), false);
 	});
 });
 

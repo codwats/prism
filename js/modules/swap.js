@@ -11,7 +11,7 @@ import { isCardDone, markSingleBatchDone, clonePrism, isRemovedCardRow, MAX_COPI
 import { POOL_MARK_COLOR, poolMarkKey, poolNameKey, isPoolTickOf } from "./pool-mark.js";
 import { PROXY_MARK_COLOR, proxyMarkKey, proxyMarksPainted, isProxyTickOf, proxyTickName } from "./proxy-mark.js";
 import { proxyCopies } from "./proxies.js";
-import { fitLandPlans } from "./land-plan.js";
+import { fitLandPlans, setPlan } from "./land-plan.js";
 
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
 // A time strictly after `floor`, so mergeRemovedCards reads a changed row as newer.
@@ -751,6 +751,7 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   const separateSleeve = sleeveBatch && incomingBefore ? crypto.randomUUID() : null;
 
   const next = clonePrism(prism);
+  fitLandPlans(next); // the groups as shown, when the decks have outgrown the stored plan (#625)
   next.removedCards ??= [];
   next.markedCards ??= [];
   // Stale marks a plain Swap brings back into use. A Sleeve swap puts the
@@ -808,11 +809,8 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   // A Sleeve swap of a planned land (#625) takes the group picked, not the cut order's.
   const landName = normalizeCardName(outgoing);
   const plan = sleeveBatch && next.landPlans?.[landName];
-  if (plan) next.landPlans = { ...next.landPlans, [landName]: plan.filter((g) => g.decks.join(",") !== deckSet) };
-  const changedPlans = [
-    ...(plan && next.landPlans[landName].length < plan.length ? [outgoingBefore.name] : []),
-    ...fitLandPlans(next),
-  ];
+  if (plan) setPlan(next, landName, plan.filter((g) => g.decks.join(",") !== deckSet));
+  const changedPlans = fitLandPlans(next, prism.landPlans);
   if (!sleeveBatch) {
     for (const deck of next.decks.filter((d) => deckIds.includes(d.id))) returned.push(...clearReturnedRemovals(next, deck, now));
   }
