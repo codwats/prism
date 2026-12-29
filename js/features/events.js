@@ -23,6 +23,7 @@ import {
   handleDeckDialogHide,
   handleDiscardDeck,
   handleChangeSlot,
+  handleUndoSlot,
 } from './deck-form.js';
 import { handleFileUpload, handleJsonImport, answerImportReplace, handleDeckUrlImport, openCubeDialog, handleLoadCube, updateCubeCapacity, setAllCubeTags, handleCreateCubePrism } from './deck-import.js';
 import { handleDeleteConfirm, handleNewPrism, handleSplitConfirm, handleEditGroupConfirm, handleClearAllRemoved } from './deck-list.js';
@@ -93,6 +94,7 @@ export function setupEventListeners() {
   state.elements.btnKeepEditing?.addEventListener('click', () => state.elements.discardDeckDialog?.removeAttribute('open'));
   state.elements.btnDiscardDeck?.addEventListener('click', handleDiscardDeck);
   state.elements.btnChangeSlot?.addEventListener('click', handleChangeSlot);
+  state.elements.btnUndoSlot?.addEventListener('click', handleUndoSlot);
 
   // Commander fields <-> decklist text sync (#147)
   const refs = commanderRefs();

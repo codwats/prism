@@ -72,6 +72,7 @@ function getElements() {
     deckSlotLabel: document.getElementById('deck-slot-label'),
     deckSlotHint: document.getElementById('deck-slot-hint'),
     btnChangeSlot: document.getElementById('btn-change-slot'),
+    btnUndoSlot: document.getElementById('btn-undo-slot'),
     btnSubmitDeck: document.getElementById('btn-submit-deck'),
     deckSubmitLabel: document.getElementById('deck-submit-label'),
     deckSubmitIcon: document.getElementById('deck-submit-icon'),

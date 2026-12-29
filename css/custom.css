@@ -67,7 +67,7 @@
   box-shadow: 0 0 0 2px var(--wa-color-brand-fill-subtle);
 }
 
-/* Custom color: the native picker, sized as one more swatch */
+/* Custom color: the native picker, sized like a swatch, on its own labelled line */
 .deck-color-custom {
   width: 28px;
   height: 28px;
@@ -1023,6 +1023,11 @@
 }
 #deck-form h3 {
   margin: 0;
+}
+/* The long form scrolls behind the actions: a line and room keep it off the buttons */
+#deck-dialog::part(footer) {
+  border-block-start: 1px solid var(--wa-color-surface-border);
+  padding-block-start: var(--wa-space-m);
 }
 
 /* Narrow phones (#535): Format buttons share one row evenly, or stack full width when

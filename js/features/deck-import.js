@@ -279,7 +279,7 @@ export function cancelDeckUrlImport() {
  * Fill the deck form from a deck URL. Add mode fills name, bracket and list
  * and leaves the URL pending in state.addSourceUrl; edit mode replaces only
  * the list and leaves it in state.editSourceUrl. Each save reads only its
- * own (#377). Also the edit form's "Refresh from saved link", passing
+ * own (#377). Also the edit form's Refresh, passing
  * deck.sourceUrl.
  */
 export async function handleDeckUrlImport(urlOrId = state.elements.deckUrl?.value?.trim(), btn = state.elements.btnImportDeckUrl) {

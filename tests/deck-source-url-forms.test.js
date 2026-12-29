@@ -53,7 +53,7 @@ globalThis.fetch = async (url, init) => {
 const { state } = await import('../js/core/state.js');
 const { createPrism, createDeck } = await import('../js/modules/processor.js');
 const { handleDeckUrlImport } = await import('../js/features/deck-import.js');
-const { handleDeckFormSubmit, setDeckFormMode, openAddDeckDialog, closeDeckDialog, deckFormSlot, handleFormatPick, handleDeckDialogHide, handleDiscardDeck } = await import('../js/features/deck-form.js');
+const { handleDeckFormSubmit, setDeckFormMode, openAddDeckDialog, closeDeckDialog, deckFormSlot, handleFormatPick, handleDeckDialogHide, handleDiscardDeck, setPendingSlot } = await import('../js/features/deck-form.js');
 const { handleEditClick } = await import('../js/features/deck-list.js');
 
 state.elements = elements;
@@ -167,7 +167,7 @@ test('an import still in flight when the form changes mode or reopens is ignored
 	closeDeckDialog();
 });
 
-test('slot row: Add shows the next free slot with Change off; Edit opens Move for the deck or its group', () => {
+test('slot row: Add shows the next free slot without Change; Edit opens Move for the deck or its group', () => {
 	const prism = createPrism('S');
 	const a = createDeck({ name: 'A', bracket: 2, color: '#111111', stripePosition: 1, cards: [] });
 	const v = createDeck({ name: 'V', bracket: 2, color: '#222222', stripePosition: 48, cards: [], splitGroupId: 'g' });
@@ -180,6 +180,11 @@ test('slot row: Add shows the next free slot with Change off; Edit opens Move fo
 	const dot = deckFormSlot(prism, 'edit', v.id);
 	assert.equal(dot.label, 'Side A - Slot 2');
 	assert.deepEqual(dot.change, { groupId: 'g' });
+
+	assert.match(deckFormSlot(prism, 'edit', a.id, 5).hint, /^Now Side A - Slot 1\. Moves when you save/);
+	assert.match(deckFormSlot(prism, 'edit', a.id, 2).hint, /Swaps with "G" when you save/);
+	assert.match(deckFormSlot(prism, 'edit', v.id, 5).hint, /Moves the whole group when you save/);
+	assert.match(deckFormSlot(prism, 'edit', v.id, 1).hint, /Swaps the whole group with "A" when you save/);
 });
 
 test('the open-list button links a saved web URL and hides for anything else', () => {
@@ -225,4 +230,34 @@ test('closing asks only when entries would be lost', () => {
 	handleDiscardDeck();
 	assert.equal(hide(), false, 'discarding lets it close');
 	assert.equal(state.deckFormMode, 'add');
+});
+
+test('a slot picked in Edit moves on save, not before, and Discard drops it', async () => {
+	const { id, stripePosition: from } = state.currentPrism.decks[0];
+	const slot = () => state.currentPrism.decks.find((d) => d.id === id).stripePosition;
+	handleEditClick(id);
+	elements.deckList.value = list('Shock');
+	await handleDeckFormSubmit();
+
+	handleEditClick(id);
+	setPendingSlot(40);
+	let held = false;
+	handleDeckDialogHide({ target: elements.deckDialog, preventDefault: () => { held = true; } });
+	assert.ok(held, 'a picked slot counts as an unsaved entry');
+	handleDiscardDeck();
+	assert.equal(slot(), from);
+
+	handleEditClick(id);
+	elements.deckList.value = list('Negate');
+	await handleDeckFormSubmit();
+	assert.equal(slot(), from, 'the discarded slot does not reach the next save');
+
+	store.delete('prism_recent_list_edits'); // or the save rewinds Negate as a mistake (#565)
+	handleEditClick(id);
+	setPendingSlot(40);
+	elements.deckList.value = list('Duress');
+	await handleDeckFormSubmit();
+	assert.equal(slot(), 40);
+	assert.equal(JSON.parse(store.get('prism_data')).prisms[state.currentPrism.id].decks.find((d) => d.id === id).stripePosition, 40);
+	assert.equal(state.currentPrism.removedCards.find((r) => r.cardName === 'Negate').stripePosition, from, 'the row names the painted slot');
 });
