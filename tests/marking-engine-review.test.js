@@ -204,6 +204,15 @@ test('add deck: a pass key left by a deleted deck of the same name is un-marked 
 	assert.deepEqual(prism.markedCards, ['Forest|K']);
 });
 
+test('add deck: a returning batch loses its tick only if it needs the new deck\'s mark (#618)', () => {
+	const prism = createPrism('T');
+	prism.decks = [deck('B', 2, [card('Forest', 3)])];
+	// Ticked before deck A left: A,B shared one copy, B had two of its own.
+	prism.markedCards = ['Forest|#b|A,B|1', 'Forest|#b|B|2'];
+	assert.deepEqual(addDeck(prism, deck('A', 1, [card('Forest')])), ['Forest|#b|A,B|1']);
+	assert.deepEqual(prism.markedCards, ['Forest|#b|B|2'], 'B\'s own copies are still painted');
+});
+
 test('add deck: a Done card now shared with the new deck is un-marked; its other pass keys stay', () => {
 	const prism = createPrism('T');
 	prism.decks = [deck('A', 1, [card('Sol Ring')])];

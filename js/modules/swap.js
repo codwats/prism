@@ -526,9 +526,12 @@ export function unsplitWithRemovals(prism, groupId, before = processCards(prism)
 
 // Copies per physical mark, per card name: the snapshot unmarkCardsWithNewStripes
 // compares an edit against. 'membership' entries carry no paint and don't count.
+// `batchKeys` on the Map holds the keys of the batches there then (#618).
 export function markTallies(prism) {
-  if (!prism?.decks?.length) return new Map();
-  return new Map(processCards(prism).map((c) => [c.name, tallyMarks([c])]));
+  const cards = prism?.decks?.length ? processCards(prism) : [];
+  const tallies = new Map(cards.map((c) => [c.name, tallyMarks([c])]));
+  tallies.batchKeys = new Set(cards.flatMap((c) => c.batches.map((b) => b.key)));
+  return tallies;
 }
 
 // Stale-mark rows for cards back in the deck they left, with the deck still
@@ -607,23 +610,30 @@ function gainedMarks(card, painted, stillPainted) {
 
 // Retire Done on cards an edit gave paint work (#422): a mark is needed on more
 // copies than in `before` (markTallies), whether the mark is new or its deck now
-// runs more copies. Drops the plain key and the pass key of each such mark;
-// batch keys carry their own copy count and re-key themselves. A mark a
+// runs more copies. Drops the plain key, the pass key of each such mark, and the
+// key of a batch with such a mark that was not there in `before`: the key holds
+// no slot or color, so an old tick would match again (#618). A mark a
 // stillPainted row accounts for is already on the sleeve, on the copies the
 // row recorded: rows from clearReturnedRemovals and trackStaleMarks. Returns the removed keys
 // (savePrism records the un-mark for sync, #500).
 export function unmarkCardsWithNewStripes(prism, before, stillPainted = []) {
   if (!prism?.markedCards?.length) return [];
   const gained = new Map(); // card name -> deck names of the marks that gained copies
+  const returnedKeys = new Set();
   for (const card of processCards(prism)) {
-    const deckNames = new Set(gainedMarks(card, before.get(card.name), stillPainted).map((m) => m.stripe.deckName));
-    if (deckNames.size) gained.set(card.name, deckNames);
+    const marks = gainedMarks(card, before.get(card.name), stillPainted).map((m) => m.stripe);
+    if (!marks.length) continue;
+    gained.set(card.name, new Set(marks.map((s) => s.deckName)));
+    const ids = new Set(marks.map(markId));
+    for (const batch of card.batches) {
+      if (!before.batchKeys.has(batch.key) && batch.stripes.some((s) => ids.has(markId(s)))) returnedKeys.add(batch.key);
+    }
   }
   const unmarkedKeys = [];
   prism.markedCards = prism.markedCards.filter((cardKey) => {
     const bar = cardKey.indexOf("|");
     const deckNames = gained.get(bar < 0 ? cardKey : cardKey.slice(0, bar));
-    if (!deckNames || (bar >= 0 && !deckNames.has(cardKey.slice(bar + 1)))) return true;
+    if (!returnedKeys.has(cardKey) && (!deckNames || (bar >= 0 && !deckNames.has(cardKey.slice(bar + 1))))) return true;
     unmarkedKeys.push(cardKey);
     return false;
   });
