@@ -909,6 +909,5 @@ test('a card leaving after earlier cuts does not list the group stripe row twice
 	await edit('V', '1 Sol Ring\n1 Opt');
 	localStorage.removeItem('prism_recent_list_edits');
 	await editAndMove('V', '1 Sol Ring', 5);
-	const stripes = toClear().filter((row) => row.includes(BLUE));
 	assert.deepEqual(toClear(), [`Opt 1 ${BLUE} x2`, `Opt 1 ${RED} x2`]);
 });
