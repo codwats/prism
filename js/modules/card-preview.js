@@ -419,7 +419,8 @@ export function updatePosition(event) {
 // row, e.g. the Mark sleeves legend); a `.card-show-btn` cell opens on any
 // click, mouse or keyboard, on every screen size. Escape closes the preview.
 // stripesFor(name, cell) → the stripes to draw over the image.
-export function wireCardPreview(root, stripesFor) {
+// imageNameFor(name) → the name to fetch it by, where cells hold a plain card name (#624).
+export function wireCardPreview(root, stripesFor, imageNameFor = (name) => name) {
   const isMobile = () => window.matchMedia('(max-width: 768px)').matches;
   const cellOf = e => e.target.closest?.('.card-name-cell');
   const clickOpens = e => {
@@ -430,7 +431,7 @@ export function wireCardPreview(root, stripesFor) {
   const open = e => {
     const cell = cellOf(e);
     const name = cell?.dataset.cardName;
-    if (name) showPreview(name, stripesFor(name, cell), e);
+    if (name) showPreview(imageNameFor(name), stripesFor(name, cell), e);
   };
 
   root.addEventListener('mouseenter', e => { if (!isMobile()) open(e); }, true);

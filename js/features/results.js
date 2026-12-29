@@ -10,6 +10,8 @@ import { processCards, formatSlotLabel } from '../modules/processor.js';
 import { normalizeCardName } from '../modules/parser.js';
 import { listedRemovals, openRemovals, removalKey, trackStaleProxyMarks } from '../modules/swap.js';
 import { planSleeveReuse } from '../modules/sleeve-reuse.js';
+import { FINISHES, printingParts } from '../modules/printings.js';
+import { openPrintingPicker } from './printing-picker.js';
 import { prefetchCards, getCardAttributes, cachedCardAttributes, LOCKOUT_MS } from '../modules/scryfall.js';
 import { savedCopiesByCard, savedDollars, formatUsd } from '../modules/savings.js';
 import { proxyCopies, setProxyCopies } from '../modules/proxies.js';
@@ -177,6 +179,16 @@ function bindResultsDelegation(tbody) {
     const clearBtn = e.target.closest('.btn-clear-removed');
     if (clearBtn) {
       handleClearRemoved(clearBtn.dataset.cardName, clearBtn.dataset.removalKey);
+      return;
+    }
+
+    const printingBtn = e.target.closest('.card-printing-btn');
+    if (printingBtn) {
+      // The pick re-renders the table: focus goes back to the row the button was in.
+      const key = printingBtn.closest('tr').previousElementSibling?.dataset.cardKey;
+      openPrintingPicker(printingBtn.dataset.printingOf, {
+        onClosed: () => tbody.querySelector(`tr[data-card-key="${CSS.escape(key)}"] .stripe-cell-toggle`)?.focus(),
+      });
       return;
     }
 
@@ -415,6 +427,7 @@ export function renderResults({ preserveRows = false } = {}) {
         displayCards.push({
           name: `${card.name} (${deckName})`,
           displayName: card.name,
+          printing: card.printing,
           deckName,
           isBasicLand: card.isBasicLand,
           isPassRow: true,
@@ -438,6 +451,7 @@ export function renderResults({ preserveRows = false } = {}) {
       .filter(b => b.isPool && !marked.has(poolMarkKey(card, b)))
       .map(b => ({
         name: card.name,
+        printing: card.printing,
         isBasicLand: card.isBasicLand,
         totalQuantity: b.copyCount,
         deckCount: b.participantIds.length,
@@ -455,6 +469,7 @@ export function renderResults({ preserveRows = false } = {}) {
       const toAdd = proxyMarksToAdd(state.currentPrism, card);
       return toAdd > 0 ? [{
         name: card.name,
+        printing: card.printing,
         isBasicLand: card.isBasicLand,
         totalQuantity: toAdd,
         deckCount: card.deckCount,
@@ -573,6 +588,7 @@ export function renderResults({ preserveRows = false } = {}) {
     }
     return batches.map(b => ({
       name: card.name,
+      printing: card.printing,
       isBasicLand: card.isBasicLand,
       batchKey: b.key,
       copyCount: b.copyCount,
@@ -703,7 +719,8 @@ export function renderResults({ preserveRows = false } = {}) {
   // unreadable without scrolling and would inflate the row height besides.
   // previewName/batchKey feed Show card, which opens wireCardPreview with the
   // same marks as the row (a batch row previews only its batch, never the union).
-  const stripesCell = (stripes, band, previewName, batchKey = '') => {
+  // printingName is the card its Choose printing button is for (#624); a token row has none.
+  const stripesCell = (stripes, band, previewName, batchKey = '', printingName = '') => {
     const marks = scryLegend(stripes);
     const strip = `<div class="stripe-indicators">${stripeHtml(stripes)}</div>`;
     if (marks.length === 0) return { cell: `<td>${strip}</td>`, detailRow: '' };
@@ -729,11 +746,14 @@ export function renderResults({ preserveRows = false } = {}) {
         <td colspan="${detailColspan}">
           <div class="stripe-detail-body">
             <ul class="stripe-detail">${items}</ul>
-            <wa-button size="s" appearance="outlined" variant="neutral" class="card-name-cell card-show-btn"
-              data-card-name="${escapeHtml(previewName)}"${batchKey ? ` data-batch-key="${escapeHtml(batchKey)}"` : ''}>
-              <wa-icon slot="start" name="image"></wa-icon>
-              Show card
-            </wa-button>
+            <div class="wa-cluster wa-gap-xs">
+              <wa-button size="s" appearance="outlined" variant="neutral" class="card-name-cell card-show-btn"
+                data-card-name="${escapeHtml(previewName)}"${batchKey ? ` data-batch-key="${escapeHtml(batchKey)}"` : ''}>
+                <wa-icon slot="start" name="image"></wa-icon>
+                Show card
+              </wa-button>
+              ${printingName ? `<wa-button size="s" appearance="outlined" variant="neutral" class="card-printing-btn" data-printing-of="${escapeHtml(printingName)}">Choose printing</wa-button>` : ''}
+            </div>
           </div>
         </td>
       </tr>`,
@@ -744,6 +764,12 @@ export function renderResults({ preserveRows = false } = {}) {
   // Copy count folds into the name as "×14" only above one (#149), so the
   // common singleton path gains no text at all.
   const copiesTag = (q) => (q > 1 ? ` <span class="card-copies">×${q}</span>` : '');
+  // The printing's set code and foil (#624); the number is in the picker and SCRY.
+  const printingTag = (card) => {
+    if (!card.printing) return '';
+    const { set, finish } = printingParts(card.printing);
+    return ` <span class="card-printing">${escapeHtml(set.toUpperCase())}${finish ? ` ${FINISHES[finish]}` : ''}</span>`;
+  };
 
   // Zebra banding is applied per card, not per <tr>: a multi-batch card's
   // sub-rows and a row's stripe-detail row all share their card's band, so an
@@ -814,14 +840,14 @@ export function renderResults({ preserveRows = false } = {}) {
       const previewName = rowImageName(card);
       // A Pool marks to add row (#548) previews its own batch, as a batch row does.
       const batchAttr = card.poolBatchKey ? ` data-batch-key="${escapeHtml(card.poolBatchKey)}"` : '';
-      const stripes = stripesCell(marksWithHoles(state.currentPrism, card), band, previewName, card.poolBatchKey);
+      const stripes = stripesCell(marksWithHoles(state.currentPrism, card), band, previewName, card.poolBatchKey, card.isToken ? '' : card.displayName || card.name);
       const tokenExtras = card.isToken ? tokenRowExtras(card) : '';
       return `
         <tr class="${isMarked ? 'marked-row' : ''}${band}" data-card-key="${escapeHtml(cardKey)}">
           <td style="text-align: center;">
             <label class="mark-checkbox-hit"><input type="checkbox" class="mark-checkbox" aria-label="Mark ${escapeHtml(card.name)} done" ${isMarked ? "checked" : ""}></label>
           </td>
-          <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(previewName)}"${batchAttr}>${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${tokenExtras}${typeCaption(card)}</td>
+          <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(previewName)}"${batchAttr}>${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${printingTag(card)}${tokenExtras}${typeCaption(card)}</td>
           ${typeCell(card)}
           ${proxyCell(card)}
           ${stripes.cell}
@@ -842,11 +868,11 @@ export function renderResults({ preserveRows = false } = {}) {
         <td style="text-align: center;">
           <span class="batch-tally"><span aria-hidden="true">${tally.done}/${tally.total}</span><span class="visually-hidden">${escapeHtml(card.name)}: ${tally.done} of ${tally.total} batches done</span></span>
         </td>
-        <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(card.name)}">
+        <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(rowImageName(card))}">
           <button type="button" class="batch-toggle" data-card-name="${escapeHtml(card.name)}" aria-expanded="${isExpanded}" title="${isExpanded ? 'Collapse' : 'Expand'} batches">
             <wa-icon name="${isExpanded ? 'chevron-down' : 'chevron-right'}"></wa-icon>
           </button>
-          ${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${typeCaption(card)}
+          ${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${printingTag(card)}${typeCaption(card)}
         </td>
         ${typeCell(card)}
         ${proxyCell(card)}
@@ -863,13 +889,13 @@ export function renderResults({ preserveRows = false } = {}) {
         ? 'Core (dedicated)'
         : `${b.isPool ? 'Pool' : 'Core'}${b.isSeparateSleeve ? ' (separate sleeve)' : ''}`;
       const markNames = b.stripes.filter(s => s.markType !== 'membership').map(s => s.deckName).join(' + ');
-      const stripes = stripesCell(marksWithHoles(state.currentPrism, card, b), band, card.name, b.key);
+      const stripes = stripesCell(marksWithHoles(state.currentPrism, card, b), band, rowImageName(card), b.key, card.name);
       return `
         <tr class="batch-subrow ${marked ? 'marked-row' : ''}${band}" data-card-key="${escapeHtml(b.key)}">
           <td style="text-align: center;">
             <label class="mark-checkbox-hit"><input type="checkbox" class="mark-checkbox" aria-label="Mark ${b.copyCount} ${batchLabel} ${escapeHtml(card.name)} copies (${escapeHtml(markNames)}) done" ${marked ? "checked" : ""}></label>
           </td>
-          <td class="batch-subrow-label card-name-cell" data-preview="hover" data-card-name="${escapeHtml(card.name)}">${b.copyCount} ${b.copyCount === 1 ? 'copy' : 'copies'}, ${batchLabel}</td>
+          <td class="batch-subrow-label card-name-cell" data-preview="hover" data-card-name="${escapeHtml(rowImageName(card))}">${b.copyCount} ${b.copyCount === 1 ? 'copy' : 'copies'}, ${batchLabel}</td>
           ${showType ? '<td class="card-type-cell"></td>' : ''}
           ${proxyCell(null)}
           ${stripes.cell}

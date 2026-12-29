@@ -4,6 +4,7 @@
  */
 
 import { normalizeCardName, markingCards } from "./parser.js";
+import { newestPrintings } from "./printings.js";
 
 /**
  * Default color palette - paint pen colors
@@ -444,6 +445,7 @@ export function processCards(prism) {
 
 	// Convert map to array of ProcessedCard objects
 	const processedCards = [];
+	const printings = newestPrintings(decks.flatMap((d) => d.cards || [])); // #624: shown only, never part of a key or batch
 
 	for (const [normalizedName, cardData] of cardMap) {
 		// Sort stripes: Side A first (by position), then Side B (by position)
@@ -558,6 +560,7 @@ export function processCards(prism) {
 			logicalDeckCount, // Standalone decks + split groups (variants of same group = 1)
 			stripes: sortedStripes,
 			batches,
+			...(printings.has(normalizedName) ? { printing: printings.get(normalizedName).key } : {}),
 		});
 	}
 

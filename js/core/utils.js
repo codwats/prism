@@ -157,11 +157,15 @@ export const rowDoneKey = (card) =>
 
 /**
  * The name a row's image is fetched and previewed by: a token row's
- * `token:<oracleId>` (#412), a pass row's card name, else the card name.
+ * `token:<oracleId>` (#412), a pass row's card name, else the card name. A
+ * card with a printing (#624) is `print:<set>/<number>|<front face name>`.
  * @param {Object} card
  * @returns {string}
  */
-export const rowImageName = (card) => card.imageName || (card.isPassRow ? card.displayName : card.name);
+export const rowImageName = (card) => {
+  const name = card.imageName || (card.isPassRow ? card.displayName : card.name);
+  return card.printing ? `print:${card.printing.split('/').slice(0, 2).join('/')}|${name.split(' // ')[0]}` : name;
+};
 
 /**
  * Whether a processed card is fully marked ("done"), per #151:

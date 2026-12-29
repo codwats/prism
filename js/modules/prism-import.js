@@ -7,6 +7,7 @@
 import { createPrism, createDeck, applyCommanderFallback, generateId } from './processor.js';
 import { clampHex, cleanRemovedCard, isObject, isRemovedCardRow, validSlot } from '../core/utils.js';
 import { cardRowKey } from './parser.js';
+import { restorePrintings, withPrinting } from './printings.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { HISTORY, cleanHistory } from './deck-history.js';
 import { getAllPrisms } from './storage.js';
@@ -100,7 +101,8 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
       const key = cardRowKey(row);
       const existing = byName.get(key);
       if (!existing) {
-        byName.set(key, { ...row, quantity });
+        const { printing, ...fields } = row;
+        byName.set(key, { ...fields, quantity, ...withPrinting(printing) });
         continue;
       }
       existing.quantity += quantity;
@@ -132,6 +134,8 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
     const history = cleanHistory(deck.history);
     if (history.length) newPrism[HISTORY][newDeck.id] = history;
   }
+
+  restorePrintings(newPrism.decks);
 
   // Batch keys embed sorted participant deck ids (processCards); follow replaced ids and re-sort.
   if (remapped.size) {

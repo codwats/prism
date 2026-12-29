@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS deck_cards (
   is_basic_land BOOLEAN DEFAULT false,
   sleeve TEXT DEFAULT NULL,
   is_sideboard BOOLEAN DEFAULT false,
+  printing JSONB DEFAULT NULL,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
@@ -219,7 +220,7 @@ BEGIN
 
   DELETE FROM deck_cards WHERE deck_id = p_deck_id;
 
-  INSERT INTO deck_cards (deck_id, card_name, quantity, is_commander, is_basic_land, sleeve, is_sideboard, created_at)
+  INSERT INTO deck_cards (deck_id, card_name, quantity, is_commander, is_basic_land, sleeve, is_sideboard, printing, created_at)
   SELECT
     p_deck_id,
     (c->>'card_name')::TEXT,
@@ -228,6 +229,7 @@ BEGIN
     COALESCE((c->>'is_basic_land')::BOOLEAN, false),
     c->>'sleeve',
     COALESCE((c->>'is_sideboard')::BOOLEAN, false),
+    NULLIF(c->'printing', 'null'::jsonb),
     p_created_at
   FROM jsonb_array_elements(p_cards) AS c
   WHERE jsonb_array_length(p_cards) > 0;
@@ -2955,4 +2957,17 @@ BEGIN;
   CREATE TRIGGER app_logs_limit
     BEFORE INSERT ON app_logs
     FOR EACH ROW EXECUTE FUNCTION app_logs_limit();
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Add deck_cards.printing (#624)
+-- ============================================
+-- The printing the player owns, one per card per deck: {key, imported, updatedAt}
+-- (js/modules/printings.js). It merges on its own updatedAt, not the deck's.
+-- replace_deck_cards writes it, so run that block again too (the RPC section
+-- above). Schema-first: PRISM_SELECT reads the column.
+-- Safe to re-run (IF NOT EXISTS).
+BEGIN;
+  ALTER TABLE deck_cards
+    ADD COLUMN IF NOT EXISTS printing JSONB DEFAULT NULL;
 COMMIT;

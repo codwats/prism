@@ -857,6 +857,17 @@
       </div>
     </wa-dialog>
 
+    <!-- Choose printing (#624, printing-picker.js): opened from a row's legend and from SCRY-Mode -->
+    <wa-dialog id="printing-dialog" label="Choose printing" style="--width: min(60rem, 96vw);">
+      <div class="wa-stack wa-gap-m">
+        <wa-input id="printing-filter" type="search" label="Filter by set" placeholder="Set name or code" with-clear autocomplete="off">
+          <wa-icon slot="start" name="magnifying-glass"></wa-icon>
+        </wa-input>
+        <p id="printing-status" class="wa-caption-m" style="margin: 0;" role="status"></p>
+        <ul id="printing-list" class="printing-list" aria-label="Printings"></ul>
+      </div>
+    </wa-dialog>
+
     <!-- Stripe Reorder Dialog -->
     <wa-dialog id="stripe-reorder-dialog" label="Move to a Different Slot" style="--width: min(52rem, 92vw);">
       <div id="stripe-reorder-content" class="wa-stack wa-gap-l">

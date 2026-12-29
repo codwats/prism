@@ -13,6 +13,7 @@ import { showToast } from '../core/notifications.js';
 import { debugLog, clampHex, cleanRemovedCard, isObject, isRemovedCardRow, validSlot } from '../core/utils.js';
 import { PRISM_SELECT } from './prism-select.js';
 import { cleanHistory, recordDeckHistory, updateDeckHistory, shrinkDeckHistory, historyToSync } from './deck-history.js';
+import { mergePrintings, withPrinting } from './printings.js';
 import { claimSurplus, mergeSurplus, surplusToSync } from './surplus.js';
 
 const STORAGE_KEY = 'prism_data';
@@ -373,6 +374,7 @@ function rebasePrism(base, mine, theirs) {
       next[key] = mine[key];
     }
   }
+  next.decks = mergePrintings(next.decks || [], [mine.decks || [], theirs.decks || []]);
   next.splitGroups = normalizeSplitGroups(next, next.splitGroups, next.decks);
   // Split edits on the page and in storage can apply in half here too (#504).
   return repairMergedStructure(next, [mine, theirs]);
@@ -650,7 +652,8 @@ function buildPrismFromRow(prism) {
         isCommander: card.is_commander,
         isBasicLand: card.is_basic_land,
         ...(card.sleeve ? { sleeve: card.sleeve } : {}),
-        ...(card.is_sideboard ? { isSideboard: true } : {})
+        ...(card.is_sideboard ? { isSideboard: true } : {}),
+        ...withPrinting(card.printing)
       }))
     })).sort((a, b) => a.stripePosition - b.stripePosition)
   };
@@ -724,14 +727,14 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     cloudFallback: cloudUpdatedAt
   });
 
-  const mergedDecks = rejoinSplitVariants(mergeEntityCollection({
+  const mergedDecks = mergePrintings(rejoinSplitVariants(mergeEntityCollection({
     localItems: localPrism.decks || [],
     cloudItems: cloudPrism.decks || [],
     baselineUpdatedAts: baseline.deckUpdatedAts || {},
     deletedLocally: baseline.deletedDecks || {},
     localFallback: localUpdatedAt,
     cloudFallback: cloudUpdatedAt
-  }), splitGroups, [localPrism, cloudPrism]).sort((a, b) => a.stripePosition - b.stripePosition);
+  }), splitGroups, [localPrism, cloudPrism]), [localPrism.decks || [], cloudPrism.decks || []]).sort((a, b) => a.stripePosition - b.stripePosition);
 
   const mergedSplitGroups = normalizeSplitGroups(basePrism, splitGroups, mergedDecks);
 
@@ -956,6 +959,7 @@ async function replaceDeckCardsFallback(supabase, deckId, localCards, deckUpdate
       is_basic_land: !!card.isBasicLand,
       sleeve: card.sleeve || null,
       is_sideboard: !!card.isSideboard,
+      printing: card.printing || null,
       created_at: deckUpdatedAt
     })));
 
@@ -1248,7 +1252,8 @@ async function savePrismToSupabase(prism, inCloud) {
             is_commander: card.isCommander || false,
             is_basic_land: card.isBasicLand || false,
             sleeve: card.sleeve || null,
-            is_sideboard: !!card.isSideboard
+            is_sideboard: !!card.isSideboard,
+            printing: card.printing || null
           })),
           p_created_at: deckUpdatedAt,
           p_updated_at: deckUpdatedAt,
@@ -2183,6 +2188,7 @@ export function importAllData(jsonString) {
       for (const deck of prism?.decks || []) {
         deck.color = clampHex(deck.color);
         deck.stripePosition = validSlot(deck.stripePosition);
+        if (Array.isArray(deck.cards)) deck.cards = deck.cards.filter(isObject).map(({ printing, ...card }) => ({ ...card, ...withPrinting(printing) }));
       }
       for (const group of prism?.splitGroups || []) {
         group.sideAColor = clampHex(group.sideAColor);

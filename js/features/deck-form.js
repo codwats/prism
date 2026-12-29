@@ -27,6 +27,7 @@ import {
 } from "../modules/processor.js";
 import { savePrism } from "../modules/storage.js";
 import { canonicalizeCards } from "../modules/scryfall.js";
+import { keepPrintings } from "../modules/printings.js";
 import { watchListedRemovals, trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
 import {
   getMarkTallies,
@@ -614,6 +615,8 @@ export async function handleDeckSubmit(e) {
     const beforeTallies = getMarkTallies();
     const beforeCards = processCards(state.currentPrism); // for the Pool mark ticks (#548)
     const countAutoCleared = watchListedRemovals(state.currentPrism);
+
+    keepPrintings([], parseResult.cards);
 
     // Create deck
     const deck = createDeck({

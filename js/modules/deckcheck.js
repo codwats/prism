@@ -4,6 +4,7 @@
  */
 
 import { importError } from './import-error.js';
+import { importedPrinting } from './printings.js';
 
 /**
  * Extract a DeckCheck deck URL. Bare IDs aren't accepted: they look like
@@ -44,9 +45,10 @@ export async function fetchDeckCheckDeck(deckUrl) {
 export function transformDeckCheckDeck(deckCheckDeck) {
   const cards = [];
   const boards = deckCheckDeck.boards || {};
+  const printingOf = ({ card, finish }) => importedPrinting(card.setCode, card.collectorNumber, finish);
 
   for (const entry of Object.values(boards.commanders?.cards || {})) {
-    cards.push({ name: entry.card.name, quantity: entry.quantity || 1, isCommander: true, isBasicLand: false });
+    cards.push({ name: entry.card.name, quantity: entry.quantity || 1, isCommander: true, isBasicLand: false, ...printingOf(entry) });
   }
 
   // A deck with no commander is Constructed (#29) and keeps its sideboard, flagged
@@ -60,7 +62,8 @@ export function transformDeckCheckDeck(deckCheckDeck) {
         quantity: entry.quantity || 1,
         isCommander: false,
         isBasicLand: typeLine.includes('basic') && typeLine.includes('land'),
-        ...(isSideboard ? { isSideboard } : {})
+        ...(isSideboard ? { isSideboard } : {}),
+        ...printingOf(entry)
       });
     }
   }

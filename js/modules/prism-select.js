@@ -59,7 +59,8 @@ export const PRISM_SELECT = `
       is_commander,
       is_basic_land,
       sleeve,
-      is_sideboard
+      is_sideboard,
+      printing
     )
   )
 `;

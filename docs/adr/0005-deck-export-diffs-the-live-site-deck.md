@@ -5,4 +5,4 @@
 ## Considered options
 
 - **Store a snapshot of the deck at import and diff against it.** Rejected. It goes stale the moment the player edits the deck on the site, so the export would undo those edits. It also needs a synced snapshot per deck plus a reset step after each export.
-- **Paste a changes list into the site.** Neither site documents a remove-a-card paste (docs/agents/deck-export.md), so the changes are a checklist the player works through by hand. That keeps the site's printings, foils and categories, which PRISM never stores.
+- **Paste a changes list into the site.** Neither site documents a remove-a-card paste (docs/agents/deck-export.md), so the changes are a checklist the player works through by hand. That keeps the site's printings, foils and categories. PRISM stores one printing per card per deck since #624, but the export still leaves it out, and it never stores categories.

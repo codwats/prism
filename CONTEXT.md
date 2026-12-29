@@ -19,6 +19,11 @@ _Avoid_: 60-card deck, when the deck size is not the point
 The cards a Constructed deck keeps outside its main deck. They live in the same deck box, so they get the deck's mark. A Commander deck has no sideboard.
 _Avoid_: Maybeboard, which holds cards not in the deck at all
 
+**Printing**:
+The exact version of a card a player owns: its set, collector number and foil. A deck records one per card, so a player with three different Forests in a deck records the one they have most of. It changes the art and tags PRISM shows, never which cards are shared or how sleeves are marked. A card with none recorded shows its default art.
+_Avoid_: edition, version
+_In code_: `printing` on a deck's card rows (#624, `js/modules/printings.js`).
+
 **Token type**:
 One kind of token a card can create, told apart by its name, power and toughness, colors and rules text. Different printings of the same token are one Token type.
 

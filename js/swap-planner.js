@@ -16,7 +16,7 @@ import { processCards, formatSlotLabel } from './modules/processor.js';
 import { planSleeveReuse, completeReuse } from './modules/sleeve-reuse.js';
 import { wireCardPreview, buildCardWithStripes, createLoadingElement, createErrorElement } from './modules/card-preview.js';
 import { wireCardAutocomplete } from './modules/card-autocomplete.js';
-import { clampHex, escapeHtml } from './core/utils.js';
+import { clampHex, escapeHtml, rowImageName } from './core/utils.js';
 import { showError, showSuccess } from './core/notifications.js';
 
 const INTRO_KEY = 'prism_swap_intro_dismissed';
@@ -25,7 +25,10 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const commanderNames = (prism) => prism.decks.flatMap((d) => d.cards.filter((c) => c.isCommander).map((c) => c.name));
 
 let jobIndexReady = null;
-let stripesByName = new Map();
+let cardsByName = new Map(); // the PRISM's processed cards
+// The printing the player owns (#624), or the plain name of a card new to the PRISM.
+const imageName = (name, cards = cardsByName) => rowImageName(cards.get(name) || { name });
+const byName = (prism) => new Map(processCards(prism).map((c) => [c.name, c]));
 let searchVersion = 0;
 // The last search's incoming card and ranking, for the confirm dialog.
 let current = null;
@@ -44,7 +47,7 @@ initExtraGate(() => {
 
 wireIntro();
 wireCardAutocomplete($('swap-search'), $('swap-search-suggest'), search);
-wireCardPreview($('swap-results'), (name) => stripesByName.get(name) || []);
+wireCardPreview($('swap-results'), (name) => cardsByName.get(name)?.stripes || [], (name) => imageName(name));
 wireSwapDialog();
 wireQueue();
 wireSleeveUp();
@@ -129,7 +132,7 @@ async function runSearch(name, version) {
   if (stale()) return;
 
   const ranked = rankComparables(prism, incoming, attributes, jobIndex);
-  stripesByName = new Map(processCards(prism).map((c) => [c.name, c.stripes]));
+  cardsByName = byName(prism);
   current = { incoming, ranked };
   setStatus('');
   renderSummary(ranked);
@@ -305,7 +308,7 @@ function openSwapDialog(outgoing, firstScope) {
   dialog.setAttribute('label', `Swap ${outgoing} for ${current.incoming.name}`);
   $('swap-out-caption').textContent = `${outgoing}, marked now`;
   $('swap-in-caption').textContent = `${current.incoming.name}, after the Swap`;
-  showCard($('swap-out-card'), outgoing, stripesByName.get(outgoing) || []);
+  showCard($('swap-out-card'), imageName(outgoing), cardsByName.get(outgoing)?.stripes || []);
 
   const scope = $('swap-scope');
   scope.innerHTML = scopes.map((s) => {
@@ -344,7 +347,7 @@ function renderSwapPreview(value) {
   // The sleeve the incoming copy goes into, not every sleeve of the card.
   const incomingAfter = processCards(after).find((c) => c.name === incoming);
   const sleeveBatch = incomingAfter?.batches.find((b) => scope.deckIds.every((id) => b.participantIds.includes(id)));
-  showCard($('swap-in-card'), incoming, sleeveBatch?.stripes || incomingAfter?.stripes || []);
+  showCard($('swap-in-card'), rowImageName(incomingAfter || { name: incoming }), sleeveBatch?.stripes || incomingAfter?.stripes || []);
 
   $('swap-cost').textContent = costText(summary);
   $('swap-copies').textContent = summary.copiesToBuy ? `Buy ${copiesText(summary.copiesToBuy)} of ${incoming}.` : 'No copy to buy.';
@@ -519,7 +522,8 @@ function updatePlanned(swap, changes) {
 
 function wireQueue() {
   const list = $('swap-queue-decks');
-  wireCardPreview(list, (name) => processCards(getCurrentPrism()).find((c) => c.name === name)?.stripes || []);
+  wireCardPreview(list, (name) => byName(getCurrentPrism()).get(name)?.stripes || [],
+    (name) => imageName(name, byName(getCurrentPrism())));
 
   $('swap-queue-deck').addEventListener('change', (e) => {
     const deckId = e.target.value;

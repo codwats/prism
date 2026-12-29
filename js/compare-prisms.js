@@ -9,7 +9,7 @@ import { buildPrismFromJson } from './modules/prism-import.js';
 import { processCards } from './modules/processor.js';
 import { comparePrisms, carryDone, markLabel, rowFingerprint } from './modules/compare-prisms.js';
 import { wireCardPreview } from './modules/card-preview.js';
-import { escapeHtml } from './core/utils.js';
+import { escapeHtml, rowImageName } from './core/utils.js';
 import { showError, showSuccess } from './core/notifications.js';
 
 const FILE = '__file';
@@ -17,7 +17,7 @@ const $ = (id) => document.getElementById(id);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 let fileFrom = null;
-let stripesByName = new Map();
+let cardsByName = new Map();
 let ticks = new Set();
 
 initLayout({ activePage: 'compare' });
@@ -26,7 +26,7 @@ initExtraGate(() => {
   render();
 });
 
-wireCardPreview($('compare-lists'), (name) => stripesByName.get(name) || []);
+wireCardPreview($('compare-lists'), (name) => cardsByName.get(name)?.stripes || [], (name) => rowImageName(cardsByName.get(name) || { name }));
 $('compare-from').addEventListener('change', onFromChange);
 $('compare-to').addEventListener('change', render);
 $('compare-file-btn').addEventListener('click', () => $('compare-file').click());
@@ -134,7 +134,7 @@ function render() {
 
   loadTicks();
   const result = comparePrisms(from.prism, to);
-  stripesByName = new Map([...processCards(from.prism), ...processCards(to)].map((c) => [c.name, c.stripes]));
+  cardsByName = new Map([...processCards(from.prism), ...processCards(to)].map((c) => [c.name, c]));
 
   renderList('compare-add', result.add.map((r) => row(`add|${r.name}`, r.batches,
     `${r.copies}× ${nameCell(r.name)}`, `Paint: ${batchesText(r.batches)}`)));
