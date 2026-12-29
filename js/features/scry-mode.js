@@ -184,7 +184,7 @@ async function renderCurrentScryCard() {
   const side = document.createElement('div');
   side.className = 'scry-legend';
   const printing = card.isToken ? '' : `<div class="scry-printing wa-cluster wa-gap-xs">
-    ${card.printing ? `<span>${escapeHtml(printingLabel(card.printing))}</span>` : ''}
+    ${card.printingKey ? `<span>${escapeHtml(printingLabel(card.printingKey))}</span>` : ''}
     <wa-button size="s" appearance="outlined" variant="neutral" class="card-printing-btn">Choose printing</wa-button>
   </div>`;
   side.innerHTML = `${copiesLine}<ul class="stripe-detail">${legend}</ul>${printing}`;
@@ -234,7 +234,7 @@ function choosePrinting(card) {
   const s = session;
   openPrintingPicker(screenName(card), {
     onPick: (key) => {
-      for (const row of s.rows) if (!row.isToken && screenName(row) === screenName(card)) row.printing = key;
+      for (const row of s.rows) if (!row.isToken && screenName(row) === screenName(card)) row.printingKey = key;
       if (s === session) renderCurrentScryCard();
     },
   });

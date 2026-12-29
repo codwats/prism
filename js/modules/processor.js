@@ -560,7 +560,7 @@ export function processCards(prism) {
 			logicalDeckCount, // Standalone decks + split groups (variants of same group = 1)
 			stripes: sortedStripes,
 			batches,
-			...(printings.has(normalizedName) ? { printing: printings.get(normalizedName).key } : {}),
+			...(printings.has(normalizedName) ? { printingKey: printings.get(normalizedName).key } : {}),
 		});
 	}
 

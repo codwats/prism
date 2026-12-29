@@ -2962,7 +2962,7 @@ COMMIT;
 -- ============================================
 -- MIGRATION: Add deck_cards.printing (#624)
 -- ============================================
--- The printing the player owns, one per card per deck: {key, imported, updatedAt}
+-- The printing the player owns, one per card per deck: {key, updatedAt, imported, importedAt}
 -- (js/modules/printings.js). It merges on its own updatedAt, not the deck's.
 -- replace_deck_cards writes it, so run that block again too (the RPC section
 -- above). Schema-first: PRISM_SELECT reads the column.

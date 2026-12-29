@@ -1,33 +1,38 @@
 /**
  * Card printings (#624): the exact printing a player owns, one per card per
  * deck, on the deck's card rows as
- *   printing: { key, imported?, updatedAt }
- * `key` is `set/number` plus `/foil` or `/etched`, `imported` the key the
- * deck's list last gave, and `updatedAt` decides which deck's printing shows.
+ *   printing: { key, updatedAt, imported?, importedAt? }
+ * `key` is `set/number` plus `/foil` or `/etched`, and `updatedAt` decides which
+ * deck's printing shows. `imported` is the key the deck's list last gave, at
+ * `importedAt`: a merge must keep the last import, whichever deck save wins.
  * A printing never changes sharing, batches or marks: cards match by name.
  */
+import { COLLECTOR_NUMBER } from '../core/utils.js';
 import { normalizeCardName } from './parser.js';
 
-// Collector numbers hold letters, dashes and symbols (C21-263, 1560★). Keys
-// come from decklists, backups and the cloud, and reach URLs and markup.
-const KEY = /^[a-z0-9]{2,6}\/[^\s/?#%&"'<>|*\\]{1,20}(\/(foil|etched))?$/;
+const KEY = new RegExp(`^[a-z0-9]{2,6}/${COLLECTOR_NUMBER}(/(foil|etched))?$`);
+
+/** The key of a printing as a source or Scryfall names it, or undefined. */
+export function printingKey(set, number, finish) {
+  if (!set || !number) return undefined;
+  const kind = /etched/i.test(finish || '') ? '/etched' : /^foil$/i.test(finish || '') ? '/foil' : '';
+  const key = `${String(set).toLowerCase()}/${number}${kind}`;
+  return KEY.test(key) ? key : undefined;
+}
 
 /** `{ printing }` to spread onto an imported card row, or `{}` when the source names none. */
-export function importedPrinting(set, number, finish) {
-  if (!set || !number) return {};
-  const kind = /etched/i.test(finish || '') ? '/etched' : /^foil$/i.test(finish || '') ? '/foil' : '';
-  return withPrinting({ key: `${String(set).toLowerCase()}/${number}${kind}` });
-}
+export const importedPrinting = (set, number, finish) => withPrinting({ key: printingKey(set, number, finish) });
 
 /** A printing from outside (a file, the cloud) with only the fields it may have, or undefined. */
 export function cleanPrinting(printing) {
   const isKey = (key) => typeof key === 'string' && KEY.test(key);
   if (!isKey(printing?.key)) return undefined;
-  const { key, imported, updatedAt } = printing;
+  const { key, updatedAt, imported, importedAt } = printing;
+  const isTime = (time) => typeof time === 'string' && Date.parse(time) > 0;
   return {
     key,
-    ...(isKey(imported) ? { imported } : {}),
-    ...(typeof updatedAt === 'string' && Date.parse(updatedAt) ? { updatedAt } : {}),
+    ...(isTime(updatedAt) ? { updatedAt } : {}),
+    ...(isKey(imported) ? { imported, ...(isTime(importedAt) ? { importedAt } : {}) } : {}),
   };
 }
 
@@ -61,24 +66,25 @@ export function pickMostCopies(cards, listed) {
   }
 }
 
-const timeOf = (printing) => Date.parse(printing?.updatedAt) || 0;
+const timeOf = (printing, field = 'updatedAt') => Date.parse(printing?.[field]) || 0;
 
-/** The newest printing of each card in `rows`: normalized name -> printing. */
-export function newestPrintings(rows) {
+/** The newest printing of each card in `rows`, by `field`: normalized name -> printing. */
+export function newestPrintings(rows, field) {
   const newest = new Map();
   for (const { name, printing } of rows) {
     if (!printing) continue;
     const card = normalizeCardName(name);
-    if (!newest.has(card) || timeOf(printing) > timeOf(newest.get(card))) newest.set(card, printing);
+    if (!newest.has(card) || timeOf(printing, field) > timeOf(newest.get(card), field)) newest.set(card, printing);
   }
   return newest;
 }
 
-/** Now, or 1 ms after the newest of `printings` when another device's clock is ahead. */
-const stampAfter = (printings) => new Date(Math.max(Date.now(), ...printings.map((p) => timeOf(p) + 1))).toISOString();
+/** Now, or 1 ms after the newest time in `printings` when another device's clock is ahead. */
+const stampAfter = (printings) => new Date(Math.max(Date.now(), ...printings.flatMap((p) => [timeOf(p) + 1, timeOf(p, 'importedAt') + 1]))).toISOString();
 
 /**
- * A saved list's printings, `oldCards` being the deck's rows before it. A row
+ * A saved list's printings, `oldCards` being the deck's rows before it (none
+ * for a new deck, whose printings are only stamped as imported). A row
  * without one keeps the deck's. A hand pick stays unless the list's printing
  * is not the one the last import gave. A pick on a deck no import gave a
  * printing for stays too: the source did not change, it was just not read.
@@ -91,9 +97,10 @@ export function keepPrintings(oldCards, newCards) {
     if (!key) {
       if (had) card.printing = { ...had };
     } else if (had && (had.imported || key) === key) {
-      card.printing = { ...had, imported: key };
+      card.printing = { ...had, imported: key, importedAt: stampAfter([had]) };
     } else {
-      card.printing = { key, imported: key, updatedAt: stampAfter([had]) };
+      const now = stampAfter([had]);
+      card.printing = { key, updatedAt: now, imported: key, importedAt: now };
     }
   }
 }
@@ -121,7 +128,11 @@ export function restorePrintings(decks) {
   const now = Date.now();
   for (const row of rows) {
     const age = timeOf(newest.get(normalizeCardName(row.name))) - timeOf(row.printing);
-    row.printing = { ...row.printing, updatedAt: new Date(now - age).toISOString() };
+    row.printing = {
+      ...row.printing,
+      updatedAt: new Date(now - age).toISOString(),
+      ...(row.printing.imported ? { importedAt: new Date(now).toISOString() } : {}),
+    };
   }
 }
 
@@ -132,20 +143,24 @@ export function printingLabel(key) {
 }
 
 /**
- * Merged `decks` with each card's newest printing from any of the `sides`.
- * `imported` stays the merged deck's: it belongs to the list that won.
+ * Merged `decks` with each card's newest printing, and newest import, from any
+ * of the `sides`.
  */
 export function mergePrintings(decks, sides) {
   return decks.map((deck) => {
-    const newest = newestPrintings(sides.flatMap((side) => side.find((d) => d.id === deck.id)?.cards || []));
+    // The merged deck first: it wins a tie.
+    const rows = [deck, ...sides.map((side) => side.find((d) => d.id === deck.id))].flatMap((d) => d?.cards || []);
+    const newest = newestPrintings(rows);
+    const lastImports = newestPrintings(rows.filter((c) => c.printing?.imported), 'importedAt');
     if (!newest.size) return deck;
     return {
       ...deck,
       cards: deck.cards.map((card) => {
-        const printing = newest.get(normalizeCardName(card.name));
-        if (!printing || (card.printing && timeOf(printing) <= timeOf(card.printing))) return card;
-        const imported = card.printing?.imported || printing.imported;
-        return { ...card, printing: { ...printing, ...(imported ? { imported } : {}) } };
+        const name = normalizeCardName(card.name);
+        if (!newest.has(name)) return card;
+        const { key, updatedAt } = newest.get(name);
+        const { imported, importedAt } = lastImports.get(name) || {};
+        return { ...card, ...withPrinting({ key, updatedAt, imported, importedAt }) };
       }),
     };
   });

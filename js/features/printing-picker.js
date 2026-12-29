@@ -6,7 +6,7 @@ import { state } from '../core/state.js';
 import { showSuccess } from '../core/notifications.js';
 import { escapeHtml, foldText } from '../core/utils.js';
 import { searchPrintings } from '../modules/scryfall.js';
-import { FINISHES, importedPrinting, setPrinting } from '../modules/printings.js';
+import { FINISHES, printingKey, setPrinting } from '../modules/printings.js';
 import { savePrism } from '../modules/storage.js';
 import { renderResults } from './results.js';
 
@@ -16,13 +16,11 @@ let open = null;
 
 export const isPrintingPickerOpen = () => open !== null;
 
-const keyOf = (printing, finish) => importedPrinting(printing.set, printing.number, finish).printing?.key;
-
 function itemHtml(printing) {
   const code = `${printing.set.toUpperCase()} ${printing.number}`;
   // Scryfall's finishes are nonfoil, foil and etched.
   const buttons = printing.finishes.map((finish) => {
-    const key = keyOf(printing, finish);
+    const key = printingKey(printing.set, printing.number, finish);
     if (!key) return '';
     const label = FINISHES[finish] || FINISHES[''];
     const current = key === open.current;
@@ -75,7 +73,7 @@ async function load(session) {
  * @param {{ onPick?: (key: string) => void, onClosed?: () => void }} [options]
  */
 export function openPrintingPicker(name, { onPick, onClosed } = {}) {
-  const current = state.processedCards?.find((c) => c.name === name)?.printing;
+  const current = state.processedCards?.find((c) => c.name === name)?.printingKey;
   open = { name, current, onPick, onClosed, printings: [], phase: 'loading' };
   $('printing-dialog').setAttribute('label', `Choose printing: ${name}`);
   $('printing-filter').value = '';

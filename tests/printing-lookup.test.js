@@ -23,7 +23,7 @@ const { fetchCard, searchPrintings } = await import('../js/modules/scryfall.js')
 const { rowImageName } = await import('../js/core/utils.js');
 
 const image = (name, id) => ({ name, image_uris: { normal: `https://img/${id}.jpg` } });
-const row = (name, printing) => ({ name, ...(printing ? { printing } : {}) });
+const row = (name, printingKey) => ({ name, ...(printingKey ? { printingKey } : {}) });
 const reset = (fn) => { urls.length = 0; answer = fn; };
 
 test('a card with a printing is fetched by set and number, and never answers for the plain name', async () => {
@@ -55,7 +55,15 @@ test('the picker lists paper printings newest first, page by page, with the fini
 	for await (const page of searchPrintings('Forest')) pages.push(page);
 	assert.deepEqual(pages.map((p) => p.map((c) => [c.set, c.finishes])), [[['new', ['nonfoil', 'foil']], ['mid', ['foil']]], [['old', ['nonfoil']]]]);
 	assert.equal(pages[0][0].image, 'https://img/new.jpg');
-	assert.match(urls[0], /q=!"Forest" game:paper&unique=prints&order=released&dir=desc&page=1/);
+	assert.match(urls[0], /q=!"Forest" game:paper .*&unique=prints&include_extras=true&order=released&dir=desc&page=1/);
+});
+
+test('the picker leaves out a card that only has the name on its back face', async () => {
+	const print = (name, set) => ({ name, set, collector_number: '1', set_name: set, released_at: '2026-01-01', finishes: ['nonfoil'] });
+	reset(() => ({ has_more: false, data: [print('Emeritus of Conflict // Lightning Bolt', 'sos'), print('Lightning Bolt', 'clu')] }));
+	const pages = [];
+	for await (const page of searchPrintings('Lightning Bolt')) pages.push(page.map((p) => p.set));
+	assert.deepEqual(pages, [['clu']]);
 });
 
 test('the picker search survives quotes in a name, and a name with no printings', async () => {

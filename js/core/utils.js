@@ -2,6 +2,11 @@
  * Shared utility functions.
  */
 
+// A card's collector number, as part of a pattern (#624): letters, dashes and
+// symbols too (C21-263, 1560★). It comes from decklists, backups and the cloud
+// and reaches URLs and markup. Here because parser.js and printings.js import each other.
+export const COLLECTOR_NUMBER = String.raw`[^\s/?#%&"'<>|*\\]{1,20}`;
+
 /**
  * Get the "logical" deck count: standalone decks + split groups (each group = 1 deck).
  * Used for the header live count. Physical capacity is gated separately on the 48
@@ -164,7 +169,7 @@ export const rowDoneKey = (card) =>
  */
 export const rowImageName = (card) => {
   const name = card.imageName || (card.isPassRow ? card.displayName : card.name);
-  return card.printing ? `print:${card.printing.split('/').slice(0, 2).join('/')}|${name.split(' // ')[0]}` : name;
+  return card.printingKey ? `print:${card.printingKey.split('/').slice(0, 2).join('/')}|${name.split(' // ')[0]}` : name;
 };
 
 /**

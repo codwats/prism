@@ -427,7 +427,7 @@ export function renderResults({ preserveRows = false } = {}) {
         displayCards.push({
           name: `${card.name} (${deckName})`,
           displayName: card.name,
-          printing: card.printing,
+          printingKey: card.printingKey,
           deckName,
           isBasicLand: card.isBasicLand,
           isPassRow: true,
@@ -451,7 +451,7 @@ export function renderResults({ preserveRows = false } = {}) {
       .filter(b => b.isPool && !marked.has(poolMarkKey(card, b)))
       .map(b => ({
         name: card.name,
-        printing: card.printing,
+        printingKey: card.printingKey,
         isBasicLand: card.isBasicLand,
         totalQuantity: b.copyCount,
         deckCount: b.participantIds.length,
@@ -469,7 +469,7 @@ export function renderResults({ preserveRows = false } = {}) {
       const toAdd = proxyMarksToAdd(state.currentPrism, card);
       return toAdd > 0 ? [{
         name: card.name,
-        printing: card.printing,
+        printingKey: card.printingKey,
         isBasicLand: card.isBasicLand,
         totalQuantity: toAdd,
         deckCount: card.deckCount,
@@ -492,8 +492,10 @@ export function renderResults({ preserveRows = false } = {}) {
       }
     }
 
+    const printingKeys = new Map(processedCards.map(c => [c.normalizedName, c.printingKey]));
     for (const [removed, copies] of listedRemovals(state.currentPrism)) {
       displayCards.push({
+        printingKey: printingKeys.get(normalizeCardName(removed.cardName)), // while another deck runs the card
         reuseHints: reuseHints.get(`${normalizeCardName(removed.cardName)}|${removed.deckId}`) || [],
         removedOpenCopies: copies,
         name: removed.cardName,
@@ -588,7 +590,7 @@ export function renderResults({ preserveRows = false } = {}) {
     }
     return batches.map(b => ({
       name: card.name,
-      printing: card.printing,
+      printingKey: card.printingKey,
       isBasicLand: card.isBasicLand,
       batchKey: b.key,
       copyCount: b.copyCount,
@@ -766,8 +768,8 @@ export function renderResults({ preserveRows = false } = {}) {
   const copiesTag = (q) => (q > 1 ? ` <span class="card-copies">×${q}</span>` : '');
   // The printing's set code and foil (#624); the number is in the picker and SCRY.
   const printingTag = (card) => {
-    if (!card.printing) return '';
-    const { set, finish } = printingParts(card.printing);
+    if (!card.printingKey) return '';
+    const { set, finish } = printingParts(card.printingKey);
     return ` <span class="card-printing">${escapeHtml(set.toUpperCase())}${finish ? ` ${FINISHES[finish]}` : ''}</span>`;
   };
 
@@ -789,7 +791,7 @@ export function renderResults({ preserveRows = false } = {}) {
         : '';
       return `
         <tr class="removed-row${band}" data-removed-key="${escapeHtml(removedKey)}">
-          <td>${escapeHtml(card.name)}${typeCaption(card)}</td>
+          <td>${escapeHtml(card.name)}${printingTag(card)}${typeCaption(card)}</td>
           ${typeCell(card)}
           <td>
             <div class="wa-cluster wa-gap-xs wa-align-items-center">

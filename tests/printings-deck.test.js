@@ -62,7 +62,7 @@ function pick(name, key) {
 	setPrinting(prism, name, key);
 	S.savePrism(prism);
 }
-const shown = (name, prism = S.getCurrentPrism()) => processCards(prism).find((c) => c.name === name)?.printing;
+const shown = (name, prism = S.getCurrentPrism()) => processCards(prism).find((c) => c.name === name)?.printingKey;
 const names = (deckId) => S.getCurrentPrism().decks.find((d) => d.id === deckId).cards.map((c) => c.name).sort();
 const A = (min, fn) => on('A', T(min), fn);
 const B = (min, fn) => on('B', T(min), fn);
@@ -83,7 +83,7 @@ test('decks that list different printings show the newest one, and a plain list 
 test('a printing never changes batches, keys or marks', async () => {
 	reset();
 	await A(0, start);
-	const strip = () => processCards(S.getCurrentPrism()).map((c) => ({ ...c, printing: undefined }));
+	const strip = () => processCards(S.getCurrentPrism()).map((c) => ({ ...c, printingKey: undefined }));
 	const before = strip();
 	await A(1, () => pick('Sol Ring', 'c21/263'));
 	assert.equal(shown('Sol Ring'), 'c21/263');
@@ -138,6 +138,17 @@ test('a pick and a list edit made on two devices both survive, whichever is newe
 	assert.equal(await B(8, () => shown('Opt')), 'sta/19', 'the later list edit keeps the pick');
 	await A(9, () => S.syncWithSupabase());
 	assert.deepEqual(await A(9, () => [names('Alpha'), shown('Opt')]), [['Opt', 'Sol Ring'], 'sta/19']);
+});
+
+test('a merge keeps what the last import gave, so re-importing the same list keeps a pick', async () => {
+	reset();
+	await A(0, async () => { start(); await paste('1 Sol Ring (C21) 263\n1 Opt'); await S.forceSyncCurrentPrism(); });
+	await B(1, () => S.syncWithSupabase());
+	await A(2, async () => { await paste('1 Sol Ring (CMM) 703\n1 Opt'); await S.forceSyncCurrentPrism(); });
+	await B(3, async () => { await paste('1 Sol Ring\n1 Opt\n1 Shock'); await S.forceSyncCurrentPrism(); });
+	await B(4, () => pick('Sol Ring', 'ltc/284'));
+	await B(5, () => paste('1 Sol Ring (CMM) 703\n1 Opt\n1 Shock'));
+	assert.equal(shown('Sol Ring'), 'ltc/284');
 });
 
 test('a pick wins even on a device whose clock is behind', async () => {

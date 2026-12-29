@@ -3,6 +3,7 @@
  * Parses MTGO/Moxfield format decklists into structured card data
  */
 
+import { COLLECTOR_NUMBER } from '../core/utils.js';
 import { cleanPrinting, importedPrinting, pickMostCopies, printingParts } from './printings.js';
 
 // Basic land names for special handling
@@ -12,8 +13,9 @@ const BASIC_LANDS = [
   'snow-covered forest', 'snow-covered swamp'
 ];
 
-// `(SET) number *F*`; the number as in a printing key (printings.js)
-const PRINTING_SUFFIX = /\s+\(([A-Za-z0-9]{2,6})\)\s+([^\s/?#%&"'<>|*\\]{1,20})(?:\s+\*([A-Za-z]+)\*)?$/;
+// `(SET) number *F*`, and the `(SET) [number]` stripped off a name
+const PRINTING_SUFFIX = new RegExp(String.raw`\s+\(([A-Za-z0-9]{2,6})\)\s+(${COLLECTOR_NUMBER})(?:\s+\*([A-Za-z]+)\*)?$`);
+const SET_SUFFIX = new RegExp(String.raw`\s+\([A-Za-z0-9]{2,6}\)(\s+${COLLECTOR_NUMBER})?$`);
 
 /**
  * Check if a card name is a basic land
@@ -308,7 +310,7 @@ export const cardRowKey = (row) => `${normalizeCardName(row.name)}${row.isSidebo
 export function stripPrintingSuffix(name) {
   return name
     .replace(/\s+\*[A-Za-z]+\*$/, '')                       // foil/etch markers: *F*, *E*
-    .replace(/\s+\([A-Za-z0-9]{2,6}\)(\s+[^\s/?#%&"'<>|*\\]{1,20})?$/, '') // (SET) [collector]
+    .replace(SET_SUFFIX, '') // (SET) [collector]
     .trim();
 }
 

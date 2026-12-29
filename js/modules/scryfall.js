@@ -145,6 +145,8 @@ const isTokenImageName = (name) => name.startsWith('token:');
 // A card row with a printing (#624): `print:<set>/<number>|<name>` (rowImageName).
 const isPrintingImageName = (name) => name.startsWith('print:');
 
+const hasFrontFace = (card, name) => foldText(card.name.split(' // ')[0]) === foldText(name);
+
 // The named printing, or the card's default art when Scryfall has no such
 // printing or it is another card (a pasted number can be wrong).
 async function fetchPrintedCard(imageName) {
@@ -152,7 +154,7 @@ async function fetchPrintedCard(imageName) {
   const response = await scryfallFetch(`${API_BASE}/cards/${printing.split('/').map(encodeURIComponent).join('/')}`);
   if (response.ok) {
     const card = await response.json();
-    if (foldText(card.name.split(' // ')[0]) === foldText(name)) return card;
+    if (hasFrontFace(card, name)) return card;
   } else if (response.status !== 404) {
     throw new Error(`Scryfall API error: ${response.status}`);
   }
@@ -621,19 +623,22 @@ export async function searchTokens(query) {
 
 /**
  * A card's paper printings, newest first, a page (up to 175) at a time: basic
- * lands have hundreds. On the shared rate chain. Not cached.
+ * lands have hundreds. Includes what Scryfall files as extras (Collectors'
+ * Edition, 30th Anniversary), less its art cards. On the shared rate chain. Not cached.
  * @returns {AsyncGenerator<Array<{set, number, setName, year, finishes: string[], image}>>}
  */
 export async function* searchPrintings(name) {
   // Scryfall ignores quotes inside an exact name, and has no escape for them.
-  const q = encodeURIComponent(`!"${name.split(' // ')[0].replace(/"/g, '')}" game:paper`);
+  const front = name.split(' // ')[0];
+  const q = encodeURIComponent(`!"${front.replace(/"/g, '')}" game:paper -is:oversized -layout:art_series -t:token`);
   for (let page = 1, more = true; more; page++) {
-    const response = await scryfallFetch(`${API_BASE}/cards/search?q=${q}&unique=prints&order=released&dir=desc&page=${page}`);
+    const response = await scryfallFetch(`${API_BASE}/cards/search?q=${q}&unique=prints&include_extras=true&order=released&dir=desc&page=${page}`);
     if (response.status === 404) return; // Scryfall's "no cards found"
     if (!response.ok) throw new Error(`Scryfall printing search failed: ${response.status}`);
     const result = await response.json();
     more = result.has_more;
-    yield result.data.map((card) => ({
+    // An exact name also matches another card's back face.
+    yield result.data.filter((card) => hasFrontFace(card, front)).map((card) => ({
       set: card.set,
       number: card.collector_number,
       setName: card.set_name,

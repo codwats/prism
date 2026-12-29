@@ -32,7 +32,7 @@ New domain facts go in the matching `docs/agents/*.md`, not here.
 
 - `mpc-stripes.html`, `swap-planner.html`, `compare-prisms.html` (#446) — paid Extras, Members-only via `initExtraGate()` in membership.js (soft gate, ADR 0003). Swap Planner's `initExtraGate(onTool)` starts Scryfall/tag fetches for Members only.
 - `swap-planner.js`: search → `rankComparables` → rows; "Other swaps" costs fill in after render (`applySwap` per deck); confirm dialog previews and applies through same `applySwap` call, then `savePrism`. `oracle-tags.js` builds the pinned Tagger jobs (`JOBS`) + land families from Oracle Tags bulk file, IndexedDB, daily.
-- `card-preview.js`: `wireCardPreview(root, stripesFor)` wires hover tooltip / mobile tap-to-open on any page.
+- `card-preview.js`: `wireCardPreview(root, stripesFor, imageNameFor)` wires hover tooltip / mobile tap-to-open on any page.
 - `surplus.html` (#514) — Surplus list, and a search over every card the player owns. Free, works signed out. `js/surplus.js` is the page, `js/modules/surplus.js` the list.
 - `stats.html` (#515) — public PRISM stats from `/api/prism-savings`, linked from the home savings counter.
 - `/redeem` (#574) — no page of its own: `netlify.toml` redirects to `profile.html?redeem=1`, which opens at the code box.
@@ -63,7 +63,7 @@ Prism: { id, name, decks[], splitGroups[], markedCards[], markTimes{}, removedCa
 TokenChoice: { kind ('added'|'paired'|'hidden'), oracleId, updatedAt, deckId+name+included | pairedWith | hidden }  (#412, one per kind+oracleId+deckId)
 Deck:  { id, name, bracket (1-5), color (hex), stripePosition (1-48), cards[], splitGroupId?, sourceUrl?, cardsUpdatedAt? }
 SplitGroup: { id, name, sideAPosition, sideAColor, childDeckIds[], splitStyle ('stripes'|'dots'), createdAt?, updatedAt? }
-Card:  { name, quantity, isCommander, isBasicLand, sleeve?, isSideboard?, printing? { key, imported?, updatedAt } }  (#624)
+Card:  { name, quantity, isCommander, isBasicLand, sleeve?, isSideboard?, printing? { key, updatedAt, imported?, importedAt? } }  (#624)
 Preferences: { colorScheme, defaultColors, stripeStartCorner ('top-right'|'top-left'|'bottom-right'|'bottom-left') }
 ```
 
