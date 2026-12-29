@@ -62,8 +62,10 @@ const move = (id, slot) => save(moveStripeToPosition(state.currentPrism, id, slo
 const swap = (outgoing, incoming, deckIds, extra = {}) =>
 	save(applySwap(state.currentPrism, { outgoing, incoming, deckIds, ...extra }).prism);
 const NAMES = ['Sol Ring', 'Opt', 'Island'];
+// Card names answered from the cache, so no save asks Scryfall.
+const cacheNames = () => localStorage.setItem('scryfall_canonical_cache', JSON.stringify(Object.fromEntries(NAMES.map((n) => [n.toLowerCase(), n]))));
 async function edit(id, list, color) {
-	localStorage.setItem('scryfall_canonical_cache', JSON.stringify(Object.fromEntries(NAMES.map((n) => [n.toLowerCase(), n]))));
+	cacheNames();
 	handleEditClick(id);
 	if (list) state.elements.deckList.value = list;
 	if (color) state.elements.deckColor.value = color;
@@ -383,6 +385,7 @@ test('sync: an entry no deck needs stays open on both devices', async () => {
 // ---------------------------------------------------------------------------
 
 async function editAndMove(id, list, slot) {
+	cacheNames();
 	handleEditClick(id);
 	state.elements.deckList.value = list;
 	setPendingSlot(slot);
@@ -839,4 +842,72 @@ test('sync: an outdated tick dropped stays off on both devices (#619)', async ()
 			assert.deepEqual(toClear(), [`Island 1 ${RED} x2`, `Island 7 ${RED} x1`], name);
 		});
 	}
+});
+
+// #626: V's own old dot, in the color W still needs at the slot the group leaves.
+function useDotPair(vOpt, wOpt, wColor) {
+	const g = createSplitGroup({ name: 'G', sideAPosition: 1, sideAColor: BLUE, splitStyle: 'dots' });
+	g.childDeckIds = ['V', 'W'];
+	const cards = (opt) => [card('Sol Ring'), ...(opt ? [card('Opt', opt)] : [])];
+	use([deck('V', null, RED, cards(vOpt), { splitGroupId: g.id }), deck('W', null, wColor, cards(wOpt), { splitGroupId: g.id })], [g]);
+}
+
+// W gains Opt, so V's own mark on it goes stale; both cards are then ticked.
+async function useStaleOwn(wColor) {
+	useDotPair(1, 0, wColor);
+	await edit('W', '1 Sol Ring\n1 Opt');
+	localStorage.removeItem('prism_recent_list_edits');
+	state.currentPrism.markedCards = ['Sol Ring', 'Opt'];
+	save(state.currentPrism);
+}
+
+for (const wColor of [RED, GREEN]) {
+	test(`a card leaving a dot variant in the save that moves the group keeps its own old dot listed, W ${wColor} (#626)`, async () => {
+		reset();
+		await useStaleOwn(wColor);
+		await editAndMove('V', '1 Sol Ring', 5);
+		assert.deepEqual(toClear(), [`Opt 1 ${RED} x1`]);
+		assert.deepEqual(S.getCurrentPrism().markedCards, ['Sol Ring']);
+	});
+
+	// V drops from `from` copies of Opt to `to` while W keeps its one, with the move.
+	for (const [from, to] of [[2, 0], [3, 2]]) {
+		test(`${from} Opt to ${to} in a moving save lists 2 old dots on one row, W ${wColor} (#626)`, async () => {
+			reset();
+			useDotPair(from, 1, wColor);
+			await editAndMove('V', to ? `1 Sol Ring\n${to} Opt` : '1 Sol Ring', 5);
+			assert.deepEqual(toClear().filter((row) => row.includes(RED)), [`Opt 1 ${RED} x2`]);
+		});
+	}
+}
+
+test('sync: the own old dot kept by a moving save stays listed on both devices (#626)', async () => {
+	reset();
+	await on('A', T(0), async () => {
+		await useStaleOwn(RED);
+		await S.forceSyncCurrentPrism();
+	});
+	await on('B', T(1), () => S.syncWithSupabase());
+	await on('A', T(2), async () => {
+		state.currentPrism = S.getCurrentPrism();
+		await editAndMove('V', '1 Sol Ring', 5);
+		await S.forceSyncCurrentPrism();
+	});
+	await on('B', T(3), () => S.syncWithSupabase());
+	await on('A', T(4), () => S.syncWithSupabase());
+	for (const name of ['A', 'B']) {
+		await on(name, T(5), () => assert.deepEqual(toClear(), [`Opt 1 ${RED} x1`], name));
+	}
+});
+
+test('a card leaving after earlier cuts does not list the group stripe row twice (#626)', async () => {
+	reset();
+	useDotPair(2, 2, RED);
+	state.currentPrism.markedCards = ['Sol Ring', 'Opt'];
+	save(state.currentPrism);
+	await edit('W', '1 Sol Ring');
+	await edit('V', '1 Sol Ring\n1 Opt');
+	localStorage.removeItem('prism_recent_list_edits');
+	await editAndMove('V', '1 Sol Ring', 5);
+	assert.deepEqual(toClear(), [`Opt 1 ${BLUE} x2`, `Opt 1 ${RED} x2`]);
 });
