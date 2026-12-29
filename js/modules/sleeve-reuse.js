@@ -106,8 +106,9 @@ function oneCardPrism(prism, normalizedName, allRows = []) {
 // is a sleeve still in hand: the card gained a deck or copies, so it needs
 // marks added, not a fresh sleeve. A single-batch Done stores its batch key
 // beside the plain name for this count (#382).
-// shortcut: dead keys are never pruned, so keys from an older layout can
-// overcount sleeves in hand; tie them to removal history if that shows up.
+// shortcut: dead keys are pruned only when they claim more copies than are
+// painted (#619), so keys from an older layout can overcount sleeves in hand;
+// tie them to removal history if that shows up.
 function sleevedCopiesByCard(markedSet) {
   const byCard = new Map();
   for (const key of markedSet) {

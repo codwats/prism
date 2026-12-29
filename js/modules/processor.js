@@ -217,7 +217,7 @@ function groupOf(deck, groupMap) {
 	return group?.childDeckIds.includes(deck.id) ? group : null;
 }
 
-function marksForParticipants(decks, groupMap, participantIds, quantities) {
+export function marksForParticipants(decks, groupMap, participantIds, quantities) {
 	const stripes = [];
 
 	for (const deck of decks) {

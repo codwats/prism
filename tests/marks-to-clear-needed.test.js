@@ -607,3 +607,195 @@ test('the save message counts cards unchecked, not their ticks', async () => {
 	assert.deepEqual(S.getCurrentPrism().markedCards, ['Sol Ring']);
 	assert.match(messages.at(-1), / 1 card unchecked/);
 });
+
+// ---------------------------------------------------------------------------
+// An outdated batch tick after copies that were never ticked (#619)
+// ---------------------------------------------------------------------------
+
+const tick = (...keys) => {
+	state.currentPrism.markedCards = [...new Set([...state.currentPrism.markedCards, ...keys])];
+	save(state.currentPrism);
+};
+const marked = () => S.getCurrentPrism().markedCards.toSorted();
+// Steps 1 to 4 of the issue: A back on 4 Island at slot 7, the new copies not ticked.
+async function addUnticked() {
+	await cutIslands();
+	move('A', 7);
+	await edit('A', '4 Island');
+	forgetListEdits();
+	assert.equal(islandDone(), false);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`]);
+}
+
+test('un-ticked copies added, then one taken out by an edit: not Done (#619)', async () => {
+	reset();
+	await addUnticked();
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), false);
+	assert.deepEqual(marked(), [SHARED]);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`, `Island 7 ${RED} x1`]);
+});
+
+test('the same by a Swap (#619)', async () => {
+	reset();
+	await addUnticked();
+	swap('Island', 'Opt', ['A']);
+	assert.equal(islandDone(), false);
+	assert.deepEqual(marked(), [SHARED]);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`, `Island 7 ${RED} x1`]);
+});
+
+test('un-ticked copies taken out and partly put back do not count as painted (#619)', async () => {
+	reset();
+	await addUnticked();
+	await edit('A', '1 Island');
+	forgetListEdits();
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`, `Island 7 ${RED} x3`]);
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), false);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`, `Island 7 ${RED} x1`]);
+});
+
+test('neither route reads Done through the restore of a pasted-over list (#565, #619)', async () => {
+	reset();
+	useIslands();
+	await edit('A', '1 Island');
+	move('A', 7);
+	await edit('A', '4 Island');
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), false);
+	await edit('A', '4 Island');
+	await edit('A', '1 Island');
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), false);
+});
+
+test('A cut to 2 Island and ticked before it moves: only the tick for more copies than were painted goes (#619)', async () => {
+	reset();
+	useIslands();
+	await edit('A', '2 Island');
+	forgetListEdits();
+	tick('Island|#b|A|1');
+	assert.equal(islandDone(), true);
+	move('A', 7);
+	await edit('A', '4 Island');
+	forgetListEdits();
+	assert.deepEqual(marked(), [SHARED, 'Island|#b|A|1'].toSorted());
+	assert.deepEqual(planSleeveReuse(state.currentPrism).needsFreshSleeve.map((n) => n.copyCount), [2], 'Sleeve reuse agrees');
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), false);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x1`, `Island 7 ${RED} x1`]);
+	forgetListEdits();
+	await edit('A', '2 Island');
+	assert.equal(islandDone(), true, 'the 2 copies ticked');
+});
+
+test('copies added to a ticked card and taken out again, with no move: Done again (#619)', async () => {
+	reset();
+	useIslands();
+	await edit('A', '5 Island');
+	forgetListEdits();
+	assert.equal(islandDone(), false);
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), true);
+	assert.deepEqual(marked(), [SHARED, EXTRA].toSorted());
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x2`]);
+});
+
+test('the same when older ticks are left from other counts (#619)', async () => {
+	reset();
+	useIslands();
+	// Ticked at A 2 and at B 2 too, then back to where useIslands left it
+	for (const [id, list, key] of [['A', '2 Island', 'Island|#b|A|1'], ['A', '3 Island'], ['B', '2 Island', 'Island|#b|A,B|2'], ['B', '1 Island']]) {
+		await edit(id, list);
+		forgetListEdits();
+		if (key) tick(key);
+		assert.equal(islandDone(), true, `${id} ${list}`);
+	}
+	await edit('A', '5 Island');
+	forgetListEdits();
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), true);
+});
+
+test('the same for a split variant, whose own stripe is on fewer copies than its group\'s (#619)', async () => {
+	reset();
+	const g = createSplitGroup({ name: 'G', sideAPosition: 1, sideAColor: BLUE, splitStyle: 'stripes' });
+	g.childDeckIds = ['V', 'W'];
+	use([deck('V', 30, RED, [card('Island', 3)], { splitGroupId: g.id }), deck('W', 31, GREEN, [card('Island')], { splitGroupId: g.id })], [g]);
+	tick('Island|#b|V,W|1', 'Island|#b|V|2');
+	assert.equal(islandDone(), true);
+	await edit('V', '5 Island');
+	forgetListEdits();
+	assert.equal(islandDone(), false);
+	await edit('V', '3 Island');
+	assert.equal(islandDone(), true);
+});
+
+test('lowering the count of a ticked card un-ticks nothing (#619)', async () => {
+	reset();
+	useIslands();
+	await edit('A', '2 Island');
+	assert.deepEqual(marked(), [SHARED, EXTRA].toSorted());
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x1`]);
+});
+
+test('copies back at the same slot and color with more on top: the painted count is Done (#307, #619)', async () => {
+	reset();
+	await cutIslands();
+	await edit('A', '4 Island');
+	forgetListEdits();
+	assert.equal(islandDone(), false);
+	assert.deepEqual(toClear(), []);
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), true);
+	assert.deepEqual(toClear(), [`Island 1 ${RED} x1`]);
+});
+
+test('a deck recolored and back before its copies return is still Done (#307, #619)', async () => {
+	reset();
+	await cutIslands();
+	await recolor('A', GREEN);
+	await recolor('A', RED);
+	await edit('A', '3 Island');
+	assert.equal(islandDone(), true);
+	assert.deepEqual(toClear(), []);
+});
+
+test('sync: an outdated tick dropped stays off on both devices (#619)', async () => {
+	reset();
+	await on('A', T(0), async () => {
+		await cutIslands();
+		await S.forceSyncCurrentPrism();
+	});
+	await on('B', T(1), async () => {
+		await S.syncWithSupabase();
+		assert.deepEqual(marked(), [SHARED, EXTRA].toSorted());
+	});
+	await on('A', T(2), async () => {
+		state.currentPrism = S.getCurrentPrism();
+		move('A', 7);
+		await edit('A', '4 Island');
+		forgetListEdits();
+		await S.forceSyncCurrentPrism();
+	});
+	await on('B', T(3), async () => {
+		// An unrelated change made before B hears of it
+		const p = S.getCurrentPrism();
+		p.name = 'Renamed';
+		S.savePrism(p);
+		await S.syncWithSupabase();
+		// The count comes down on the device that did not drop the tick
+		state.currentPrism = S.getCurrentPrism();
+		await edit('A', '3 Island');
+		await S.forceSyncCurrentPrism();
+	});
+	await on('A', T(4), () => S.syncWithSupabase());
+	for (const name of ['A', 'B']) {
+		await on(name, T(5), () => {
+			assert.deepEqual(marked(), [SHARED], name);
+			assert.equal(islandDone(), false, name);
+			assert.deepEqual(toClear(), [`Island 1 ${RED} x2`, `Island 7 ${RED} x1`], name);
+		});
+	}
+});

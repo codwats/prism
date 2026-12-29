@@ -5,7 +5,7 @@
  * the deck edit/delete paths share with it.
  */
 
-import { processCards, unsplitGroup } from "./processor.js";
+import { marksForParticipants, processCards, unsplitGroup } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
 import { isCardDone, markSingleBatchDone, clonePrism, isRemovedCardRow, MAX_COPIES } from "../core/utils.js";
 import { POOL_MARK_COLOR, poolMarkKey, poolNameKey, isPoolTickOf } from "./pool-mark.js";
@@ -579,7 +579,7 @@ export function clearReturnedRemovals(prism, deck, now = new Date().toISOString(
 
 // Marks on `card` needed on more copies than are painted: `painted` tallies
 // the marks before (markTallies), plus the stillPainted rows' marks. Each as
-// { stripe, copies } with the copies short of paint.
+// { stripe, copies, painted }: the copies short of paint and the copies painted.
 function gainedMarks(card, painted, stillPainted) {
   const marks = new Map(); // markId -> { copies, stripe }
   for (const batch of card?.batches || []) {
@@ -602,38 +602,67 @@ function gainedMarks(card, painted, stillPainted) {
       : r.splitGroup?.id === stripe.groupId
         && r.splitGroup.sideAPosition === stripe.position
         && colorKey(r.splitGroup.sideAColor) === colorKey(stripe.color)));
-    const short = copies - Math.max(painted?.get(id) || 0, ...rows.map((r) => r.previousQuantity || 1));
-    if (short > 0) gained.push({ stripe, copies: short });
+    const paintedCopies = Math.max(painted?.get(id) || 0, ...rows.map((r) => r.previousQuantity || 1));
+    if (copies > paintedCopies) gained.push({ stripe, copies: copies - paintedCopies, painted: paintedCopies });
   }
   return gained;
+}
+
+// Adds to `dropped` the card's outdated batch ticks (no batch has the key now)
+// that claim one of `marks` (gainedMarks) on more copies than are painted (#619):
+// a later change back to that count would read Done. A tick's claim is its own
+// copies plus those other kept ticks put the mark on; ticks for the same decks
+// stand for the same sleeves at another count, so only the largest adds up.
+// Current ticks are kept first, then those `before` had as batches: they say
+// what is painted.
+function dropOverclaimed(prism, card, before, marks, dropped) {
+  const current = new Set(card.batches.map((b) => b.key));
+  const rank = (key) => (current.has(key) ? 0 : before.batchKeys.has(key) ? 1 : 2);
+  const prefix = `${card.name}|#b|`;
+  const kept = new Map(); // deck ids -> { copies, on: the marks those decks' batch carries }
+  const groups = new Map((prism.splitGroups || []).map((g) => [g.id, g]));
+  const ticks = prism.markedCards.filter((k) => k.startsWith(prefix) && !dropped.has(k)).sort((a, b) => rank(a) - rank(b));
+  for (const key of ticks) {
+    const [ids, count] = key.slice(prefix.length).split('|');
+    const deckIds = new Set(ids.split(','));
+    if (![...deckIds].every((id) => prism.decks.some((d) => d.id === id))) continue; // a deleted deck: never matches again
+    const copies = Number(count);
+    const on = kept.get(ids)?.on
+      ?? new Set(marksForParticipants(prism.decks, groups, deckIds, new Map()).map(markId));
+    const claimed = (id) => [...kept].reduce((n, [k, tick]) => (k !== ids && tick.on.has(id) ? n + tick.copies : n), copies);
+    if (!current.has(key) && marks.some((m) => on.has(markId(m.stripe)) && claimed(markId(m.stripe)) > m.painted)) dropped.add(key);
+    else kept.set(ids, { on, copies: Math.max(copies, kept.get(ids)?.copies || 0) });
+  }
 }
 
 // Retire Done on cards an edit gave paint work (#422): a mark is needed on more
 // copies than in `before` (markTallies), whether the mark is new or its deck now
 // runs more copies. Drops the plain key, the pass key of each such mark, and the
 // key of a batch with such a mark that was not there in `before`: the key holds
-// no slot or color, so an old tick would match again (#618). A mark a
+// no slot or color, so an old tick would match again (#618). With such a batch,
+// outdated ticks that claim more copies than are painted go too (#619). A mark a
 // stillPainted row accounts for is already on the sleeve, on the copies the
 // row recorded: rows from clearReturnedRemovals and trackStaleMarks. Returns the removed keys
 // (savePrism records the un-mark for sync, #500).
 export function unmarkCardsWithNewStripes(prism, before, stillPainted = []) {
   if (!prism?.markedCards?.length) return [];
   const gained = new Map(); // card name -> deck names of the marks that gained copies
-  const returnedKeys = new Set();
+  const batchKeys = new Set(); // batch keys to drop
   for (const card of processCards(prism)) {
-    const stripes = gainedMarks(card, before.get(card.name), stillPainted).map((m) => m.stripe);
-    if (!stripes.length) continue;
-    gained.set(card.name, new Set(stripes.map((s) => s.deckName)));
-    const ids = new Set(stripes.map(markId));
-    for (const batch of card.batches) {
-      if (!before.batchKeys.has(batch.key) && batch.stripes.some((s) => ids.has(markId(s)))) returnedKeys.add(batch.key);
-    }
+    const marks = gainedMarks(card, before.get(card.name), stillPainted);
+    if (!marks.length) continue;
+    gained.set(card.name, new Set(marks.map((m) => m.stripe.deckName)));
+    const carries = (batch, mark) => batch.stripes.some((s) => markId(s) === markId(mark.stripe));
+    const newBatches = card.batches.filter((b) => !before.batchKeys.has(b.key));
+    for (const b of newBatches) if (marks.some((m) => carries(b, m))) batchKeys.add(b.key);
+    // A recolor alone makes no new batch: the ticks stay, as for a deck that moves.
+    dropOverclaimed(prism, card, before, marks.filter((m) => newBatches.some((b) => carries(b, m))), batchKeys);
   }
   const unmarkedKeys = [];
   prism.markedCards = prism.markedCards.filter((cardKey) => {
     const bar = cardKey.indexOf("|");
     const deckNames = gained.get(bar < 0 ? cardKey : cardKey.slice(0, bar));
-    if (!returnedKeys.has(cardKey) && (!deckNames || (bar >= 0 && !deckNames.has(cardKey.slice(bar + 1))))) return true;
+    if (!batchKeys.has(cardKey) && (!deckNames || (bar >= 0 && !deckNames.has(cardKey.slice(bar + 1))))) return true;
     unmarkedKeys.push(cardKey);
     return false;
   });
