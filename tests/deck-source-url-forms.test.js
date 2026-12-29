@@ -261,3 +261,24 @@ test('a slot picked in Edit moves on save, not before, and Discard drops it', as
 	assert.equal(JSON.parse(store.get('prism_data')).prisms[state.currentPrism.id].decks.find((d) => d.id === id).stripePosition, 40);
 	assert.equal(state.currentPrism.removedCards.find((r) => r.cardName === 'Negate').stripePosition, from, 'the row names the painted slot');
 });
+
+test('a second submit while the saved dialog closes does nothing', async () => {
+	const deck = createDeck({ name: 'Bug', bracket: '2', color: '#FF0000', stripePosition: 1, cards: [{ name: 'Ayula, Queen Among Bears', quantity: 1, isCommander: true }] });
+	state.currentPrism.decks = [deck];
+	elements.deckForm.parentElement = elements.deckDialog;
+	try {
+		handleEditClick(deck.id);
+		elements.deckList.value = list('Opt');
+		await handleDeckFormSubmit();
+		assert.ok(state.currentPrism.decks[0].cards.some((c) => c.name === 'Opt'), 'the first submit saves');
+
+		// A name that is free, so only the closed dialog can stop the second submit
+		elements.deckName.value = 'Free name';
+		elements.deckCommander.value = 'Ayula, Queen Among Bears';
+		elements.deckList.value = list('Opt');
+		await handleDeckFormSubmit();
+		assert.equal(state.currentPrism.decks.length, 1);
+	} finally {
+		elements.deckForm.parentElement = null;
+	}
+});

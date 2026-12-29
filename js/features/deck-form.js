@@ -275,6 +275,8 @@ export async function handleDeckFormSubmit(e) {
     e.stopPropagation();
   }
   if (_saving) return;
+  // A double-click's second submit lands while the saved dialog is still closing
+  if (openedWith === null && state.elements.deckForm.parentElement === state.elements.deckDialog) return;
   _saving = true;
   try {
     if (state.deckFormMode === "edit") await handleEditConfirm();
