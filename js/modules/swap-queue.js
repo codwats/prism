@@ -102,7 +102,7 @@ export function applyDeck(prism, ticked, now = new Date().toISOString()) {
   if (idea) throw new Error(`Choose a cut for ${idea.incoming} first.`);
 
   let next = view.prism;
-  const summary = { marksToAdd: 0, staleMarks: 0, copiesToBuy: 0 };
+  const summary = { marksToAdd: 0, staleMarks: 0, copiesToBuy: 0, changedPlans: [] };
   const steps = [];
   for (const swap of swaps) {
     const sleeve = sleeveOption(next, swap);
@@ -114,6 +114,7 @@ export function applyDeck(prism, ticked, now = new Date().toISOString()) {
     summary.marksToAdd += result.summary.marksToAdd;
     summary.staleMarks += result.summary.staleMarks;
     summary.copiesToBuy += result.summary.copiesToBuy;
+    summary.changedPlans.push(...result.summary.changedPlans);
     steps.push({ swap, sleeve, sleeveSwap: result.summary.sleeveSwap });
   }
 

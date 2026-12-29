@@ -3,8 +3,9 @@
  * Handles card deduplication and stripe assignment across multiple decks
  */
 
-import { normalizeCardName, markingCards } from "./parser.js";
+import { normalizeCardName, markingCards, isBasicLand } from "./parser.js";
 import { newestPrintings } from "./printings.js";
+import { fitPlan } from "./land-plan.js";
 
 /**
  * Default color palette - paint pen colors
@@ -480,9 +481,21 @@ export function processCards(prism) {
 			const deck = decks.find((d) => d.id === deckId);
 			return (deck && groupOf(deck, groupMap)) ? deck.splitGroupId : deckId;
 		};
+		const pushBatch = (participantIds, copyCount, flags = {}) => {
+			const logical = new Set(participantIds.map(logicalIdOf));
+			batches.push({
+				copyCount,
+				participantIds,
+				key: `${cardData.name}|#b|${participantIds.join(",")}|${copyCount}`,
+				logicalDeckCount: logical.size,
+				isPool: logical.size > 1,
+				...flags,
+				stripes: marksForParticipants(decks, groupMap, new Set(participantIds), cardData.quantities),
+			});
+		};
 		// One batch per distinct quantity tier of `tierParts`, stamped with
 		// `flags`. With equal quantities this is one batch at that quantity.
-		const pushTiers = (tierParts, flags = {}) => {
+		const pushTiers = (tierParts, flags = {}, push = pushBatch) => {
 			const tiers = [...new Set(tierParts.map((p) => p.qty))].sort((a, b) => a - b);
 			let prevTier = 0;
 			for (const tier of tiers) {
@@ -490,20 +503,27 @@ export function processCards(prism) {
 					.filter((p) => p.qty >= tier)
 					.map((p) => p.deckId)
 					.sort();
-				const logical = new Set(participantIds.map(logicalIdOf));
-				const copyCount = tier - prevTier;
-				batches.push({
-					copyCount,
-					participantIds,
-					key: `${cardData.name}|#b|${participantIds.join(",")}|${copyCount}`,
-					logicalDeckCount: logical.size,
-					isPool: logical.size > 1,
-					...flags,
-					stripes: marksForParticipants(decks, groupMap, new Set(participantIds), cardData.quantities),
-				});
+				push(participantIds, tier - prevTier, flags);
 				prevTier = tier;
 			}
 		};
+
+		// A Land plan (#625) decides this basic land's split instead: its groups,
+		// then the copies outside it split the suggested way, joining a group
+		// with the same decks (a batch key holds only decks and count).
+		const plan = isBasicLand(normalizedName) && prism.landPlans?.[normalizedName];
+		if (plan) {
+			const copies = new Map(); // deck ids -> copies
+			const count = (ids, n) => copies.set(ids.join(), (copies.get(ids.join()) || 0) + n);
+			const groups = fitPlan(plan, new Map(parts.map((p) => [p.deckId, p.qty])));
+			for (const g of groups) count(g.decks, g.copies);
+			const outside = parts
+				.map((p) => ({ ...p, qty: p.qty - groups.reduce((n, g) => n + (g.decks.includes(p.deckId) ? g.copies : 0), 0) }))
+				.filter((p) => p.qty > 0);
+			pushTiers(outside, {}, count);
+			for (const [ids, n] of copies) pushBatch(ids.split(","), n);
+			parts = [];
+		}
 
 		// Dedicated commander copies (#150): one rule per (commander card,
 		// logical deck) — emit that logical deck's quantity tiers as dedicated

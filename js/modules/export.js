@@ -205,6 +205,7 @@ export function exportToJSON(prism) {
       usePoolMarks: prism.usePoolMarks || false,
       useProxyMarks: prism.useProxyMarks || false,
       proxies: prism.proxies || {},
+      landPlans: prism.landPlans || {},
       statistics: {
         totalUniqueCards: processedCards.length,
         sharedCards: processedCards.filter(c => c.logicalDeckCount > 1).length,

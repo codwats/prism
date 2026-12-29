@@ -16,6 +16,8 @@ export const PRISM_SELECT = `
   use_proxy_marks_updated_at,
   proxies,
   proxy_times,
+  land_plans,
+  land_plan_times,
   name_updated_at,
   removed_cards,
   created_at,

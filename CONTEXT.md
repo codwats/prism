@@ -20,7 +20,7 @@ The cards a Constructed deck keeps outside its main deck. They live in the same 
 _Avoid_: Maybeboard, which holds cards not in the deck at all
 
 **Printing**:
-The exact version of a card a player owns: its set, collector number and foil. A deck records one per card, so a player with three different Forests in a deck records the one they have most of. It changes the art and tags PRISM shows, never which cards are shared or how sleeves are marked. A card with none recorded shows its default art.
+The exact version of a card a player owns: its set, collector number and foil. A deck records one per card, so a player with three different Forests in a deck records the one they have most of. A Land plan can hold several, each with a number of copies. It changes the art and tags PRISM shows, never which cards are shared or how sleeves are marked. A card with none recorded shows its default art.
 _Avoid_: edition, version
 _In code_: `printing` on a deck's card rows (#624, `js/modules/printings.js`).
 
@@ -98,6 +98,10 @@ A Swap applied in every deck of one marking batch, so the incoming card moves in
 **Separate sleeve**:
 A qualifier on a Pool or Core batch that exists because a copy was given its own sleeve, instead of sharing the sleeve the same card already has for other decks. Written `Core (separate sleeve)` or `Pool (separate sleeve)`, lowercase in the parentheses. Never a third category beside Pool and Core. It lasts until the card leaves the deck.
 _In code_: the `sleeve` id on a deck's card row (`deck_cards.sleeve`); rows sharing an id get their own quantity tiers, each batch with `isSeparateSleeve` (one batch when every row runs the same quantity).
+
+**Land plan**:
+The player's own choice of which decks share each copy of a basic land, used instead of the split PRISM suggests. Every deck still gets the number its decklist asks for, so a plan can need more copies than the suggestion. It covers basic lands only, including snow basics and Wastes.
+_Avoid_: land split, manual split (split means a split group and its variants)
 
 **Comparable card**:
 A card already in a deck the incoming card fits, which could be the outgoing card of a Swap because it does a similar job. By default it shares the incoming card's main type. Looking beyond the type, it must do every job the incoming card does. Lands are compared by the colors they fit.

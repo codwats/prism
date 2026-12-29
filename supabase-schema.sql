@@ -2050,6 +2050,61 @@ BEGIN;
 COMMIT;
 
 -- ============================================
+-- MIGRATION: Add prisms Land plan columns (#625)
+-- ============================================
+-- land_plans: { normalized basic land name: [groups] }, the player's own split
+-- of that land; no entry is the suggested split. land_plan_times:
+-- { name: ISO time } of each plan's last change, going back to the suggested
+-- split included; the client merges plans per land, newer time wins, like
+-- proxies. The client cleans each group on read (cleanLandPlans).
+-- Deploy before the client that selects them: PRISM_SELECT reads the columns,
+-- so a missing column fails every cloud read. Safe to re-run (IF NOT EXISTS).
+-- prisms_merge_land_plans runs the client's per-land merge again on every write,
+-- as prisms_merge_proxies does for proxy counts.
+BEGIN;
+  ALTER TABLE prisms
+    ADD COLUMN IF NOT EXISTS land_plans JSONB NOT NULL DEFAULT '{}'::jsonb
+      CHECK (jsonb_typeof(land_plans) = 'object'
+        AND NOT jsonb_path_exists(land_plans, 'strict $.* ? (@.type() != "array")')),
+    ADD COLUMN IF NOT EXISTS land_plan_times JSONB NOT NULL DEFAULT '{}'::jsonb
+      CHECK (jsonb_typeof(land_plan_times) = 'object');
+
+  CREATE OR REPLACE FUNCTION prisms_merge_land_plans()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    -- Not objects: leave the row for the CHECKs to refuse.
+    IF jsonb_typeof(NEW.land_plans) <> 'object' OR jsonb_typeof(NEW.land_plan_times) <> 'object' THEN
+      RETURN NEW;
+    END IF;
+    -- Per land, the stored side wins only with a newer time (no time is oldest).
+    WITH names AS (
+      SELECT name, COALESCE((OLD.land_plan_times->>name)::timestamptz, '-infinity')
+                 > COALESCE((NEW.land_plan_times->>name)::timestamptz, '-infinity') AS stored_wins
+      FROM jsonb_object_keys(OLD.land_plans || NEW.land_plans || OLD.land_plan_times || NEW.land_plan_times) AS name
+    ), kept AS (
+      SELECT name,
+        CASE WHEN stored_wins THEN OLD.land_plans->name ELSE NEW.land_plans->name END AS plan,
+        CASE WHEN stored_wins THEN OLD.land_plan_times->name ELSE NEW.land_plan_times->name END AS changed_at
+      FROM names
+    )
+    SELECT COALESCE(jsonb_object_agg(name, plan) FILTER (WHERE plan IS NOT NULL), '{}'),
+           COALESCE(jsonb_object_agg(name, changed_at) FILTER (WHERE changed_at IS NOT NULL), '{}')
+    INTO NEW.land_plans, NEW.land_plan_times
+    FROM kept;
+    RETURN NEW;
+  END;
+  $$;
+
+  DROP TRIGGER IF EXISTS prisms_merge_land_plans ON prisms;
+  CREATE TRIGGER prisms_merge_land_plans
+    BEFORE UPDATE OF land_plans, land_plan_times ON prisms
+    FOR EACH ROW EXECUTE FUNCTION prisms_merge_land_plans();
+COMMIT;
+
+-- ============================================
 -- MIGRATION: Add prisms Pool marks toggle (#548)
 -- ============================================
 -- use_pool_marks: the PRISM menu's Pool marks toggle, merged on its own
