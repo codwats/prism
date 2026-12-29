@@ -108,29 +108,30 @@ export function keepPrintings(oldCards, newCards) {
 /**
  * A hand pick: every deck's row of the card. Changes `prism`; the caller saves.
  * It leaves deck.updatedAt alone: decks merge whole by it, so a pick on one
- * device would undo another's list edit. Printings merge on their own time.
+ * device would undo another's list edit. Printings merge on their own time,
+ * so the pick is stamped after `stored`'s too, the PRISM as storage has it now.
  */
-export function setPrinting(prism, name, key) {
+export function setPrinting(prism, name, key, stored) {
   const card = normalizeCardName(name);
-  const rows = prism.decks.flatMap((d) => d.cards).filter((c) => normalizeCardName(c.name) === card);
-  const updatedAt = stampAfter(rows.map((c) => c.printing));
+  const rowsIn = (decks = []) => decks.flatMap((d) => d.cards).filter((c) => normalizeCardName(c.name) === card);
+  const rows = rowsIn(prism.decks);
+  const updatedAt = stampAfter([...rows, ...rowsIn(stored?.decks)].map((c) => c.printing));
   for (const row of rows) row.printing = { ...row.printing, key, updatedAt };
   prism.updatedAt = new Date().toISOString();
 }
 
 /**
- * A restored backup's printings count as set now, in the order the file had
- * them per card, so the next cloud merge does not undo the restore.
+ * A restored backup's printings count as set now, a millisecond apart in the
+ * order the file had them, so the next cloud merge undoes none of them.
  */
 export function restorePrintings(decks) {
   const rows = decks.flatMap((d) => d.cards).filter((c) => c.printing);
-  const newest = newestPrintings(rows);
+  const order = new Map([...new Set(rows.map((c) => timeOf(c.printing)))].sort((a, b) => a - b).map((time, i) => [time, i]));
   const now = Date.now();
   for (const row of rows) {
-    const age = timeOf(newest.get(normalizeCardName(row.name))) - timeOf(row.printing);
     row.printing = {
       ...row.printing,
-      updatedAt: new Date(now - age).toISOString(),
+      updatedAt: new Date(now + order.get(timeOf(row.printing))).toISOString(),
       ...(row.printing.imported ? { importedAt: new Date(now).toISOString() } : {}),
     };
   }

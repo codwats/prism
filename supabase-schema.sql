@@ -218,8 +218,20 @@ BEGIN
     END IF;
   END IF;
 
-  DELETE FROM deck_cards WHERE deck_id = p_deck_id;
-
+  -- A pick leaves updated_at alone (#624), so the check above can pass with an
+  -- older printing in p_cards, or none (a client from before #624). The newer of
+  -- the stored and the given pick stays, and the newer import, as in
+  -- mergePrintings (printings.js). The times are ISO text, compared as text.
+  WITH removed AS (
+    DELETE FROM deck_cards WHERE deck_id = p_deck_id
+    RETURNING lower(split_part(card_name, ' // ', 1)) AS card, printing
+  ), stored AS (
+    SELECT DISTINCT ON (card) card, printing FROM removed
+    WHERE printing IS NOT NULL
+    ORDER BY card, printing->>'updatedAt' COLLATE "C" DESC NULLS LAST
+  ), given AS (
+    SELECT c, NULLIF(c->'printing', 'null'::jsonb) AS printing FROM jsonb_array_elements(p_cards) AS c
+  )
   INSERT INTO deck_cards (deck_id, card_name, quantity, is_commander, is_basic_land, sleeve, is_sideboard, printing, created_at)
   SELECT
     p_deck_id,
@@ -229,10 +241,18 @@ BEGIN
     COALESCE((c->>'is_basic_land')::BOOLEAN, false),
     c->>'sleeve',
     COALESCE((c->>'is_sideboard')::BOOLEAN, false),
-    NULLIF(c->'printing', 'null'::jsonb),
+    CASE
+      WHEN stored.printing IS NULL THEN given.printing
+      WHEN given.printing IS NULL THEN stored.printing
+      ELSE
+        (CASE WHEN COALESCE(stored.printing->>'updatedAt', '') COLLATE "C" > COALESCE(given.printing->>'updatedAt', '')
+          THEN stored.printing ELSE given.printing END - ARRAY['imported', 'importedAt'])
+        || (CASE WHEN COALESCE(stored.printing->>'importedAt', '') COLLATE "C" > COALESCE(given.printing->>'importedAt', '')
+          THEN stored.printing ELSE given.printing END - ARRAY['key', 'updatedAt'])
+    END,
     p_created_at
-  FROM jsonb_array_elements(p_cards) AS c
-  WHERE jsonb_array_length(p_cards) > 0;
+  FROM given
+  LEFT JOIN stored ON stored.card = lower(split_part(c->>'card_name', ' // ', 1));
 
   RETURN true;
 END;

@@ -7,7 +7,7 @@ import { showSuccess } from '../core/notifications.js';
 import { escapeHtml, foldText } from '../core/utils.js';
 import { searchPrintings } from '../modules/scryfall.js';
 import { FINISHES, printingKey, setPrinting } from '../modules/printings.js';
-import { savePrism } from '../modules/storage.js';
+import { getPrism, savePrism } from '../modules/storage.js';
 import { renderResults } from './results.js';
 
 const $ = (id) => document.getElementById(id);
@@ -85,7 +85,7 @@ export function openPrintingPicker(name, { onPick, onClosed } = {}) {
 
 function pick(key) {
   const { name, onPick } = open;
-  setPrinting(state.currentPrism, name, key);
+  setPrinting(state.currentPrism, name, key, getPrism(state.currentPrism.id));
   savePrism(state.currentPrism);
   renderResults({ preserveRows: true });
   onPick?.(key);

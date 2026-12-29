@@ -50,7 +50,9 @@ test('every view shows the printing\'s art and tag, and leaves other cards alone
 		assert.deepEqual([...new Set(rats.map(rowImageName))], ['print:dom/101|Rat Colony'], value);
 		assert.match(html, /DOM/, value);
 		assert.match(html, /Foil/, value);
-		assert.doesNotMatch(html, /data-card-name="Rat Colony" ?data-batch-key|class="card-name-cell[^>]*data-card-name="Rat Colony"/, `${value}: no preview falls back to the plain name`);
+		const previews = [...html.matchAll(/<[^>]*\bcard-name-cell\b[^>]*>/g)].map(([tag]) => tag).filter((tag) => tag.includes('Rat Colony'));
+		assert.ok(previews.length, value);
+		for (const tag of previews) assert.match(tag, /data-card-name="print:dom\/101\|Rat Colony"/, `${value}: no preview falls back to the plain name`);
 	}
 	prism.removedCards = [{ cardName: 'Rat Colony', deckId: 'C', deckName: 'Gone', deckColor: '#0000FF', stripePosition: 3, previousQuantity: 1, newQuantity: 0, removedAt: '2026-12-01T00:00:00.000Z' }];
 	assert.match(view('removed').html, /Rat Colony <span class="card-printing">DOM Foil/, 'Marks to Clear tags it too');

@@ -333,6 +333,12 @@ function rebaseByKey(base = [], mine = [], theirs = [], keyOf = item => item.id,
   ];
 }
 
+// Without printings (#624): a pick changes no list, so it must not bring back a
+// deck another tab deleted. mergePrintings puts them back.
+const withoutPrintings = (decks = []) => decks.map(deck => ({
+  ...deck, cards: (deck.cards || []).map(card => ({ ...card, printing: undefined }))
+}));
+
 function rebasePrism(base, mine, theirs) {
   const next = { ...theirs };
   // One record: its own timestamp decides, as in mergePrismVersions (newer wins, ties mine).
@@ -355,7 +361,9 @@ function rebasePrism(base, mine, theirs) {
   }
   for (const key of new Set([...Object.keys(base), ...Object.keys(mine)])) {
     if (ownTimed.flat().includes(key) || same(mine[key], base[key])) continue;
-    if (key === 'decks' || key === 'splitGroups' || key === 'plannedSwaps') {
+    if (key === 'decks') {
+      next[key] = rebaseByKey(withoutPrintings(base[key]), withoutPrintings(mine[key]), withoutPrintings(theirs[key]));
+    } else if (key === 'splitGroups' || key === 'plannedSwaps') {
       next[key] = rebaseByKey(base[key], mine[key], theirs[key], undefined, key !== 'plannedSwaps');
     } else if (key === 'markedCards') {
       next[key] = rebaseByKey(base[key], mine[key], theirs[key], cardKey => cardKey);

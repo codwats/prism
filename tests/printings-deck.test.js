@@ -2,7 +2,7 @@
 // and two-device sync: which printing a card shows, and that none is lost.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset } from './helpers/two-devices.mjs';
+import { beforeCardWrite, on, reset } from './helpers/two-devices.mjs';
 
 // Permissive DOM fakes for the build-page handlers (as in restore-decklist.test.js).
 function fakeElement() {
@@ -27,6 +27,7 @@ const { createPrism, createDeck, processCards } = await import('../js/modules/pr
 const { state } = await import('../js/core/state.js');
 const { handleEditClick, handleEditConfirm } = await import('../js/features/deck-list.js');
 const { setPrinting } = await import('../js/modules/printings.js');
+const { openPrintingPicker, setupPrintingPicker } = await import('../js/features/printing-picker.js');
 const { exportToJSON } = await import('../js/modules/export.js');
 const { buildPrismFromJson } = await import('../js/modules/prism-import.js');
 state.elements = new Proxy({}, { get: (t, k) => (t[k] ??= fakeElement()) });
@@ -169,6 +170,42 @@ test('a stale page keeps its pick when another tab edited the list', async () =>
 	assert.deepEqual(names('Alpha'), ['Opt', 'Shock', 'Sol Ring']);
 });
 
+test('a pick on a stale page beats a printing stored by a device whose clock is ahead', async () => {
+	reset();
+	await A(0, start);
+	await A(60, () => { const prism = S.getCurrentPrism(); setPrinting(prism, 'Sol Ring', 'ltc/284'); S.savePrism(prism); });
+	const byId = {};
+	const { getElementById } = document;
+	document.getElementById = (id) => (byId[id] ??= fakeElement());
+	let click;
+	document.getElementById('printing-list').addEventListener = (type, fn) => { if (type === 'click') click = fn; };
+	setupPrintingPicker();
+	await A(2, () => { openPrintingPicker('Sol Ring'); click({ target: { closest: () => ({ dataset: { key: 'c21/263' } }) } }); });
+	document.getElementById = getElementById;
+	assert.equal(shown('Sol Ring'), 'c21/263');
+});
+
+test('a pick on a stale page does not bring back a deck another tab deleted', async () => {
+	reset();
+	await A(0, start);
+	const stale = S.getCurrentPrism();
+	await A(1, () => { const prism = S.getCurrentPrism(); prism.decks = prism.decks.filter((d) => d.id !== 'Alpha'); S.savePrism(prism); });
+	await A(2, () => { setPrinting(stale, 'Sol Ring', 'c21/263'); S.savePrism(stale); });
+	assert.deepEqual(S.getCurrentPrism().decks.map((d) => d.id), ['Beta']);
+	assert.equal(shown('Sol Ring'), 'c21/263', 'the deck that is left takes the pick');
+});
+
+test('of two picks uploaded at once, the cloud keeps the newer', async () => {
+	reset();
+	await A(0, async () => { start(); await S.forceSyncCurrentPrism(); });
+	await B(1, () => S.syncWithSupabase());
+	await B(2, () => pick('Sol Ring', 'c21/263'));
+	beforeCardWrite.set('Alpha', () => A(3, async () => { pick('Sol Ring', 'ltc/284'); await S.forceSyncCurrentPrism(); }));
+	await B(2, () => S.forceSyncCurrentPrism());
+	await B(4, () => S.syncWithSupabase());
+	assert.equal(await B(4, () => shown('Sol Ring')), 'ltc/284');
+});
+
 test('a backup keeps printings, and drops any that are not well formed', async () => {
 	reset();
 	await A(0, start);
@@ -187,4 +224,17 @@ test('restoring a backup brings its printing back over a later pick in the cloud
 	await A(3, async () => { pick('Sol Ring', 'ltc/284'); await S.forceSyncCurrentPrism(); });
 	await A(4, async () => { S.savePrism(buildPrismFromJson(JSON.parse(file))); await S.forceSyncCurrentPrism(); });
 	assert.equal(shown('Sol Ring'), 'c21/263');
+});
+
+test('a restored backup keeps each deck\'s own printing', async () => {
+	reset();
+	const week = 7 * 24 * 60;
+	const printingIn = (deckId) => S.getCurrentPrism().decks.find((d) => d.id === deckId).cards.find((c) => c.name === 'Sol Ring').printing.key;
+	await A(0, start);
+	await A(1, () => paste('1 Sol Ring (C21) 263\n1 Opt'));
+	await A(week, () => paste('1 Sol Ring (LTC) 284\n1 Ponder', 'Beta'));
+	const file = await A(week + 1, () => exportToJSON(S.getCurrentPrism()));
+	await A(week + 2, async () => { pick('Sol Ring', 'cmm/703'); await S.forceSyncCurrentPrism(); });
+	await A(week + 3, async () => { S.savePrism(buildPrismFromJson(JSON.parse(file))); await S.forceSyncCurrentPrism(); });
+	assert.deepEqual([printingIn('Alpha'), printingIn('Beta'), shown('Sol Ring')], ['c21/263', 'ltc/284', 'ltc/284']);
 });
