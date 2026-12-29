@@ -5,6 +5,7 @@
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
 import { removalKey, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
+import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
 import { getCurrentUser } from './auth.js';
@@ -367,9 +368,9 @@ function rebasePrism(base, mine, theirs) {
       next[key] = rebaseByKey(base[key], mine[key], theirs[key], undefined, key !== 'plannedSwaps');
     } else if (key === 'markedCards') {
       next[key] = rebaseByKey(base[key], mine[key], theirs[key], cardKey => cardKey);
-    } else if (key === 'proxies') {
-      // Per card name, so only the counts mine changed replace storage's (#547).
-      const entries = prism => Object.entries(prism.proxies || {});
+    } else if (key === 'proxies' || key === 'landPlans') {
+      // Per card name, so only the counts (#547) or plans (#625) mine changed replace storage's.
+      const entries = prism => Object.entries(prism[key] || {});
       next[key] = Object.fromEntries(rebaseByKey(entries(base), entries(mine), entries(theirs), ([name]) => name));
     } else if (key === 'removedCards') {
       next[key] = mergeRemovedCards(mine[key] || [], theirs[key] || []);
@@ -471,6 +472,12 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   const changedProxies = [...new Set([...Object.keys(previousProxies), ...Object.keys(nextProxies)])]
     .filter(name => previousProxies[name] !== nextProxies[name]);
   nextPrism.proxyTimes = withChangeTimes(nextPrism.proxyTimes, previousPrism?.proxyTimes, changedProxies);
+  // And Land plans, per land (#625): going back to the suggested split is a change too.
+  const previousPlans = previousPrism?.landPlans || {};
+  const nextPlans = nextPrism.landPlans || {};
+  const changedPlans = [...new Set([...Object.keys(previousPlans), ...Object.keys(nextPlans)])]
+    .filter(name => !same(previousPlans[name], nextPlans[name]));
+  nextPrism.landPlanTimes = withChangeTimes(nextPrism.landPlanTimes, previousPrism?.landPlanTimes, changedPlans);
 
   // A removed or applied Planned swap is tombstoned at the wall clock, not
   // prism.updatedAt: queue edits don't bump it, and an applied swap that came
@@ -617,6 +624,9 @@ function buildPrismFromRow(prism) {
     useProxyMarksUpdatedAt: prism.use_proxy_marks_updated_at || null,
     proxies: prism.proxies || {},
     proxyTimes: prism.proxy_times || {},
+    // Every deck row counts as known, one still uploading its cards too (#625).
+    landPlans: cleanLandPlans(prism.land_plans, new Set((prism.decks || []).map(deck => deck.id))),
+    landPlanTimes: prism.land_plan_times || {},
     nameUpdatedAt: prism.name_updated_at || null,
     removedCards: (prism.removed_cards || []).map(removed => (isObject(removed) ? cleanRemovedCard(removed) : removed)),
     plannedSwaps: (prism.planned_swaps || []).map(swap => ({
@@ -764,6 +774,7 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     ...basePrism,
     ...mergeMarks(localPrism, cloudPrism),
     ...mergeProxies(localPrism, cloudPrism),
+    ...mergeLandPlans(localPrism, cloudPrism),
     markedCardsUpdatedAt: localMCTime >= cloudMCTime
       ? localPrism.markedCardsUpdatedAt
       : cloudPrism.markedCardsUpdatedAt,
@@ -1150,6 +1161,8 @@ async function savePrismToSupabase(prism, inCloud) {
         use_proxy_marks_updated_at: prism.useProxyMarksUpdatedAt || null,
         proxies: prism.proxies || {},
         proxy_times: prism.proxyTimes || {},
+        land_plans: prism.landPlans || {},
+        land_plan_times: prism.landPlanTimes || {},
         name_updated_at: prism.nameUpdatedAt || null,
         removed_cards: prism.removedCards || [],
         created_at: prism.createdAt || prismUpdatedAt,
@@ -1540,6 +1553,19 @@ function mergeProxies(local, cloud) {
     if (side.proxies?.[name]) proxies[name] = side.proxies[name];
   }
   return { proxies, proxyTimes: newerTimes(localTimes, cloudTimes) };
+}
+
+// Land plans (#625) merge per land on landPlanTimes, newer wins, ties local, as
+// proxy counts do. No entry is the suggested split.
+function mergeLandPlans(local, cloud) {
+  const localTimes = local.landPlanTimes || {};
+  const cloudTimes = cloud.landPlanTimes || {};
+  const landPlans = {};
+  for (const name of new Set([...Object.keys(local.landPlans || {}), ...Object.keys(cloud.landPlans || {})])) {
+    const side = getTimestampMs(localTimes[name]) >= getTimestampMs(cloudTimes[name]) ? local : cloud;
+    if (side.landPlans?.[name]) landPlans[name] = side.landPlans[name];
+  }
+  return { landPlans, landPlanTimes: newerTimes(localTimes, cloudTimes) };
 }
 
 /**

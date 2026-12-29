@@ -11,6 +11,7 @@ import { isCardDone, markSingleBatchDone, clonePrism, isRemovedCardRow, MAX_COPI
 import { POOL_MARK_COLOR, poolMarkKey, poolNameKey, isPoolTickOf } from "./pool-mark.js";
 import { PROXY_MARK_COLOR, proxyMarkKey, proxyMarksPainted, isProxyTickOf, proxyTickName } from "./proxy-mark.js";
 import { proxyCopies } from "./proxies.js";
+import { fitLandPlans } from "./land-plan.js";
 
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
 // A time strictly after `floor`, so mergeRemovedCards reads a changed row as newer.
@@ -804,6 +805,14 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
       }, before);
     }
   }
+  // A Sleeve swap of a planned land (#625) takes the group picked, not the cut order's.
+  const landName = normalizeCardName(outgoing);
+  const plan = sleeveBatch && next.landPlans?.[landName];
+  if (plan) next.landPlans = { ...next.landPlans, [landName]: plan.filter((g) => g.decks.join(",") !== deckSet) };
+  const changedPlans = [
+    ...(plan && next.landPlans[landName].length < plan.length ? [outgoingBefore.name] : []),
+    ...fitLandPlans(next),
+  ];
   if (!sleeveBatch) {
     for (const deck of next.decks.filter((d) => deckIds.includes(d.id))) returned.push(...clearReturnedRemovals(next, deck, now));
   }
@@ -916,6 +925,7 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
       copiesToBuy: Math.max(0, (incomingAfter?.totalQuantity || 0) - (incomingBefore?.totalQuantity || 0) - returnedCopies),
       unmarkedKeys,
       carriedKey,
+      changedPlans,
     },
   };
 }

@@ -10,6 +10,7 @@ import { fetchCard, getCardAttributes } from './modules/scryfall.js';
 import { loadJobIndex } from './modules/oracle-tags.js';
 import { rankComparables, mainType } from './modules/comparables.js';
 import { applySwap } from './modules/swap.js';
+import { planChangeNote } from './modules/land-plan.js';
 import { queueSwap, queueByDeck, applyDeck, removeSwap } from './modules/swap-queue.js';
 import { renderDeckExport } from './modules/deck-export-panel.js';
 import { processCards, formatSlotLabel } from './modules/processor.js';
@@ -402,7 +403,7 @@ function confirmSwap() {
   const { outgoing, incoming, decks } = dialogState;
   const deckNames = listFormat.format(chosen.deckIds.map((id) => decks.get(id).name));
   $('swap-dialog').removeAttribute('open');
-  showSuccess(`Swapped ${outgoing} for ${incoming} in ${deckNames}. Update the deck on Moxfield or Archidekt too; PRISM only changes its own decklist.`);
+  showSuccess(`Swapped ${outgoing} for ${incoming} in ${deckNames}. Update the deck on Moxfield or Archidekt too; PRISM only changes its own decklist.${planChangeNote(result.summary.changedPlans)}`);
   search(incoming);
   renderQueue();
 }
@@ -626,7 +627,7 @@ function confirmQueue() {
   savePrism(result.prism, 'swap');
 
   const deck = result.prism.decks.find((d) => d.id === queueState.deckId);
-  $('queue-result-summary').textContent = `Applied ${plural(result.steps.length, 'Planned swap')} to ${deck.name}. PRISM only changes its own decklist, so copy the changes to Moxfield or Archidekt too.`;
+  $('queue-result-summary').textContent = `Applied ${plural(result.steps.length, 'Planned swap')} to ${deck.name}. PRISM only changes its own decklist, so copy the changes to Moxfield or Archidekt too.${planChangeNote(result.summary.changedPlans)}`;
   renderDeckExport($('queue-export'), deck);
   $('queue-pull').innerHTML = result.pullList.map((n) => `<li>${escapeHtml(n)}</li>`).join('');
   $('queue-pull-empty').hidden = result.pullList.length > 0;

@@ -40,6 +40,7 @@ function touchStates(prism) {
   for (const row of prism.removedCards || []) {
     if (typeof row?.cardName === 'string') add(normalizeCardName(row.cardName), rowState(row));
   }
+  for (const [name, time] of Object.entries(prism.landPlanTimes || {})) add(name, time); // a plan saved since (#625)
   return (name) => (states.get(name) || []).sort().join();
 }
 
@@ -74,12 +75,15 @@ export function startListEdit(prism, deck) {
       const names = new Set(cards.map(([name]) => name));
       return [...deck.cards.filter((c) => !names.has(normalizeCardName(c.name))), ...cards.flatMap(([, c]) => c.rows)];
     };
-    const paintState = paintStates({ ...prism, decks: prism.decks.map((d) => (d.id === deck.id ? { ...d, cards: rewound(untouched) } : d)) });
+    // The land's plan as the edit found it, before its cuts (#625).
+    const plansFor = (cards) => ({ ...prism.landPlans, ...Object.fromEntries(cards.filter(([, c]) => c.plan).map(([name, c]) => [name, c.plan])) });
+    const paintState = paintStates({ ...prism, landPlans: plansFor(untouched), decks: prism.decks.map((d) => (d.id === deck.id ? { ...d, cards: rewound(untouched) } : d)) });
     // The page can lack a deck another tab or device added since: its marks are not painted yet.
     const marksNow = otherMarks(stored, deck.id);
     const gained = (name, c) => Object.entries(marksNow(name)).some(([mark, copies]) => copies > (c.otherMarks?.[mark] || 0));
     const back = untouched.filter(([name, c]) => paintState(name) === c.paintState && !gained(name, c));
     deck.cards = rewound(back);
+    if (back.some(([, c]) => c.plan)) prism.landPlans = plansFor(back);
     prism.markedCards = [...new Set([...(prism.markedCards || []), ...back.flatMap(([, c]) => c.lostKeys)])];
     for (const [name, c] of back) {
       const before = new Set(c.openRows.map(rowState));
@@ -100,6 +104,7 @@ export function startListEdit(prism, deck) {
     markedCards: prism.markedCards || [],
     openRows: openRemovals(prism).map((row) => ({ ...row })),
     paintState: paintStates(prism),
+    plans: prism.landPlans || {},
   };
 }
 
@@ -116,6 +121,7 @@ export function finishListEdit(prism, deck, before) {
     if (listState(rows) === listState(rowsOf(deck.cards, name))) continue;
     cards[name] = {
       rows,
+      plan: before.plans[name],
       lostKeys: before.markedCards.filter((key) => cardOfKey(key) === name && !marked.has(key)),
       openRows: before.openRows.filter((row) => normalizeCardName(row.cardName) === name),
       paintState: before.paintState(name),

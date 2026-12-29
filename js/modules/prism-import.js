@@ -8,6 +8,7 @@ import { createPrism, createDeck, applyCommanderFallback, generateId } from './p
 import { clampHex, cleanRemovedCard, isObject, isRemovedCardRow, validSlot } from '../core/utils.js';
 import { cardRowKey } from './parser.js';
 import { restorePrintings, withPrinting } from './printings.js';
+import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { HISTORY, cleanHistory } from './deck-history.js';
 import { getAllPrisms } from './storage.js';
@@ -173,6 +174,9 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
       };
     })
     .filter(Boolean);
+
+  // Untrusted file: Land plans (#625), their deck ids following the replaced ones.
+  newPrism.landPlans = cleanLandPlans(prismData.landPlans, deckIds, safeId);
 
   // Untrusted file: keep only Planned swaps shaped like queueSwap writes them,
   // on a deck that came with the backup.

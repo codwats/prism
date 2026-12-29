@@ -45,6 +45,7 @@ import {
 import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
 import { keepPrintings } from "../modules/printings.js";
 import { startListEdit, finishListEdit } from "../modules/list-edits.js";
+import { fitLandPlans, planChangeNote } from "../modules/land-plan.js";
 import { trackEvent } from "../modules/supabase-client.js";
 import { openMembershipDrawer } from "../modules/membership.js";
 import { openDeckExportDialog } from "../modules/deck-export-panel.js";
@@ -443,6 +444,7 @@ export async function handleEditConfirm() {
   state.currentPrism.removedCards.push(...oldSlotRows);
   const slotMessage = slotMove ? ` ${applySlotMove(slotMove)}.` : "";
   const autoClearedCount = countAutoCleared(state.currentPrism);
+  const changedPlans = fitLandPlans(state.currentPrism);
   savePrism(state.currentPrism, editKind);
   finishListEdit(state.currentPrism, deck, beforeEdit);
   if (current) {
@@ -459,7 +461,7 @@ export async function handleEditConfirm() {
     message += ` ${removedCount} card${removedCount > 1 ? "s" : ""} marked for removal.`;
   if (autoClearedCount > 0)
     message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
-  message += slotMessage + skippedLinesNote(parseResult.errors);
+  message += slotMessage + planChangeNote(changedPlans) + skippedLinesNote(parseResult.errors);
   showSuccess(message);
 }
 
@@ -493,6 +495,7 @@ export function handleDeleteConfirm() {
     trackStalePoolMarks(state.currentPrism, beforeCards, now);
     trackStaleProxyMarks(state.currentPrism, now); // copies gone take their proxies' marks (#549)
   }
+  const changedPlans = fitLandPlans(state.currentPrism);
   savePrism(state.currentPrism);
 
   // Drop the deleted deck from the Results deck filter — a stale ID there
@@ -504,10 +507,9 @@ export function handleDeleteConfirm() {
 
   renderAll();
 
-  if (removedCount > 0) {
-    showSuccess(
-      `Deleted "${deckName}". ${removedCount} card${removedCount > 1 ? "s" : ""} marked for removal.`,
-    );
+  if (removedCount > 0 || changedPlans.length) {
+    const removal = removedCount > 0 ? ` ${removedCount} card${removedCount > 1 ? "s" : ""} marked for removal.` : "";
+    showSuccess(`Deleted "${deckName}".${removal}${planChangeNote(changedPlans)}`);
   }
 }
 
@@ -580,9 +582,10 @@ export function handleUnsplit(groupId) {
 
   const groupName = group.name;
   state.currentPrism = unsplitWithRemovals(state.currentPrism, groupId);
+  const changedPlans = fitLandPlans(state.currentPrism);
   savePrism(state.currentPrism);
   renderAll();
-  showSuccess(`Merged "${groupName}" back into a single deck.`);
+  showSuccess(`Merged "${groupName}" back into a single deck.${planChangeNote(changedPlans)}`);
 }
 
 export function handleEditGroupClick(groupId) {
