@@ -8,7 +8,9 @@ Marks, Pool and Core, the Swap Planner, Compare PRISMs, tokens and exports all r
 
 - Every change to the Base list rewrites every deck in the group, in one save.
 - A deck is only readable against the Base list it was built on. When one device edits the Base list and another edits a Cartridge, the merge must take each deck's own cards using the base from the side that deck came from, then add the merged base. Using the merged base for both steps would turn cut base cards into Cartridge cards.
-- The cloud writes the group before the decks, so a device pulling mid-upload can see a new base with old decks. The merge has to handle that too.
+- A Base list save rewrites every deck, so a deck's date no longer says when the player changed it. The Base list records, per deck, which version was only a rewrite and when the player last changed the deck, and the merge goes by that. Otherwise a Base list save would beat a Cartridge edit from another device.
+- The cloud saves the group and its decks in one transaction (#597). Only the fallback without that function, and older open pages, can show a new base with old decks. The same record tells those decks apart, and they are read with the base before.
+- All of this lives in the group's JSON, so it needs no column. `docs/agents/sync.md` has the details.
 
 ## Considered options
 

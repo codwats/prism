@@ -74,6 +74,40 @@ export function fullCards(baseCards, own, keepFrom = []) {
   });
 }
 
+// The rows of `cards` left once the copies in `taken` are gone.
+function without(cards, taken) {
+  const gone = byRow(taken);
+  return cards.flatMap((card) => {
+    const quantity = (card.quantity || 1) - (gone.get(cardRowKey(card))?.quantity || 0);
+    return quantity > 0 ? [{ ...card, quantity }] : [];
+  });
+}
+
+/**
+ * The Base list a deck was most likely built on, when nothing recorded it: as
+ * first made or as it is now, card by card, the larger count if the deck runs it.
+ */
+export function likelyBase(deckCards, made, now) {
+  const run = byRow(deckCards);
+  const counts = [byRow(made), byRow(now)];
+  return [...new Map([...counts[1], ...counts[0]])].flatMap(([key, card]) => {
+    const [fewer, more] = counts.map((rows) => rows.get(key)?.quantity || 0).sort((a, b) => a - b);
+    const quantity = (run.get(key)?.quantity || 0) >= more ? more : fewer;
+    return quantity ? [{ ...card, quantity }] : [];
+  });
+}
+
+/** Whether a deck runs every copy of the Base list. */
+export const runsWholeBase = (deckCards, baseCards) => !without(baseCards, deckCards).length;
+
+/**
+ * A deck built on the Base list `from`, moved to `to`, with its own cards kept.
+ * A Base card it no longer ran (cut while its device had no Base list) stays cut.
+ * `rewritten`: the same deck already on `to`, for the sleeve of a card new to this one.
+ */
+export const moveToBase = (deckCards, from, to, rewritten = []) =>
+  fullCards(without(to, without(from, deckCards)), ownCards(deckCards, from), [...rewritten, ...deckCards]);
+
 /** Names of cards a Base list and a Cartridge's own cards both hold, copies adding up; basics aside. */
 export function bothLists(baseCards, own) {
   const base = byRow(baseCards);

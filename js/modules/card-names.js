@@ -60,11 +60,15 @@ export function withFullNames(prism) {
 const renamesIn = (version) => Object.entries(version.markTimes || {}).filter(([key]) => key.startsWith(FULL_NAME))
   .map(([key, at]) => [...key.slice(FULL_NAME.length).split('|'), at]);
 
+// Every Base list row (#644), the merge's older copies included (storage.js).
+const baseCards = (prism) => (prism.splitGroups || []).flatMap((g) => [g.baseList, g.stoppedBaseList])
+  .flatMap((b) => [...(b?.cards || []), ...(b?.first?.cards || [])]);
+
 // `version` with every half in `renames` it holds renamed: a copy, with the PRISM's
 // date as it was, or `version` itself when it holds none.
 function withRenames(version, renames) {
   if (!renames.length) return version;
-  const halves = new Set([...(version.decks || []).flatMap((d) => (d.cards || []).map((c) => c.name)), ...rowsToRename(version).map((r) => r.cardName)]
+  const halves = new Set([...[...(version.decks || []).flatMap((d) => d.cards || []), ...baseCards(version)].map((c) => c.name), ...rowsToRename(version).map((r) => r.cardName)]
     .filter((name) => !name.includes(' // ')).map(normalizeCardName));
   // A front half's proxies are under the full name's key already.
   const held = renames.filter(([half, full]) => halves.has(half) || (version.proxies?.[half] && half !== normalizeCardName(full)));
@@ -137,7 +141,7 @@ function renameCard(prism, keys, full, now) {
     deck.updatedAt = at;
   }
   // A Base list is taken from its decks by name (#644), so it follows them.
-  for (const c of (prism.splitGroups || []).flatMap((g) => g.baseList?.cards || [])) if (isHalf(c.name)) c.name = full;
+  for (const c of baseCards(prism)) if (isHalf(c.name)) c.name = full;
   for (const row of rowsToRename(prism)) if (isHalf(row.cardName)) renameRemoval(prism, row, full);
   const front = normalizeCardName(full);
   renameProxies(prism, [...keys], front, new Set(named.map((c) => c.normalizedName)));

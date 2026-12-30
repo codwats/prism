@@ -2,7 +2,7 @@
 // deck form handlers. A Base list save rewrites every deck in the group.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reset } from './helpers/two-devices.mjs';
+import { on, reset } from './helpers/two-devices.mjs';
 
 const toasts = [];
 function fakeElement() {
@@ -320,4 +320,35 @@ test('a save is refused when the group stopped using a Base list meanwhile', asy
 	await saving;
 	assert.deepEqual(lists(), before);
 	assert.match(toasts.at(-1), /changed while saving/);
+});
+
+test('two devices: a Base list save and a cartridge save through the form both survive, and Marks to Clear counts both cuts (#644)', async () => {
+	const { ensureAuthReady } = await import('../js/modules/auth.js');
+	await ensureAuthReady();
+	const T = (min) => new Date(Date.parse('2026-11-01T10:00:00.000Z') + min * 60000).toISOString();
+	const open = () => { state.currentPrism = S.getCurrentPrism(); };
+	const canonical = JSON.stringify(Object.fromEntries(NAMES.map((n) => [n.toLowerCase(), n])));
+	await on('A', T(0), async () => {
+		await start('1 Shock\n3 Forest');
+		S.setCurrentPrism(state.currentPrism.id);
+		await S.forceSyncCurrentPrism();
+	});
+	await on('B', T(1), S.syncWithSupabase);
+	await on('A', T(10), async () => { open(); await editBase(BASE.replace('12 Forest', '10 Forest')); });
+	await on('B', T(9), async () => {
+		open();
+		localStorage.setItem('scryfall_canonical_cache', canonical);
+		await editCartridge(state.currentPrism.decks.findIndex((d) => d.id === 'A'), '1 Duress');
+	});
+	await on('B', T(12), S.forceSyncCurrentPrism);
+	await on('A', T(13), S.forceSyncCurrentPrism);
+	await on('B', T(14), S.syncWithSupabase);
+	for (const device of ['A', 'B']) await on(device, T(15), () => {
+		open();
+		const a = state.currentPrism.decks.findIndex((d) => d.id === 'A');
+		assert.deepEqual([own(a), own(1 - a)], [['1 Duress'], ['1 Ponder']], device);
+		assert.deepEqual(list(group().baseList.cards), ['1 Opt', '1 Ruka*', '10 Forest'], device);
+		// 15 sleeves had the group's stripe, and 10 still need it.
+		assert.ok(toClear().includes('5 Forest @1'), `${device}: ${toClear()}`);
+	});
 });
