@@ -1863,9 +1863,11 @@ export function mergeRemovedCards(localArr, cloudArr) {
       const newer = new Date(entry.removedAt) > new Date(existing.removedAt) ? entry : existing;
       const older = newer === entry ? existing : entry;
       // A variant's row that counts marks folded in the open copies of one that
-      // counted the deck's (#647) when it took over: the older fields are not its own.
+      // counted the deck's (#647) when it took over: the older fields are not its own,
+      // but a Clear made on the other device since still counts.
       if (countsDeckCopies(older) && !countsDeckCopies(newer)) {
-        map.set(key, newer);
+        const cleared = Math.max(newer.clearedQuantity || 0, older.clearedQuantity || 0);
+        map.set(key, newer.deckQuantity != null && cleared ? { ...newer, clearedQuantity: cleared } : newer);
         continue;
       }
       const maxPrev = Math.max(entry.previousQuantity || 0, existing.previousQuantity || 0);

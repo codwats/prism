@@ -33,7 +33,7 @@ globalThis.fetch = async () => new Response('{}', { status: 500 });
 
 const { createPrism, createDeck, createSplitGroup, processCards } = await import('../js/modules/processor.js');
 const { isCardDone } = await import('../js/core/utils.js');
-const { applySwap, openRemovals, removalOpenCopies, listedRemovals } = await import('../js/modules/swap.js');
+const { applySwap, clearRemoval, openRemovals, removalOpenCopies, listedRemovals } = await import('../js/modules/swap.js');
 const { planSleeveReuse, completeReuse } = await import('../js/modules/sleeve-reuse.js');
 const { mergeRemovedCards } = await import('../js/modules/storage.js');
 const { state } = await import('../js/core/state.js');
@@ -404,4 +404,29 @@ test('#647: reusing every sleeve a variant had leaves none of its marks to clear
 	assert.deepEqual(match.freedSleeves.map((s) => [s.copies, s.marks.map((m) => m.position)]), [[4, [1]]]);
 	const reused = completeReuse(next, match.id).prism;
 	assert.deepEqual([forestListed(reused, 'G1'), forestListed(reused, 'G2'), forestListed(reused, 'G')], [1, 0, 1]);
+});
+
+test('#647: a Clear of a row from before the fix, made on another device, counts when this one takes the row over', () => {
+	const old = { cardName: 'Forest', deckId: 'G1', deckName: 'G1', deckColor: '#000001', stripePosition: 48,
+		removedAt: '2026-01-01T00:00:00Z', previousQuantity: 15, newQuantity: 14, isCommander: false };
+	const cut = cutBySwap({ ...forests(), removedCards: [{ ...old }] }, 14); // the old open copy and the two painted
+	assert.deepEqual(mergedForest(cut, [{ ...old, clearedQuantity: 1 }]), [2, 2]);
+});
+
+test('#647: marks cleared once do not hide the ones painted since', () => {
+	const prism = group([[card('Forest', 1), card('Opt', 9)], [card('Forest', 4), card('Opt', 9)]]);
+	const back = (p, copies) => applySwap(p, { outgoing: 'Opt', incoming: 'Forest', deckIds: ['G2'], copies }).prism;
+	const cut = cutBySwap(back(cutBySwap(prism, 3, ['G2']), 1), 1, ['G1']); // G2 runs 2 and needs its stripe on both
+	for (const [row, copies] of listedRemovals(cut)) if (row.deckId === 'G2') clearRemoval(cut, row, copies);
+	assert.equal(forestListed(cut, 'G2'), 0);
+	assert.equal(forestListed(cutBySwap(back(cut, 2), 1, ['G2']), 'G2'), 1); // all 4 painted again, one leaves
+});
+
+test('#647: a sleeve reused once does not hide a later cut from an ordinary deck', () => {
+	const prism = createPrism('T');
+	prism.decks = [createDeck({ id: 'A', name: 'A', bracket: 3, color: '#000001', stripePosition: 1, cards: [card('Forest', 5), card('Opt', 9)] })];
+	const cut = cutBySwap(prism, 2, ['A']);
+	cut.removedCards.find((r) => r.cardName === 'Forest').clearedQuantity = 1; // as a Sleeve reuse of one leaves it
+	const back = applySwap(cut, { outgoing: 'Opt', incoming: 'Forest', deckIds: ['A'], copies: 2 }).prism;
+	assert.equal(forestListed(cutBySwap(back, 1, ['A']), 'A'), 1);
 });

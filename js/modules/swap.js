@@ -72,7 +72,8 @@ export function trackRemovedCard(prism, row, before) {
       const isOldCount = row.deckQuantity != null && countsDeckCopies(old) && (old.newQuantity || 0) > row.previousQuantity;
       row.previousQuantity = isOldCount
         ? row.previousQuantity + openBefore + (old.clearedQuantity || 0)
-        : Math.max(row.previousQuantity || 1, old.previousQuantity || 0);
+        // Copies cleared come on top of the ones painted now, or an old Clear hides a new mark.
+        : Math.max((row.previousQuantity || 1) + (old.clearedQuantity || 0), old.previousQuantity || 0);
       if (row.deckQuantity != null || old.deckQuantity != null) row.deckQuantity = Math.max(rowDeckCopies(row), rowDeckCopies(old));
       // Copies already cleared or reused stay so (#376, #647): these only go up.
       if (old.clearedQuantity) row.clearedQuantity = old.clearedQuantity;
