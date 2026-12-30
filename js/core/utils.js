@@ -290,7 +290,7 @@ export function cleanRemovedCard(row) {
   const clean = { ...row };
   if ('stripePosition' in row) clean.stripePosition = validSlot(row.stripePosition) ?? null;
   if ('deckColor' in row) clean.deckColor = clampHex(row.deckColor);
-  for (const key of ['previousQuantity', 'newQuantity', 'clearedQuantity']) {
+  for (const key of ['previousQuantity', 'newQuantity', 'clearedQuantity', 'deckQuantity']) {
     if (key in row) clean[key] = Number.isInteger(row[key]) ? Math.min(Math.max(row[key], 0), MAX_COPIES) : undefined;
   }
   if (row.splitGroup) {

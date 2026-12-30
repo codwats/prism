@@ -5,7 +5,7 @@
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
 import { cleanBaseList, fullCards, likelyBase, moveToBase, ownCards, runsWholeBase } from './base-list.js';
-import { copiesOf, removalKey, removalOpenCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
+import { copiesOf, removalKey, removalOpenCopies, rowDeckCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
 import { renamedAs, shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
@@ -1861,9 +1861,11 @@ export function mergeRemovedCards(localArr, cloudArr) {
         continue;
       }
       const newer = new Date(entry.removedAt) > new Date(existing.removedAt) ? entry : existing;
+      const older = newer === entry ? existing : entry;
       // A stillInDeck row (#423) newer than a plain one folded that row's open
       // copies in when it replaced it: the plain row's fields are not its own.
-      if (newer.stillInDeck && !(newer === entry ? existing : entry).stillInDeck) {
+      // So did a variant's row that took over one from before #647, which counted other copies.
+      if ((newer.stillInDeck && !older.stillInDeck) || (newer.deckQuantity != null && older.deckQuantity == null)) {
         map.set(key, newer);
         continue;
       }
@@ -1876,6 +1878,7 @@ export function mergeRemovedCards(localArr, cloudArr) {
       map.set(key, {
         ...newer,
         ...(maxPrev > 0 && { previousQuantity: maxPrev }),
+        ...((entry.deckQuantity != null || existing.deckQuantity != null) && { deckQuantity: Math.max(rowDeckCopies(entry), rowDeckCopies(existing)) }),
         ...(maxCleared > 0 && { clearedQuantity: maxCleared }),
         ...(maxSwapped > 0 && { sleeveSwappedQuantity: maxSwapped }),
       });

@@ -871,12 +871,13 @@ for (const wColor of [RED, GREEN]) {
 	});
 
 	// V drops from `from` copies of Opt to `to` while W keeps its one, with the move.
-	for (const [from, to] of [[2, 0], [3, 2]]) {
-		test(`${from} Opt to ${to} in a moving save lists 2 old dots on one row, W ${wColor} (#626)`, async () => {
+	// The copy W shares never had V's dot (#647), so V 2, W 1 is one dot painted.
+	for (const [from, to, dots] of [[2, 0, 1], [3, 2, 1], [3, 0, 2], [4, 2, 2]]) {
+		test(`${from} Opt to ${to} in a moving save lists ${dots} old dots on one row, W ${wColor} (#626)`, async () => {
 			reset();
 			useDotPair(from, 1, wColor);
 			await editAndMove('V', to ? `1 Sol Ring\n${to} Opt` : '1 Sol Ring', 5);
-			assert.deepEqual(toClear().filter((row) => row.includes(RED)), [`Opt 1 ${RED} x2`]);
+			assert.deepEqual(toClear().filter((row) => row.includes(RED)), [`Opt 1 ${RED} x${dots}`]);
 		});
 	}
 }

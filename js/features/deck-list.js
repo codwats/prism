@@ -27,7 +27,6 @@ import {
   applyCommanderFallback,
 } from "../modules/processor.js";
 import {
-  childMarkCopies,
   trackRemovedCard,
   markTallies,
   unmarkCardsWithNewStripes as unmarkCardsWithNewStripesIn,
@@ -543,35 +542,26 @@ function saveLists(lists, { now, kind, plansBefore, slotMove }) {
 
   if (!state.currentPrism.removedCards) state.currentPrism.removedCards = [];
 
-  let removedCount = 0;
+  const rowsBefore = new Set(state.currentPrism.removedCards.map(removalKey));
   for (const { deck, cards } of lists) {
     for (const removedCard of calculateRemovedCards(deck.cards, cards)) {
-      // Copies cut from every variant at once: only those with a deck's own mark (copies
-      // it alone runs more of, or in a Separate sleeve) leave it behind.
-      const previousQuantity = lists.length > 1
-        ? Math.min(removedCard.previousQuantity, childMarkCopies(beforeCards.find((c) => c.normalizedName === removedCard.normalizedName), deck.id))
-        : removedCard.previousQuantity;
-      if (removedCard.newQuantity >= previousQuantity) continue;
-      const mark = removalMark(state.currentPrism, beforeCards, deck, removedCard.name, previousQuantity, removedCard.newQuantity);
+      const mark = removalMark(state.currentPrism, beforeCards, deck, removedCard.name, removedCard.previousQuantity, removedCard.newQuantity);
       if (!mark) continue;
-      const isNew = trackRemovedCard(state.currentPrism, {
+      trackRemovedCard(state.currentPrism, {
         cardName: removedCard.name,
         deckId: deck.id,
         ...mark,
         removedAt: now,
-        previousQuantity,
         isCommander: removedCard.isCommander,
-        newQuantity: removedCard.newQuantity,
       }, beforeCards);
-      if (isNew) removedCount++;
     }
   }
 
   // The deck moves in this save: a card coming back needs its mark at the new
   // slot, so its rows at the old one must not count as painted again below. Nor
   // must another dot variant's row for a card leaving this one: its dot moves too (#617).
-  // Nor this variant's own for a card leaving it for good (#626); a partial cut
-  // stays in, or trackStaleMarks writes a second row for the same mark.
+  // Nor this variant's own for a card leaving it for good (#626); after a partial
+  // cut it stays in, or trackStaleMarks writes a second row for the same mark.
   const oldSlotRows = new Set();
   if (slotMove) {
     const [{ deck, cards }] = lists;
@@ -609,6 +599,8 @@ function saveLists(lists, { now, kind, plansBefore, slotMove }) {
   state.currentPrism.updatedAt = now;
   // Moved last: the Marks to Clear rows above must name the slot that is painted now
   state.currentPrism.removedCards.push(...oldSlotRows);
+  const removedCount = state.currentPrism.removedCards.filter((rc) => !rc.stillInDeck
+    && lists.some(({ deck }) => deck.id === rc.deckId) && !rowsBefore.has(removalKey(rc))).length;
   const slotMessage = slotMove ? ` ${applySlotMove(slotMove)}.` : "";
   const autoClearedCount = countAutoCleared(state.currentPrism);
   const changedPlans = fitLandPlans(state.currentPrism, plansBefore);

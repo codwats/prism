@@ -12,7 +12,7 @@
 
 import { processCards, getColorName } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
-import { removalOpenCopies, markId, parentStripeId } from "./swap.js";
+import { removalOpenCopies, rowDeckCopies, markId, parentStripeId } from "./swap.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
 
 export const MAX_MARKS_TO_CLEAR = 2;
@@ -82,7 +82,7 @@ function oneCardPrism(prism, normalizedName, allRows = []) {
       d.color = row.deckColor;
       d.stripePosition = row.stripePosition;
     }
-    const quantity = (row.newQuantity || 0) + removalOpenCopies(row);
+    const quantity = rowDeckCopies(row) - (row.clearedQuantity || 0);
     const c = d.cards[0];
     if (c) c.quantity = Math.max(c.quantity || 1, quantity);
     else d.cards.push({ name: row.cardName, quantity, isCommander: !!row.isCommander, isBasicLand: false });
@@ -349,6 +349,15 @@ export function completeReuse(prism, matchId, { now = new Date().toISOString() }
       if (normalizeCardName(row.cardName) !== name) continue;
       // A parent-stripe row (#509) goes with the sleeve that carries its mark.
       if (row.parentStripe ? !marks.some((m) => m.id === parentStripeId(row)) : !deckIds.includes(row.deckId)) continue;
+      // So does a variant's (#647): a sleeve without its mark is gone, but the mark is still to
+      // clear. On Side B, unless the deck was Unsplit since: that one is rebuilt standing alone.
+      const deck = next.decks.find((d) => d.id === row.deckId);
+      const isRowMark = (m) => (m.side === 'b' || (deck && !deck.splitGroupId))
+        && m.position === row.stripePosition && m.color.toUpperCase() === row.deckColor?.toUpperCase();
+      if (row.splitGroup && !marks.some(isRowMark)) {
+        if (removalOpenCopies(row)) row.sleeveSwappedQuantity = (row.sleeveSwappedQuantity || 0) + copies;
+        continue;
+      }
       row.clearedQuantity = (row.clearedQuantity || 0) + Math.min(copies, removalOpenCopies(row));
     }
   }

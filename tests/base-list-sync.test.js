@@ -8,7 +8,7 @@ const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
 const P = await import('../js/modules/processor.js');
 const { calculateRemovedCards } = P;
-const { applySwap, removalMark, removalOpenCopies, trackRemovedCard, unsplitWithRemovals } = await import('../js/modules/swap.js');
+const { applySwap, removalMark, removalOpenCopies, trackRemovedCard, trackStaleMarks, unsplitWithRemovals } = await import('../js/modules/swap.js');
 const { fullCards, makeBaseList, ownCards, stopBaseList, useBaseList } = await import('../js/modules/base-list.js');
 
 const { renameCards } = await import('../js/modules/card-names.js');
@@ -31,7 +31,7 @@ const own = (n, p = prism()) => list(ownCards(deckOf(n, p).cards, group(p).baseL
 const trackCuts = (p, before, d, oldCards, now) => {
 	for (const cut of calculateRemovedCards(oldCards, d.cards)) {
 		const mark = removalMark(p, before, d, cut.name, cut.previousQuantity, cut.newQuantity);
-		if (mark) trackRemovedCard(p, { cardName: cut.name, deckId: d.id, ...mark, removedAt: now, previousQuantity: cut.previousQuantity, newQuantity: cut.newQuantity, isCommander: false }, before);
+		if (mark) trackRemovedCard(p, { cardName: cut.name, deckId: d.id, ...mark, removedAt: now, isCommander: false }, before);
 	}
 };
 
@@ -44,6 +44,7 @@ function editCartridge(n, cards, p = prism()) {
 	d.cards = group(p).baseList ? fullCards(group(p).baseList.cards, cards, old) : cards;
 	d.updatedAt = p.updatedAt = now;
 	trackCuts(p, before, d, old, now);
+	trackStaleMarks(p, before, now);
 	S.savePrism(p);
 	return p;
 }
@@ -63,6 +64,7 @@ function editBase(cards, p = prism()) {
 		d.updatedAt = now;
 	}
 	for (const d of inGroup) trackCuts(p, before, d, olds.get(d), now);
+	trackStaleMarks(p, before, now);
 	S.savePrism(p);
 	return p;
 }
@@ -356,8 +358,9 @@ eachOrder('copies of one card cut from the Base list on A and from the cartridge
 	], first);
 	const d = deckOf(1, p);
 	assert.equal(d.cards.find((c) => c.name === 'Forest').quantity, 10);
-	const row = p.removedCards.find((r) => r.cardName === 'Forest' && r.deckId === d.id);
-	assert.equal(removalOpenCopies(row), 5);
+	// 15 copies to 10: the group's stripe was on them all, the cartridge's own on its 3 extra (#647).
+	const open = (id) => removalOpenCopies(p.removedCards.find((r) => r.cardName === 'Forest' && r.deckId === id));
+	assert.deepEqual([open(group(p).id), open(d.id)], [5, 3]);
 });
 
 for (const renamer of ['A', 'B']) {

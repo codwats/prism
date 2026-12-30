@@ -67,7 +67,13 @@ export function trackRemovedCard(prism, row, before) {
       // generation on, which mergeRemovedCards takes whole over the closed one.
       row.generation = (old.generation || 0) + 1;
     } else {
-      row.previousQuantity = Math.max(row.previousQuantity || 1, old.previousQuantity || 0);
+      // A variant's row from before #647 counted the deck's copies, more than the
+      // marks there were to keep: only its open copies add up with this one's.
+      const otherCount = row.deckQuantity != null && (old.newQuantity || 0) > row.previousQuantity;
+      row.previousQuantity = otherCount
+        ? row.previousQuantity + openBefore + (old.clearedQuantity || 0)
+        : Math.max(row.previousQuantity || 1, old.previousQuantity || 0);
+      if (row.deckQuantity != null || old.deckQuantity != null) row.deckQuantity = Math.max(rowDeckCopies(row), rowDeckCopies(old));
       // Copies already cleared stay cleared (#376): both fields only go up.
       if (old.clearedQuantity) row.clearedQuantity = old.clearedQuantity;
       if (old.sleeveSwappedQuantity) row.sleeveSwappedQuantity = old.sleeveSwappedQuantity;
@@ -96,6 +102,11 @@ export function trackRemovedCard(prism, row, before) {
 export function removalOpenCopies(row) {
   return Math.max(0, (row.previousQuantity ?? 1) - (row.newQuantity ?? 0) - (row.clearedQuantity || 0));
 }
+
+// Copies the deck ran when a row's first copy left, for Sleeve reuse. A split
+// variant's row counts only the copies with its child mark (#647), so it keeps
+// the deck's own count beside them.
+export const rowDeckCopies = (row) => row.deckQuantity ?? row.previousQuantity ?? 1;
 
 // The removedCards rows with open copies. Marks to Clear lists fewer: listedRemovals.
 export const openRemovals = (prism) => (prism?.removedCards || []).filter((rc) => removalOpenCopies(rc) > 0);
@@ -208,27 +219,23 @@ export function childMarkCopies(card, deckId) {
     .reduce((n, b) => n + b.copyCount, 0);
 }
 
-// With `mark`, only a row recording that slot and color: a deck can hold a
-// row per mark (#510).
-const removalRowFor = (prism, cardName, deckId, mark) =>
-  (prism.removedCards || []).find((rc) => sameName(rc.cardName, cardName) && rc.deckId === deckId
-    && (!mark || (rc.stripePosition === mark.position && rc.deckColor === mark.color)));
-
 /**
- * The mark a removedCards row for `cardName` leaving `deck` points at, as
- * { deckName, deckColor, stripePosition }, or null when there is no row to
- * write (#423). A split variant's row stands for its child mark only: a card
- * every variant shared had none painted, so it gets no row. The group's
- * parent stripe has its own row (trackStaleMarks, #509). An open
- * stillInDeck row already lists the variant's stale copies while the variant
- * keeps some. `before` is processCards of the PRISM before the change.
+ * The mark and copies of a removedCards row for `cardName` leaving `deck`, as
+ * { deckName, deckColor, stripePosition, previousQuantity, newQuantity }, or
+ * null when there is no row to write (#423). A split variant's row stands for
+ * its child mark only and counts the copies with it (#647): a card every
+ * variant shared had none painted, so it gets no row. How many of them a
+ * variant that keeps copies still needs depends on its whole group, so
+ * trackStaleMarks writes that row, and the group's parent stripe's (#509).
+ * `before` is processCards of the PRISM before the change.
  */
 export function removalMark(prism, before, deck, cardName, previousQuantity, newQuantity) {
-  const own = { deckName: deck.name, deckColor: deck.color, stripePosition: getRemovalStripePosition(prism, deck) };
+  const own = { deckName: deck.name, deckColor: deck.color, stripePosition: getRemovalStripePosition(prism, deck), previousQuantity, newQuantity };
   if (!deck.splitGroupId) return own;
-  const flagged = (prism.removedCards || []).find((rc) => rc.stillInDeck && sameName(rc.cardName, cardName) && rc.deckId === deck.id);
-  if (flagged?.stillInDeck && removalOpenCopies(flagged) > 0) return newQuantity > 0 ? null : own;
-  return childMarkCopies(findCard(before, cardName), deck.id) > 0 ? own : null;
+  if (newQuantity > 0) return null;
+  const painted = childMarkCopies(findCard(before, cardName), deck.id);
+  const flagged = openRemovals(prism).some((rc) => rc.stillInDeck && sameName(rc.cardName, cardName) && rc.deckId === deck.id);
+  return painted > 0 || flagged ? { ...own, previousQuantity: painted, deckQuantity: previousQuantity } : null;
 }
 
 // A parentStripe row's mark (#509): the group's Side A stripe as painted.
@@ -288,17 +295,18 @@ function trackStaleParentStripes(prism, before, after, now) {
 }
 
 /**
- * Marks an edit leaves painted that the copies no longer need, other than a
- * deck's own mark on copies that left it (those rows come from the edit
- * path): a variant's child marks, a group's parent stripe, the Pool mark
- * (trackStalePoolMarks, #548) and the proxy mark (trackStaleProxyMarks, #549).
- * #423: a variant's child mark an edit no longer needs on copies the variant
- * keeps (another variant gained the card, so it is shared) stays painted.
- * Record it as a stillInDeck row: previousQuantity counts the copies painted
- * with it, newQuantity the copies that still need it, so the open copies are
- * the stale ones. An open plain row for the variant (copies that left) folds
- * in: the row then lists every copy with a stale mark. A stillInDeck row
- * closes once the mark is needed on every copy it was painted on.
+ * Marks an edit leaves painted that the copies no longer need, other than
+ * those of a deck the card left for good or a standalone deck's (those rows
+ * come from the edit path, removalMark): a variant's child marks, a group's
+ * parent stripe, the Pool mark (trackStalePoolMarks, #548) and the proxy mark
+ * (trackStaleProxyMarks, #549).
+ * A variant's row counts copies by child mark (#647): previousQuantity the
+ * copies painted with it, newQuantity the copies that still need it, so the
+ * open copies are the stale ones. It is a plain row when the variant lost
+ * copies, and a stillInDeck row (#423) when it keeps them all (another variant
+ * gained the card, so it is shared). Either takes over an open row for the
+ * same mark. A stillInDeck row closes once the mark is needed on every copy it
+ * was painted on; clearReturnedRemovals closes a plain one.
  * Also tracks the parent stripe (trackStaleParentStripes, #509).
  * Returns the stillInDeck rows whose mark is painted where the deck now is,
  * and the closed parent-stripe rows, for unmarkCardsWithNewStripes. `before`
@@ -313,17 +321,12 @@ export function trackStaleMarks(prism, before, now) {
       // A deck no longer split (Unsplit, #428) still has its old child marks painted.
       const deckCard = markingCards(deck.cards).find((c) => sameName(c.name, card.name)); // main + Sideboard (#29)
       if (!deckCard) continue;
+      const painted = childMarkCopies(card, deck.id);
       const needed = childMarkCopies(afterCard, deck.id);
-      // Only copies still in the deck: a copy that left has its own removal row.
-      const stale = Math.min(childMarkCopies(card, deck.id), deckCard.quantity || 1) - needed;
-      if (stale <= 0) continue;
+      if (needed >= painted) continue;
       // Slot and color as painted: an unsplit deck has moved to the group's Side A.
       const mark = card.batches.flatMap((b) => b.stripes).find((s) => isChildMark(s, deck.id));
-      // Only a row for this mark folds in: copies cut with another mark keep their row.
-      const existing = removalRowFor(prism, card.name, deck.id, mark);
-      // A closed row stays for trackRemovedCard to open a new generation on (#501).
-      const left = existing && !existing.stillInDeck ? removalOpenCopies(existing) : 0;
-      if (left) prism.removedCards = prism.removedCards.filter((rc) => rc !== existing);
+      const deckQuantity = card.batches.filter((b) => b.participantIds.includes(deck.id)).reduce((n, b) => n + b.copyCount, 0);
       trackRemovedCard(prism, {
         cardName: card.name,
         deckId: deck.id,
@@ -331,12 +334,12 @@ export function trackStaleMarks(prism, before, now) {
         deckColor: mark.color,
         stripePosition: mark.position,
         removedAt: now,
-        previousQuantity: needed + stale + left,
+        previousQuantity: painted,
         newQuantity: needed,
+        deckQuantity,
         isCommander: !!deckCard.isCommander,
-        stillInDeck: true,
+        ...(deckQuantity <= (deckCard.quantity || 1) && { stillInDeck: true }),
         markType: mark.markType, // Unsplit leaves no splitGroup to tell a dot by (#566)
-        ...(left && existing.generation && { generation: existing.generation }),
       }, before);
     }
   }
@@ -499,8 +502,6 @@ export function trackDeckRemoval(prism, deck, before, now) {
       deckId: deck.id,
       ...mark,
       removedAt: now,
-      previousQuantity: card.quantity || 1,
-      newQuantity: 0,
       isCommander: !!card.isCommander,
     }, before);
     if (isNew) removedCount++;
@@ -880,8 +881,6 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
         deckId: deck.id,
         ...mark,
         removedAt: now,
-        previousQuantity,
-        newQuantity,
         isCommander: false, // a commander throws in swappedCards
       }, before);
     }
@@ -914,6 +913,7 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
     for (const row of openRemovals(next).filter((rc) => sameName(rc.cardName, incoming))) {
       const gained = neededAfter(row) - neededBefore(row);
       if (gained <= 0) continue;
+      if (row.deckQuantity != null) row.deckQuantity += gained;
       row.previousQuantity = (row.previousQuantity ?? 1) + gained;
       row.newQuantity = (row.newQuantity ?? 0) + gained;
       row.removedAt = stampPast(now, row.removedAt);

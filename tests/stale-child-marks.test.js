@@ -34,7 +34,7 @@ globalThis.fetch = async () => new Response('{}', { status: 500 });
 const { createPrism, createDeck, createSplitGroup, processCards } = await import('../js/modules/processor.js');
 const { isCardDone } = await import('../js/core/utils.js');
 const { applySwap, openRemovals, removalOpenCopies, listedRemovals } = await import('../js/modules/swap.js');
-const { planSleeveReuse } = await import('../js/modules/sleeve-reuse.js');
+const { planSleeveReuse, completeReuse } = await import('../js/modules/sleeve-reuse.js');
 const { mergeRemovedCards } = await import('../js/modules/storage.js');
 const { state } = await import('../js/core/state.js');
 const { handleEditClick, handleEditConfirm, handleDeleteConfirm, handleUnsplit } = await import('../js/features/deck-list.js');
@@ -245,4 +245,122 @@ test('a stale child mark folds in only the row for that mark; a cut copy painted
 	const shared = swap(cut, 'Opt', 'Sol Ring', ['G2']); // G1's child mark goes stale at the new color
 	assert.deepEqual(solRows(shared).filter((r) => r.deckId === 'G1').map((r) => [r.deckColor, !!r.stillInDeck, removalOpenCopies(r)]).sort(),
 		[['#000001', false, 1], ['#0000AA', true, 1]]);
+});
+
+// #647: a variant's row counts the copies its child mark is on, not the deck's.
+// Forest: G1 runs 14, G2 runs 12, so 12 carry only the parent stripe and 2 also G1's mark.
+const forests = (splitStyle, g1 = 14, g2 = 12) => group([[card('Forest', g1), card('Opt')], [card('Forest', g2), card('Opt')]], splitStyle);
+const forestRow = (prism, deckId = 'G1') => openRemovals(prism).filter((r) => r.cardName === 'Forest' && r.deckId === deckId)
+	.map((r) => [r.previousQuantity, r.newQuantity, !!r.stillInDeck]);
+const forestListed = (prism, deckId = 'G1') => [...listedRemovals(prism)]
+	.filter(([r]) => r.cardName === 'Forest' && r.deckId === deckId).reduce((n, [, copies]) => n + copies, 0);
+const cutBySwap = (prism, copies, deckIds = ['G1']) => applySwap(prism, { outgoing: 'Forest', incoming: 'Island', deckIds, copies }).prism;
+const backBySwap = (prism, copies, deckIds = ['G1']) => applySwap(prism, { outgoing: 'Island', incoming: 'Forest', deckIds, copies }).prism;
+
+for (const style of ['stripes', 'dots']) {
+	test(`#647 ${style}, Swap: 14 -> 13 lists one child mark, and 13 -> 14 none`, () => {
+		const cut = cutBySwap(forests(style), 1);
+		assert.deepEqual(forestRow(cut), [[2, 1, false]]);
+		assert.deepEqual([forestListed(cut), forestListed(cut, 'G')], [1, 1]);
+		const back = backBySwap(cut, 1);
+		assert.deepEqual([forestListed(back), forestListed(back, 'G')], [0, 0]);
+	});
+
+	test(`#647 ${style}, Swap: a cut of shared and variant-only copies lists only the variant-only ones`, () => {
+		const cut = cutBySwap(forests(style), 3); // G1 11, G2 12
+		assert.deepEqual(forestRow(cut), [[2, 0, false]]);
+		assert.deepEqual([forestListed(cut), forestListed(cut, 'G')], [2, 2]);
+		assert.equal(forestListed(backBySwap(cut, 3)), 0);
+	});
+
+	test(`#647 ${style}, Swap: every copy leaving lists the two that had the mark`, () => {
+		assert.deepEqual(forestRow(cutBySwap(forests(style), 14)), [[2, 0, false]]);
+	});
+
+	test(`#647 ${style}, Swap: a shared copy leaving both variants lists no child mark`, () => {
+		const cut = cutBySwap(forests(style), 1, ['G1', 'G2']); // 13 and 11: both G1-only copies still need the mark
+		assert.deepEqual([forestListed(cut), forestListed(cut, 'G2'), forestListed(cut, 'G')], [0, 0, 1]);
+	});
+
+	test(`#647 ${style}, deck edit: 14 -> 13 -> 14, and 14 -> 11`, async () => {
+		const one = await editDeck(forests(style), 'G1', 'Deck\n13 Forest\n1 Opt');
+		assert.deepEqual(forestRow(one), [[2, 1, false]]);
+		assert.equal(forestListed(one), 1);
+		assert.equal(forestListed(await editDeck(one, 'G1', 'Deck\n14 Forest\n1 Opt')), 0);
+		assert.deepEqual(forestRow(await editDeck(forests(style), 'G1', 'Deck\n11 Forest\n1 Opt')), [[2, 0, false]]);
+	});
+}
+
+test('#647: cuts one after another add up to the copies painted, and no more', () => {
+	assert.deepEqual(forestRow(cutBySwap(cutBySwap(forests(), 1), 1)), [[2, 0, false]]);
+	assert.deepEqual(forestRow(cutBySwap(cutBySwap(forests(), 1), 13)), [[2, 0, false]]);
+});
+
+test('#647: a stale copy another variant puts back to use is not counted twice when that ends', () => {
+	const cut = cutBySwap(forests(), 1); // G1 13, G2 12: one stale
+	const used = cutBySwap(cut, 1, ['G2']); // G2 11: G1's mark is needed on 2 again
+	assert.equal(forestListed(used), 0);
+	const again = backBySwap(used, 1, ['G2']);
+	assert.deepEqual(forestRow(again), [[2, 1, true]]);
+	assert.equal(forestListed(again), 1);
+});
+
+test('#647: deleting a variant, or Unsplit dropping it, lists only the copies with its mark', () => {
+	state.currentPrism = forests('stripes', 12, 14);
+	state.deckToDelete = 'G2';
+	handleDeleteConfirm();
+	assert.deepEqual(forestRow(state.currentPrism, 'G2'), [[2, 0, false]]);
+	state.currentPrism = forests('stripes', 12, 14);
+	handleUnsplit('G');
+	assert.deepEqual(forestRow(state.currentPrism, 'G2'), [[2, 0, false]]);
+});
+
+test('#647: the save message still counts the cards a variant lost copies of', async () => {
+	const toasts = [];
+	const { querySelector } = document;
+	document.querySelector = (s) => (s === '#toast-container' ? { create: (m) => toasts.push(m) } : null);
+	await editDeck(forests(), 'G1', 'Deck\n13 Forest\n1 Opt');
+	document.querySelector = querySelector;
+	assert.match(toasts.at(-1), / 1 card marked for removal\./);
+});
+
+test('#647: Sleeve reuse frees the copies a variant lost, not only those with its mark', () => {
+	const prism = forests();
+	prism.markedCards = processCards(prism).flatMap((c) => c.batches.map((b) => b.key));
+	const freed = planSleeveReuse(cutBySwap(prism, 3)).freedSleeves.filter((s) => s.cardName === 'Forest');
+	// 14 sleeves held the card and 12 do now: the two with G1's mark come free.
+	assert.deepEqual(freed.map((s) => [s.copies, s.marks.map((m) => m.position)]), [[2, [1, 48]]]);
+});
+
+test('#647: a row saved before the fix keeps its open copies, and adds no more than a later cut leaves', () => {
+	const prism = forests();
+	// Saved when rows counted the deck's copies: one copy open.
+	prism.removedCards = [{ cardName: 'Forest', deckId: 'G1', deckName: 'G1', deckColor: '#000001', stripePosition: 48,
+		removedAt: '2026-01-01T00:00:00Z', previousQuantity: 15, newQuantity: 14, isCommander: false }];
+	assert.equal(forestListed(cutBySwap(prism, 1)), 2);
+	assert.equal(forestListed(cutBySwap(prism, 14)), 3);
+});
+
+test('#647: a row saved before the fix, still held by another device, does not inflate the row that took it over', () => {
+	const old = { cardName: 'Forest', deckId: 'G1', deckName: 'G1', deckColor: '#000001', stripePosition: 48,
+		removedAt: '2026-01-01T00:00:00Z', previousQuantity: 15, newQuantity: 14, isCommander: false };
+	const cut = cutBySwap({ ...forests(), removedCards: [{ ...old }] }, 1);
+	for (const [a, b] of [[cut.removedCards, [old]], [[old], cut.removedCards]]) {
+		assert.equal(forestListed({ ...cut, removedCards: mergeRemovedCards(a, b) }), 2);
+	}
+});
+
+test('#647: reusing a sleeve without a variant\'s child mark leaves that mark listed', () => {
+	// One Forest is shared and carries only the group's stripe; G2 has 5 more with its own.
+	const prism = group([[card('Forest', 1)], [card('Forest', 6)]]);
+	prism.markedCards = processCards(prism).flatMap((c) => c.batches.map((b) => b.key));
+	const all = applySwap(prism, { outgoing: 'Forest', incoming: 'Island', deckIds: ['G2'], copies: 6 }).prism;
+	const next = swap(all, 'Forest', 'Plains', ['G1']);
+	const freed = (p) => planSleeveReuse(p).freedSleeves.filter((s) => s.cardName === 'Forest').reduce((n, s) => n + s.copies, 0);
+	assert.deepEqual([forestListed(next, 'G2'), forestListed(next, 'G'), freed(next)], [5, 6, 6]);
+
+	const match = planSleeveReuse(next).matches.find((m) => m.incomingBatch.cardName === 'Plains');
+	assert.deepEqual(match.freedSleeves.map((s) => [s.copies, s.marks.map((m) => m.position)]), [[1, [1]]]);
+	const reused = completeReuse(next, match.id).prism;
+	assert.deepEqual([forestListed(reused, 'G2'), forestListed(reused, 'G'), freed(reused)], [5, 5, 5]); // and not offered twice
 });
