@@ -7,7 +7,6 @@
  */
 import { normalizeCardName } from './parser.js';
 import { closeRemoval, markTallies, openRemovals, removalKey } from './swap.js';
-import { renameCards } from './card-names.js';
 import { getPrism } from './storage.js';
 
 const KEY = 'prism_recent_list_edits';
@@ -62,12 +61,9 @@ function otherMarks(prism, deckId) {
  * Call before a decklist save reads the old list: takes the deck's untouched
  * cards back to how they stood before the edits that changed them (list rows,
  * ticks, Marks to Clear rows). A card whose marks would now differ from then
- * (another deck gained it, a deck moved) stays as it is. Then the cards held
- * under one half get their `fullNames` (#598), after, since an edit remembers
- * the names it found. Changes `prism`.
- * Returns what finishListEdit needs.
+ * (another deck gained it, a deck moved) stays as it is. Changes `prism`.
  */
-export function startListEdit(prism, deck, fullNames = new Map()) {
+export function startListEdit(prism, deck) {
   const edit = load().find((e) => e.prismId === prism.id && e.deckId === deck.id);
   // Storage, not the page's copy: it has what other tabs and devices changed.
   const stored = edit && getPrism(prism.id);
@@ -102,7 +98,10 @@ export function startListEdit(prism, deck, fullNames = new Map()) {
       }
     }
   }
-  renameCards(prism, fullNames);
+}
+
+/** The list as an edit finds it: what finishListEdit needs, taken after startListEdit. */
+export function listBeforeEdit(prism, deck) {
   return {
     cards: deck.cards,
     markedCards: prism.markedCards || [],
@@ -112,7 +111,7 @@ export function startListEdit(prism, deck, fullNames = new Map()) {
   };
 }
 
-/** Call after the save: remembers how each card the edit changed stood in `before` (startListEdit). */
+/** Call after the save: remembers how each card the edit changed stood in `before` (listBeforeEdit). */
 export function finishListEdit(prism, deck, before) {
   const stored = getPrism(prism.id);
   if (!stored) return;
