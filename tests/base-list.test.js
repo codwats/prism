@@ -176,7 +176,7 @@ test('Add another variant gives an empty cartridge, in the same Separate sleeve 
 	assert.deepEqual(state.currentPrism.markedCards, ['Ruka']);
 });
 
-test('Stop using a base list leaves ordinary full variants, without their links', () => {
+test('Stop using a Base list leaves ordinary full variants, without their links', () => {
 	const id = cartridges();
 	addOwn(decks()[0], card('Shock'));
 	decks()[0].sourceUrl = 'https://moxfield.com/decks/partial';
@@ -274,12 +274,12 @@ test('the Decks tab shows the Base list first, then both counts on each cartridg
 	assert.ok(at('Base list</h4>') < at('77 cards</wa-tag>'));
 	assert.ok(at('77 cards</wa-tag>') < at('100 cards, 23 in cartridge'));
 	at('77 cards, 0 in cartridge');
-	at('Stop using a base list');
-	assert.ok(!html.includes('Use a base list'));
+	at('Stop using a Base list');
+	assert.ok(!html.includes('Use a Base list'));
 	D.handleStopBaseList(id);
 	D.renderDecksList();
-	assert.match(state.elements.decksList.innerHTML, /Use a base list/);
-	assert.doesNotMatch(state.elements.decksList.innerHTML, /Base list|in cartridge/);
+	assert.match(state.elements.decksList.innerHTML, /Use a Base list/);
+	assert.doesNotMatch(state.elements.decksList.innerHTML, /Base list<\/h4>|in cartridge/);
 	group().splitStyle = 'dots';
 	D.renderDecksList();
 	assert.doesNotMatch(state.elements.decksList.innerHTML, /base list/i);

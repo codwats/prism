@@ -1171,6 +1171,10 @@ export function splitIntoCartridges(prism, deckId, count) {
 	return useBaseList(next, splitGroupId, prism.decks.find((d) => d.id === deckId).sourceUrl);
 }
 
+/** Whether a split group takes no more variants: 2 with dots, 8 with a Base list (#644). */
+export const isGroupFull = (group) =>
+	group.childDeckIds.length >= (group.splitStyle === 'dots' ? 2 : group.baseList ? 8 : Infinity);
+
 /**
  * Add a new split to an existing split group. In a group with a Base list it
  * is a Cartridge that adds nothing yet; else a copy of the first variant.
@@ -1182,8 +1186,10 @@ export function addSplitToGroup(prism, groupId) {
 	const group = (prism.splitGroups || []).find((g) => g.id === groupId);
 	if (!group) return prism;
 
-	if ((group.splitStyle || 'stripes') === 'dots' && group.childDeckIds.length >= 2) {
-		throw new Error('Dot groups support a maximum of 2 variants (one dot hole per card).');
+	if (isGroupFull(group)) {
+		throw new Error(group.splitStyle === 'dots'
+			? 'Dot groups support a maximum of 2 variants (one dot hole per card).'
+			: 'A Base list supports a maximum of 8 cartridges.');
 	}
 
 	// Find an existing child to copy from (use the first one)

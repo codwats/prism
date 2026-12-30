@@ -225,6 +225,44 @@ test('the form shows only the part it edits', async () => {
 	assert.deepEqual([els.deckName.required, els.deckCommander.required, els.deckList.required], [true, true, true]);
 });
 
+test('Add another variant stops at 8 cartridges; a group with no Base list goes on', async () => {
+	await start(null, null);
+	const addItem = () => { D.renderDecksList(); return state.elements.decksList.innerHTML.includes('btn-add-split'); };
+	for (let i = 2; i < 8; i++) {
+		assert.ok(addItem());
+		D.handleAddSplit(group().id);
+	}
+	assert.ok(!addItem());
+	D.handleAddSplit(group().id);
+	assert.equal(state.currentPrism.decks.length, 8);
+	assert.match(toasts.at(-1), /maximum of 8 cartridges/);
+	D.handleStopBaseList(group().id);
+	assert.ok(addItem());
+	D.handleAddSplit(group().id);
+	assert.equal(state.currentPrism.decks.length, 9);
+});
+
+test('Add another variant says how many cards it un-ticked, for cartridges and ordinary variants', async () => {
+	await start('1 Shock', null);
+	D.handleAddSplit(group().id);
+	assert.match(toasts.at(-1), /^Added variant 3 to "Ruka"\.$/, 'an empty cartridge changes no mark');
+	// Now two of three run Ponder; with a fourth added after every other one runs it, it needs their marks.
+	for (const i of [0, 1, 2]) await editCartridge(i, '1 Ponder\n1 Duress');
+	tickAll();
+	D.handleAddSplit(group().id);
+	assert.match(toasts.at(-1), /to "Ruka"\. 2 cards unchecked \(new marks needed\)\.$/);
+	assert.ok(!done().includes('Ponder'));
+
+	await start('1 Shock\n2 Forest', null);
+	D.handleStopBaseList(group().id);
+	tickAll();
+	const was = done();
+	D.handleAddSplit(group().id);
+	const lost = was.filter((name) => !done().includes(name));
+	assert.deepEqual(lost, ['Forest', 'Shock']);
+	assert.match(toasts.at(-1), /2 cards unchecked/);
+});
+
 // A Moxfield answer: boards of [name, quantity].
 function moxfield(publicId, boards) {
 	const board = (rows = []) => ({ cards: Object.fromEntries(rows.map(([name, quantity], i) => [i, { quantity, card: { name } }])) });

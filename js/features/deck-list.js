@@ -20,6 +20,7 @@ import {
   formatSlotLabel,
   createPrism,
   isDotVariant,
+  isGroupFull,
   isNameTaken,
   nameTakenMessage,
   updateSplitGroupInPrism,
@@ -513,6 +514,12 @@ function closeSavedForm(session) {
   if (session === currentFormSession()) closeDeckDialog();
 }
 
+// For a save's message, from unmarkCardsWithNewStripes' keys: one card can lose several.
+function uncheckedNote(unmarkedKeys) {
+  const count = new Set(unmarkedKeys.map((key) => key.split("|")[0])).size;
+  return count ? ` ${count} card${count > 1 ? "s" : ""} unchecked (new marks needed).` : "";
+}
+
 // #644: a pasted full deck puts most of the Base list in both, so not every name
 function bothListsNote(names) {
   const unique = [...new Set(names)];
@@ -598,7 +605,6 @@ function saveLists(lists, { now, kind, plansBefore, slotMove }) {
   const stillPainted = lists.flatMap(({ deck }) => clearReturnedRemovals(state.currentPrism, deck, now));
   const stalePainted = trackStaleMarks(state.currentPrism, beforeCards, now);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
-  const unmarkedCount = new Set(unmarkedKeys.map((key) => key.split("|")[0])).size; // cards: one can lose several keys
 
   state.currentPrism.updatedAt = now;
   // Moved last: the Marks to Clear rows above must name the slot that is painted now
@@ -608,9 +614,7 @@ function saveLists(lists, { now, kind, plansBefore, slotMove }) {
   const changedPlans = fitLandPlans(state.currentPrism, plansBefore);
   savePrism(state.currentPrism, kind);
 
-  let note = "";
-  if (unmarkedCount > 0)
-    note += ` ${unmarkedCount} card${unmarkedCount > 1 ? "s" : ""} unchecked (new marks needed).`;
+  let note = uncheckedNote(unmarkedKeys);
   if (autoClearedCount > 0)
     note += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
   return { removedCount, note: note + slotMessage + planChangeNote(changedPlans) };
@@ -721,14 +725,14 @@ export function handleAddSplit(groupId) {
   }
   state.currentPrism = updatedPrism;
   // A card every other variant runs and this one lacks now needs their child marks.
-  unmarkCardsWithNewStripes(beforeTallies);
+  const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies);
   savePrism(state.currentPrism);
   renderAll();
 
   const group = state.currentPrism.splitGroups.find((g) => g.id === groupId);
   if (group)
     showSuccess(
-      `Added variant ${group.childDeckIds.length} to "${group.name}".`,
+      `Added variant ${group.childDeckIds.length} to "${group.name}".${uncheckedNote(unmarkedKeys)}`,
     );
 }
 
@@ -1140,10 +1144,10 @@ export function renderDecksList() {
               ${iconButton("btn-move-group", "data-group-id", group.id, "Move group to a different slot", `Move ${escapeHtml(group.name)} to a different slot`, "up-down-left-right")}
               <wa-dropdown class="deck-actions-kebab" placement="bottom-end">
                 ${kebabTrigger(escapeHtml(group.name))}
-                ${(group.splitStyle || 'stripes') === 'dots' && group.childDeckIds.length >= 2 ? "" : kebabItem(group.id, "data-group-id", "btn-add-split", "plus", "Add another variant")}
+                ${isGroupFull(group) ? "" : kebabItem(group.id, "data-group-id", "btn-add-split", "plus", "Add another variant")}
                 ${(group.splitStyle || 'stripes') === 'dots' ? "" : group.baseList
-                  ? kebabItem(group.id, "data-group-id", "btn-stop-base-list", "link-slash", "Stop using a base list")
-                  : kebabItem(group.id, "data-group-id", "btn-use-base-list", "layer-group", "Use a base list")}
+                  ? kebabItem(group.id, "data-group-id", "btn-stop-base-list", "link-slash", "Stop using a Base list")
+                  : kebabItem(group.id, "data-group-id", "btn-use-base-list", "layer-group", "Use a Base list")}
                 ${kebabItem(group.id, "data-group-id", "btn-unsplit", "code-merge", "Merge back into one deck")}
               </wa-dropdown>`,
           })}
