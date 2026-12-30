@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 
 const T = '2026-10-01T00:00:00.000Z';
 const EDITED = '2026-10-02T00:00:00.000Z';
-const deckUpserts = [];
+const deckWrites = [];
 
 const cloudRow = {
 	id: 'p1', name: 'P', created_at: T, updated_at: T, split_groups: [], marked_cards: [], removed_cards: [], planned_swaps: [],
@@ -37,11 +37,10 @@ function chain(result) {
 const fakeClient = {
 	from: (table) => {
 		if (table === 'prisms') return chain({ data: [cloudRow], error: null });
-		const c = chain({ data: [], error: null });
-		if (table === 'decks') c.upsert = (rows) => { deckUpserts.push(...rows); return chain({ data: [], error: null }); };
-		return c;
+		return chain({ data: [], error: null });
 	},
-	rpc: (name) => {
+	rpc: (name, args) => {
+		if (name === 'save_prism_decks') deckWrites.push(...args.p_decks);
 		if (name === 'is_entitled') return Promise.resolve({ data: true, error: null });
 		if (name === 'claim_backer_membership') {
 			const result = Promise.resolve({ data: false, error: null });
@@ -96,6 +95,6 @@ test('sourceUrl loads from the cloud deck row and saves back on upload', async (
 	const byId = Object.fromEntries(local.decks.map((d) => [d.id, d.sourceUrl]));
 	assert.deepEqual(byId, { d1: 'https://moxfield.com/decks/abc', d2: 'https://archidekt.com/decks/42' });
 
-	const uploaded = Object.fromEntries(deckUpserts.map((r) => [r.id, r.source_url]));
+	const uploaded = Object.fromEntries(deckWrites.map((r) => [r.id, r.source_url]));
 	assert.deepEqual(uploaded, { d1: 'https://moxfield.com/decks/abc', d2: 'https://archidekt.com/decks/42' });
 });

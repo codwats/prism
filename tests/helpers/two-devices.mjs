@@ -1,6 +1,6 @@
 // Two devices, one cloud (#416). Each device is its own localStorage; the cloud
 // is an in-memory stand-in for the Supabase tables storage.js reads and writes
-// (prisms, decks, deck_cards via replace_deck_cards and its #513 stamp, planned_swaps,
+// (prisms, decks and deck_cards via save_prism_decks (#597), planned_swaps,
 // token_choices, deck_history, surplus_cards), with the schema's cascades and ownership RLS (each account sees and writes only its
 // own PRISMs) and no updated_at triggers. Each device's clock is the
 // mocked Date, so a scenario sets the time each action happens at, skew included.
@@ -8,6 +8,7 @@
 // Import this before js/modules/*: it installs the globals the real module
 // graph reads at import. node:test runs each file in its own process.
 import { mock } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 
 const stores = { A: new Map(), B: new Map() };
 let active = stores.A;
@@ -19,7 +20,7 @@ globalThis.localStorage = {
 };
 
 // What an inserted row gets for a column the upsert left out (supabase-schema.sql).
-const columnDefaults = { decks: { updated_at: new Date(0).toISOString() } };
+const columnDefaults = { prisms: { split_groups: [] }, decks: { updated_at: new Date(0).toISOString() } };
 const tables = { prisms: new Map(), decks: new Map(), deck_cards: new Map(), planned_swaps: new Map(), token_choices: new Map(), deck_history: new Map(), surplus_cards: new Map() };
 // token_choices, deck_history and surplus_cards have a composite primary key; every other table has `id`.
 const keyOf = (table, r) => (table === 'token_choices' ? `${r.prism_id}|${r.kind}|${r.oracle_id}|${r.deck_id}`
@@ -40,15 +41,20 @@ export const afterSurplusRead = { fn: null };
 const PAGE = 1000; // the most rows PostgREST returns for one read
 // As PostgREST prints a timestamptz.
 const timestamptz = (iso) => new Date(iso).toISOString().replace(/\.?0*Z$/, '+00:00');
-// Deck ids whose next replace_deck_cards call fails, as a dropped request would.
-export const failCardsOnce = new Set();
-// Deck id -> async fn run once just before that deck's next replace_deck_cards
-// applies, so a scenario can let another device save in between.
-export const beforeCardWrite = new Map();
-// Async fn run once just before the next upsert to `decks` applies, so a
-// scenario can let another device save between a sync's first read and its
-// deck write.
-export const beforeDeckUpsert = { fn: null };
+// Deck ids whose next save_prism_decks call fails, as a dropped request would.
+export const failDecksOnce = new Set();
+// Deck id -> async fn run once just before the next save_prism_decks with that
+// deck applies, so a scenario can let another device save in between.
+export const beforeDeckWrite = new Map();
+// Runs `fn` once just before the n-th request from now reaches the cloud, so a
+// scenario can put another device's sync at any point of a save.
+export const beforeRequest = { n: 0, fn: null };
+async function arrive() {
+	if (!beforeRequest.fn || --beforeRequest.n > 0) return;
+	const hook = beforeRequest.fn;
+	beforeRequest.fn = null;
+	await hook();
+}
 // RPC names the project lacks (schema not run): calls fail as PostgREST does.
 export const missingRpcs = new Set();
 
@@ -146,6 +152,10 @@ function from(table) {
 			for (const r of rows) if (!ignoreDuplicates || !tables[table].has(keyOf(table, r))) tables[table].set(keyOf(table, r), { ...(tables[table].get(keyOf(table, r)) || columnDefaults[table]), ...structuredClone(r) });
 			return { data: null, error: null };
 		}
+		if (action === 'update') {
+			for (const r of match()) Object.assign(r, structuredClone(rows));
+			return { data: null, error: null };
+		}
 		if (action === 'delete') {
 			for (const r of match()) remove(table, keyOf(table, r));
 			return { data: null, error: null };
@@ -174,15 +184,12 @@ function from(table) {
 		maybeSingle: () => { one = true; return q; },
 		upsert: (r, options) => { action = 'upsert'; rows = [].concat(r); ignoreDuplicates = !!options?.ignoreDuplicates; return q; },
 		insert: (r) => { action = 'insert'; rows = [].concat(r); return q; },
+		update: (fields) => { action = 'update'; rows = fields; return q; },
 		delete: () => { action = 'delete'; return q; },
 		then: (ok, err) => Promise.resolve(session.user.id).then(async (uid) => {
+			await arrive();
 			if (historyTable.fault === 'hangs' && (table === 'deck_history' || columns.includes('deck_history'))) await new Promise(() => {});
 			if (surplusTable.fault === 'hangs' && table === 'surplus_cards') await new Promise(() => {});
-			if (table === 'decks' && action === 'upsert' && beforeDeckUpsert.fn) {
-				const hook = beforeDeckUpsert.fn;
-				beforeDeckUpsert.fn = null;
-				await hook();
-			}
 			const result = run(uid);
 			if (table === 'prisms' && action === 'select' && afterPrismsRead.fn) {
 				const hook = afterPrismsRead.fn;
@@ -200,22 +207,46 @@ function from(table) {
 	return q;
 }
 
-async function replaceDeckCards(args) {
+// save_prism_decks (tests/save-prism-decks.sql): everything, or nothing when the
+// split groups or a deck are not as the save read them.
+async function savePrismDecks(args) {
 	const uid = session.user.id;
-	const hook = beforeCardWrite.get(args.p_deck_id);
-	beforeCardWrite.delete(args.p_deck_id);
-	await hook?.();
-	if (failCardsOnce.delete(args.p_deck_id)) return { data: null, error: { message: 'network error' } };
-	// #513: with p_updated_at, stamp the deck in the same write, and write
-	// nothing unless it still holds the staged updated_at.
-	if (args.p_updated_at) {
-		const deck = tables.decks.get(args.p_deck_id);
-		if (!deck || !visible('decks', deck, uid) || Date.parse(deck.updated_at) !== Date.parse(args.p_expected_updated_at)) return { data: false, error: null };
-		deck.updated_at = args.p_updated_at;
+	await arrive();
+	const ids = args.p_decks.map((d) => d.id);
+	for (const id of ids) {
+		const hook = beforeDeckWrite.get(id);
+		beforeDeckWrite.delete(id);
+		await hook?.();
 	}
-	// The newer printing and the newer import stay (#624, tests/replace-deck-cards.sql).
-	const stored = tables.deck_cards.get(args.p_deck_id) || [];
-	tables.deck_cards.set(args.p_deck_id, structuredClone(args.p_cards).map((card) => {
+	if (ids.filter((id) => failDecksOnce.delete(id)).length) return { data: null, error: { message: 'network error' } };
+
+	const refused = (message) => ({ data: null, error: { code: 'P0001', message } });
+	const row = tables.prisms.get(args.p_prism_id);
+	if (!row || !visible('prisms', row, uid) || !isDeepStrictEqual(row.split_groups ?? [], args.p_expected_split_groups)) return refused('split groups saved on another device during this save');
+	for (const { id, expected_updated_at: expected } of args.p_decks) {
+		const stored = tables.decks.get(id);
+		if (stored && !visible('decks', stored, uid)) return { data: null, error: { code: '42501', message: `${RLS} (USING expression) for table "decks"` } };
+		const held = stored && stored.prism_id === args.p_prism_id ? stored.updated_at : new Date(0).toISOString();
+		if ((!stored && Date.parse(expected) !== 0) || Date.parse(held) !== Date.parse(expected)) return refused(`deck ${id} saved or deleted on another device during this save`);
+	}
+
+	row.split_groups = structuredClone(args.p_split_groups);
+	for (const { cards, created_at, ...deck } of structuredClone(args.p_decks)) {
+		delete deck.expected_updated_at;
+		tables.decks.set(deck.id, { created_at, ...tables.decks.get(deck.id), ...deck, prism_id: args.p_prism_id });
+		replaceDeckCards(deck.id, cards);
+	}
+	for (const [id, deletedAt] of Object.entries(args.p_deleted_decks)) {
+		const deck = tables.decks.get(id);
+		if (deck?.prism_id === args.p_prism_id && Date.parse(deck.updated_at) <= Date.parse(deletedAt)) remove('decks', id);
+	}
+	return { data: null, error: null };
+}
+
+// The newer printing and the newer import stay (#624, tests/replace-deck-cards.sql).
+function replaceDeckCards(deckId, cards) {
+	const stored = tables.deck_cards.get(deckId) || [];
+	tables.deck_cards.set(deckId, cards.map((card) => {
 		const old = stored.find((c) => c.card_name === card.card_name && c.printing)?.printing;
 		if (!old || !card.printing) return { ...card, printing: card.printing || old || null };
 		const newer = (field) => ((old[field] || '') > (card.printing[field] || '') ? old : card.printing);
@@ -223,13 +254,12 @@ async function replaceDeckCards(args) {
 		const { imported, importedAt } = newer('importedAt');
 		return { ...card, printing: { key, updatedAt, ...(imported ? { imported, importedAt } : {}) } };
 	}));
-	return { data: true, error: null };
 }
 
 function rpc(name, args) {
 	let p;
 	if (missingRpcs.has(name)) p = Promise.resolve({ data: null, error: { code: 'PGRST202', message: `Could not find the function public.${name}` } });
-	else if (name === 'replace_deck_cards') p = replaceDeckCards(args);
+	else if (name === 'save_prism_decks') p = savePrismDecks(args);
 	else p = Promise.resolve({ data: name === 'is_entitled' ? !account.lapsed : null, error: null });
 	p.abortSignal = () => p;
 	return p;
@@ -317,8 +347,9 @@ export function reset() {
 	surplusUploads.length = 0;
 	afterSurplusRead.fn = null;
 	failReads.on = false;
-	failCardsOnce.clear();
-	beforeCardWrite.clear();
+	beforeRequest.fn = null;
+	failDecksOnce.clear();
+	beforeDeckWrite.clear();
 	missingRpcs.clear();
 	afterPrismsRead.fn = null;
 	active = stores.A;

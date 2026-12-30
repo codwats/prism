@@ -1,7 +1,7 @@
 /**
  * A card row's isSideboard (#29) round-trips through the real storage load
  * and save: a cloud deck_cards.is_sideboard lands on the local row, and an
- * upload writes it back through replace_deck_cards. Only the Supabase SDK is
+ * upload writes it back through save_prism_decks. Only the Supabase SDK is
  * faked, as in deck-source-url.test.js.
  */
 import test from 'node:test';
@@ -44,7 +44,7 @@ const fakeClient = {
 		return c;
 	},
 	rpc: (name, args) => {
-		if (name === 'replace_deck_cards') cardWrites[args.p_deck_id] = args.p_cards;
+		if (name === 'save_prism_decks') for (const deck of args.p_decks) cardWrites[deck.id] = deck.cards;
 		if (name === 'is_entitled') return Promise.resolve({ data: true, error: null });
 		if (name === 'claim_backer_membership') {
 			const result = Promise.resolve({ data: false, error: null });

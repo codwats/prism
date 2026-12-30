@@ -5,7 +5,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, cloudRow, failCardsOnce, beforeCardWrite, beforeDeckUpsert, afterPrismsRead, deleteCloudAccount, account, signInAs, signOut, switchedElsewhere, useToken, historyUploads, prismReads, historyTable, failReads } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, failDecksOnce, beforeDeckWrite, beforeRequest, afterPrismsRead, deleteCloudAccount, account, signInAs, signOut, switchedElsewhere, useToken, historyUploads, prismReads, historyTable, failReads } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -1314,8 +1314,8 @@ test('a card upload that failed once still converges both devices on the edit', 
 	await seed();
 	const alphaId = await on('A', T(2), () => deck(prism(), 'Alpha').id);
 	await on('A', T(10), () => editCards('Alpha', [card('Sol Ring'), card('Alpha New')]));
-	failCardsOnce.add(alphaId);
-	await on('A', T(11), sync); // deck row written, its cards not
+	failDecksOnce.add(alphaId);
+	await on('A', T(11), sync);
 	await on('B', T(12), load);
 	await on('A', T(13), sync); // retry succeeds
 	await on('B', T(14), load);
@@ -1326,12 +1326,12 @@ test('a card upload that failed once still converges both devices on the edit', 
 	}
 });
 
-test('a deck B saved between A\'s first read and its deck write keeps its cards (#513 review)', async () => {
+test('a deck B saved just after A read the cloud keeps its cards (#513 review)', async () => {
 	const id = await seed();
 	const alphaId = await on('A', T(2), () => deck(prism(), 'Alpha').id);
 	await on('A', T(10), () => editCards('Beta', [card('Sol Ring'), card('Beta New')]));
-	// A has read the cloud decks; before its deck rows go up, B saves Alpha.
-	beforeDeckUpsert.fn = async () => {
+	// A has read the cloud decks; before its decks go up, B saves Alpha.
+	afterPrismsRead.fn = async () => {
 		await on('B', T(11), () => editCards('Alpha', [card('Sol Ring'), card('Alpha New')]));
 		await on('B', T(11), sync);
 		await on('A', T(11), () => {});
@@ -1353,8 +1353,8 @@ test('a deck B saved while A was saving is not written over, and both devices co
 	const id = await seed();
 	const alphaId = await on('A', T(2), () => deck(prism(), 'Alpha').id);
 	await on('A', T(10), () => editCards('Beta', [card('Sol Ring'), card('Beta New')]));
-	// A's deck rows are up, its Alpha cards not yet: B edits Alpha and saves.
-	beforeCardWrite.set(alphaId, async () => {
+	// A's decks are on their way: B edits Alpha and saves.
+	beforeDeckWrite.set(alphaId, async () => {
 		await on('B', T(11), () => editCards('Alpha', [card('Sol Ring'), card('Alpha New')]));
 		await on('B', T(11), sync);
 		await on('A', T(11), () => {});
@@ -1417,8 +1417,8 @@ test('a deck B edits while A uploads its older delete comes back with the edit',
 	const id = await seed();
 	const alphaId = await on('A', T(2), () => deck(prism(), 'Alpha').id);
 	await on('A', T(10), () => deleteDeck('Beta'));
-	// A has listed the cloud's decks, Beta unedited, and is still sending cards.
-	beforeCardWrite.set(alphaId, async () => {
+	// A has read Beta unedited, and is still sending its decks.
+	beforeDeckWrite.set(alphaId, async () => {
 		await on('B', T(11), () => editCards('Beta', [card('Beta New')]));
 		await on('B', T(11), sync);
 		await on('A', T(12), () => {});
@@ -1442,6 +1442,136 @@ test('a deck B splits while A is saving stays split', async () => {
 	}
 });
 
+// ---------------------------------------------------------------------------
+// A save that overlaps another device's split (#597)
+// ---------------------------------------------------------------------------
+
+const splitAlpha = () => S.savePrism(P.splitDeck(prism(), deck(prism(), 'Alpha').id, 2));
+
+// Runs scenario(n) with `n` = 1, 2, ... until the n-th request it interrupts no longer exists.
+async function atEveryRequest(scenario) {
+	for (let n = 1; ; n++) {
+		beforeRequest.fn = null;
+		await scenario(n);
+		if (beforeRequest.fn) { beforeRequest.fn = null; return assert.ok(n > 3, 'no save was interrupted'); }
+	}
+}
+
+// Alpha is one whole split group on both devices and in the cloud, and Beta has A's edit.
+async function assertAlphaSplit(id, order, label) {
+	await bothHold(id, ['Alpha (1)', 'Alpha (2)', 'Beta'], order);
+	for (const name of ['A', 'B']) {
+		await on(name, T(31), () => {
+			assertStructure(prism());
+			assert.deepEqual(prism().splitGroups.map((g) => g.childDeckIds.length), [2], `${name}, ${label}`);
+			assert.deepEqual(cardNames(deck(prism(), 'Beta')), ['Beta New', 'Sol Ring'], `${name}, ${label}`);
+		});
+	}
+	const row = cloudRow(id);
+	assert.deepEqual(row.split_groups.map((g) => g.id), row.decks.map((d) => d.split_group_id).filter(Boolean).slice(1), `cloud, ${label}`);
+}
+
+for (const editsAlpha of [true, false]) {
+	test(`a deck B splits while A saves another deck stays split${editsAlpha ? ', with the edit A makes to it before loading the split' : ' when A syncs again first'}`, async () => {
+		for (const start of [sync, load]) for (const order of [['A', 'B', 'A'], ['B', 'A', 'B']]) await atEveryRequest(async (n) => {
+			const label = `request ${n}, ${start === load ? 'load' : 'sync'}, ${order}`;
+			const id = await seed();
+			const alphaId = await on('A', T(9), () => deck(prism(), 'Alpha').id);
+			await on('A', T(10), () => editCards('Beta', [card('Sol Ring'), card('Beta New')]));
+			await on('A', T(11), async () => {
+				Object.assign(beforeRequest, { n, fn: async () => {
+					await on('B', T(11), splitAlpha);
+					await on('B', T(11), sync);
+					await on('A', T(11), () => {});
+				} });
+				await start();
+			});
+			if (beforeRequest.fn) return;
+			if (editsAlpha) await on('A', T(12), () => S.savePrism(P.updateDeckInPrism(prism(), alphaId, { cards: [card('Sol Ring'), card('Alpha New')] })));
+			await on('A', T(13), sync);
+			await assertAlphaSplit(id, order, label);
+			if (!editsAlpha) return;
+			for (const name of ['A', 'B']) {
+				await on(name, T(32), () => {
+					const variants = prism().decks.filter((d) => d.splitGroupId).map(cardNames);
+					assert.ok(variants.some((names) => names.includes('Alpha New')), `A's edit to Alpha is gone on ${name}, ${label}`);
+				});
+			}
+		});
+	});
+}
+
+test('a deck B splits stays split when A saves another deck while the split uploads', async () => {
+	for (const start of [sync, load]) for (const order of [['A', 'B', 'A'], ['B', 'A', 'B']]) await atEveryRequest(async (n) => {
+		const id = await seed();
+		await on('A', T(10), () => editCards('Beta', [card('Sol Ring'), card('Beta New')]));
+		await on('B', T(11), splitAlpha);
+		await on('B', T(11), async () => {
+			Object.assign(beforeRequest, { n, fn: async () => {
+				await on('A', T(11), start);
+				await on('B', T(11), () => {});
+			} });
+			await sync();
+		});
+		if (!beforeRequest.fn) await assertAlphaSplit(id, order, `request ${n}, ${start === load ? 'load' : 'sync'}, ${order}`);
+	});
+});
+
+test('an older list of split groups is not written over a newer one, even when both PRISM copies have one date', async () => {
+	const id = await seed();
+	await on('B', T(9), splitAlpha);
+	await on('A', T(10), () => editCards('Beta', [card('Sol Ring'), card('Beta New')]));
+	await on('A', T(11), sync);
+	const dated = cloudRow(id).updated_at;
+	const lastSync = await on('A', T(12), () => S.getLastCloudSyncDate(id));
+	await on('A', T(12), () => setMarked(['Beta New'], true));
+	// B's split is older than A's edit, so the merged PRISM keeps A's date.
+	afterPrismsRead.fn = async () => {
+		await on('B', T(12), sync);
+		await on('A', T(12), () => {});
+	};
+	const statuses = [];
+	const stop = S.onSyncStatusChange((status) => statuses.push(status));
+	await on('A', T(12), sync);
+	stop();
+
+	const row = cloudRow(id);
+	assert.equal(row.updated_at, dated, 'the scenario needs both copies on one date');
+	assert.equal(row.split_groups.length, 1, "A wrote its older list over B's group");
+	assert.deepEqual(row.decks.map((d) => d.name).sort(), ['Alpha (1)', 'Alpha (2)', 'Beta']);
+	assert.equal(statuses.at(-1), 'failed', 'A reported its save as done');
+	assert.equal(await on('A', T(12), () => S.getLastCloudSyncDate(id)), lastSync, 'A recorded a baseline');
+
+	await on('A', T(13), sync);
+	await assertAlphaSplit(id, ['B', 'A'], 'one date');
+	for (const name of ['A', 'B']) await on(name, T(32), () => assert.deepEqual(prism().markedCards, ['Beta New'], name));
+});
+
+test('a split group B unsplits while A saves another deck stays unsplit', async () => {
+	for (const order of [['A', 'B', 'A'], ['B', 'A', 'B']]) for (const whose of ['A', 'B']) await atEveryRequest(async (n) => {
+		const id = await seed({ split: 2 });
+		await on('A', T(10), () => editCards('Beta', [card('Sol Ring'), card('Beta New')]));
+		await on('B', T(11), () => S.savePrism(unsplitWithRemovals(prism(), prism().splitGroups[0].id, P.processCards(prism()))));
+		// The other device's whole save, before the n-th request of this one's.
+		const other = whose === 'A' ? 'B' : 'A';
+		await on(whose, T(11), async () => {
+			Object.assign(beforeRequest, { n, fn: async () => {
+				await on(other, T(11), sync);
+				await on(whose, T(11), () => {});
+			} });
+			await sync();
+		});
+		if (beforeRequest.fn) return;
+		await bothHold(id, ['Alpha', 'Beta'], order);
+		for (const name of ['A', 'B']) {
+			await on(name, T(31), () => {
+				assertStructure(prism());
+				assert.deepEqual([prism().splitGroups.length, cardNames(deck(prism(), 'Beta'))], [0, ['Beta New', 'Sol Ring']], `${name}, request ${n} of ${whose}, ${order}`);
+			});
+		}
+	});
+});
+
 // Each leaves Beta deleted on A, one way or another.
 const deletes = {
 	'made offline, then a page load': async () => {
@@ -1453,7 +1583,7 @@ const deletes = {
 		failReads.on = true;
 		await on('A', T(11), sync);
 		failReads.on = false;
-		failCardsOnce.add(await on('A', T(11), () => deck(prism(), 'Alpha').id));
+		failDecksOnce.add(await on('A', T(11), () => deck(prism(), 'Alpha').id));
 		await on('A', T(12), sync);
 	},
 	'synced before an account switch and back': async () => {
@@ -1472,7 +1602,7 @@ const deletes = {
 	'in a second tab while the first uploads it': async () => {
 		const tab = await on('A', T(9), prism);
 		await on('A', T(9), () => S.savePrism(bracketUp(prism(), 'Alpha')));
-		beforeCardWrite.set(deck(tab, 'Alpha').id, () => S.savePrism(P.removeDeckFromPrism(tab, deck(tab, 'Beta').id)));
+		beforeDeckWrite.set(deck(tab, 'Alpha').id, () => S.savePrism(P.removeDeckFromPrism(tab, deck(tab, 'Beta').id)));
 		await on('A', T(10), sync);
 	},
 	'during a Lapse, then rejoined': async () => {
@@ -1496,7 +1626,7 @@ for (const [how, remove] of Object.entries(deletes)) {
 }
 
 test('a deck B deletes while A is saving stays deleted', async () => {
-	for (const at of ['read', 'rows', 'cards']) for (const order of [['A', 'B', 'A'], ['B', 'A']]) {
+	for (const at of ['read', 'write']) for (const order of [['A', 'B', 'A'], ['B', 'A']]) {
 		const id = await seed();
 		const alphaId = await on('A', T(9), () => deck(prism(), 'Alpha').id);
 		const hook = async () => {
@@ -1505,8 +1635,7 @@ test('a deck B deletes while A is saving stays deleted', async () => {
 			await on('A', T(12), () => {}); // time passes: a row A's save inserts is newer than the delete
 		};
 		if (at === 'read') afterPrismsRead.fn = hook;
-		else if (at === 'rows') beforeDeckUpsert.fn = hook;
-		else beforeCardWrite.set(alphaId, hook);
+		else beforeDeckWrite.set(alphaId, hook);
 		await on('A', T(11), sync);
 		await bothHold(id, ['Alpha'], order);
 	}
@@ -1514,7 +1643,7 @@ test('a deck B deletes while A is saving stays deleted', async () => {
 
 test('a deck, split group or Planned swap deleted while its upload runs stays deleted', async () => {
 	// Alone, or with the delete's own sync finishing before the first upload does.
-	for (const hold of ['rows', 'cards']) for (const overlap of [false, true]) {
+	for (const overlap of [false, true]) {
 		const id = await seed({ split: 2 });
 		await on('A', T(5), () => S.savePrism(queueSwap(prism(), { incoming: 'Arcane Signet', deckId: deck(prism(), 'Alpha (1)').id })));
 		const remove = async () => {
@@ -1524,13 +1653,12 @@ test('a deck, split group or Planned swap deleted while its upload runs stays de
 			if (overlap) await sync();
 			await on('A', T(11), () => {});
 		};
-		if (hold === 'rows') beforeDeckUpsert.fn = remove;
-		else beforeCardWrite.set(await on('A', T(9), () => deck(prism(), 'Beta').id), remove);
+		beforeDeckWrite.set(await on('A', T(9), () => deck(prism(), 'Beta').id), remove);
 		await on('A', T(10), sync);
 		await on('A', T(12), sync);
 		await bothHold(id, ['Alpha'], ['B', 'A']);
 		for (const name of ['A', 'B']) {
-			await on(name, T(31), () => assert.deepEqual([prism().splitGroups, prism().plannedSwaps], [[], []], `${name}, ${hold}, ${overlap}`));
+			await on(name, T(31), () => assert.deepEqual([prism().splitGroups, prism().plannedSwaps], [[], []], `${name}, ${overlap}`));
 		}
 	}
 });
@@ -1540,7 +1668,7 @@ test('a new deck whose cards failed to upload reaches the other device whole, or
 		const id = await seed();
 		await on('A', T(9), () => addDeck('Delta', [card('Delta Card')])); // takes the slot Gamma takes on B
 		await on('B', T(10), () => addDeck('Gamma', [card('Gamma Card')]));
-		failCardsOnce.add(await on('B', T(10), () => deck(prism(), 'Gamma').id));
+		failDecksOnce.add(await on('B', T(10), () => deck(prism(), 'Gamma').id));
 		await on('B', T(11), sync);
 		await on('A', T(12), load);
 		await on('A', T(13), () => assert.equal(deck(prism(), 'Gamma'), undefined, 'A took a deck with no cards'));
@@ -1819,7 +1947,7 @@ test('a sync still running when the account is deleted does not bring its baseli
       S.setCurrentPrism(p.id);
       addDeck('D', [card('Sol Ring')]);
       // The deletion lands while this sync waits on its last write.
-      beforeCardWrite.set(deck(prism(), 'D').id, async () => S.forgetSyncHistory());
+      beforeDeckWrite.set(deck(prism(), 'D').id, async () => S.forgetSyncHistory());
       await start();
     });
     deleteCloudAccount();
@@ -2141,7 +2269,7 @@ for (const [where, switchAccount] of [['this tab', () => signInAs('u2')], ['anot
 			const { mine } = await twoAccountsOnA();
 			await on('A', T(1), async () => {
 				editCards('D', [card('Forest')]);
-				beforeCardWrite.set(deck(prism(), 'D').id, switchAccount);
+				beforeDeckWrite.set(deck(prism(), 'D').id, switchAccount);
 				await start();
 				assert.equal(S.getLastCloudSyncDate(mine), null, "u1's PRISM has a baseline in u2's history");
 			});
@@ -2166,9 +2294,9 @@ test("a sync cut off by a switch leaves the rest for its own account, with no ba
 			}
 			const toU2 = () => switchedElsewhere('u2');
 			if (during === 'read') afterPrismsRead.fn = toU2;
-			else for (const p of S.getAllPrisms()) beforeCardWrite.set(deck(p, 'D').id, toU2);
+			else for (const p of S.getAllPrisms()) beforeDeckWrite.set(deck(p, 'D').id, toU2);
 			await start();
-			beforeCardWrite.clear();
+			beforeDeckWrite.clear();
 			for (const p of S.getAllPrisms()) assert.notEqual(owner(p.id), 'u2', `${p.name} went up as u2`);
 			await signInAs('u1');
 			assert.deepEqual(names(), ['New 1', 'New 2']);

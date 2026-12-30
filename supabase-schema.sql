@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS decks (
 -- (distinct from updated_at, which bumps on any deck edit). Nullable; client supplies it.
 ALTER TABLE decks ADD COLUMN IF NOT EXISTS cards_updated_at TIMESTAMPTZ;
 
--- #594: a save sends an existing deck's row without updated_at. If another device
+-- #594: a page from before #597 sends an existing deck's row without updated_at. If another device
 -- deleted the deck just before, that upsert inserts it: dated now() it would be
 -- newer than the delete and come back, with no cards, on every device. The epoch
 -- is what the client gives a deck whose cards are not saved yet.
@@ -3173,4 +3173,77 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION confirm_next_batch_signup(UUID) FROM anon;
   REVOKE EXECUTE ON FUNCTION confirm_next_batch_signup(UUID) FROM authenticated;
   GRANT EXECUTE ON FUNCTION confirm_next_batch_signup(UUID) TO service_role;
+COMMIT;
+
+-- ============================================
+-- MIGRATION: Save a PRISM's decks and split groups together (#597)
+-- ============================================
+-- A split is spread over prisms.split_groups and its variants' deck rows. One
+-- transaction writes them all, with the cards and the deletes, and only while
+-- the split groups and every deck are still as the save read them. Else it
+-- raises and writes nothing: the client counts the save as failed, and its next
+-- sync merges the other device's version. So no device reads half a split, or
+-- writes an older copy over a newer one.
+-- p_decks: decks rows, each with `cards` (as replace_deck_cards takes them) and
+-- `expected_updated_at`, what the save read; the epoch for a deck it did not.
+-- p_deleted_decks: { deck id: deleted at }. A deck edited since then stays.
+-- replace_deck_cards keeps its signature: a page from before #597 calls it.
+-- Run before deploying the client. Safe to re-run. Tests: tests/save-prism-decks.sql.
+BEGIN;
+  CREATE OR REPLACE FUNCTION save_prism_decks(
+    p_prism_id UUID,
+    p_decks JSONB,
+    p_split_groups JSONB,
+    p_expected_split_groups JSONB,
+    p_deleted_decks JSONB
+  )
+    RETURNS void
+    LANGUAGE plpgsql
+    SECURITY INVOKER
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    v_deck JSONB;
+  BEGIN
+    -- Locks the PRISM's row too, so two saves of it run one after the other.
+    UPDATE prisms SET split_groups = p_split_groups
+      WHERE id = p_prism_id AND COALESCE(split_groups, '[]') = p_expected_split_groups;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'split groups saved on another device during this save';
+    END IF;
+
+    -- A deck id another PRISM of the account holds moves here (#595).
+    INSERT INTO decks (id, prism_id, name, created_at, updated_at)
+      SELECT (given->>'id')::uuid, p_prism_id, given->>'name', (given->>'created_at')::timestamptz, 'epoch'
+      FROM jsonb_array_elements(p_decks) AS given
+      WHERE (given->>'expected_updated_at')::timestamptz = 'epoch'
+      ON CONFLICT (id) DO UPDATE SET prism_id = EXCLUDED.prism_id, updated_at = 'epoch'
+        WHERE decks.prism_id <> EXCLUDED.prism_id;
+
+    FOR v_deck IN SELECT value FROM jsonb_array_elements(p_decks) LOOP
+      IF NOT replace_deck_cards(
+        (v_deck->>'id')::uuid, v_deck->'cards', (v_deck->>'updated_at')::timestamptz,
+        (v_deck->>'updated_at')::timestamptz, (v_deck->>'expected_updated_at')::timestamptz
+      ) THEN
+        RAISE EXCEPTION 'deck % saved or deleted on another device during this save', v_deck->>'id';
+      END IF;
+    END LOOP;
+
+    UPDATE decks SET
+      name = given.name, color = given.color, bracket = given.bracket,
+      stripe_position = given.stripe_position, sort_order = given.sort_order,
+      split_group_id = given.split_group_id, cards_updated_at = given.cards_updated_at,
+      source_url = given.source_url
+    FROM jsonb_populate_recordset(NULL::decks, p_decks) AS given
+    WHERE decks.id = given.id;
+
+    -- Compared as text: an id the cloud never took may not be a UUID.
+    DELETE FROM decks USING jsonb_each_text(p_deleted_decks) AS gone(id, deleted_at)
+      WHERE decks.prism_id = p_prism_id AND decks.id::text = gone.id
+        AND decks.updated_at <= gone.deleted_at::timestamptz;
+  END;
+  $$;
+
+  -- SECURITY INVOKER: RLS keeps it to the caller's own PRISMs and decks.
+  GRANT EXECUTE ON FUNCTION save_prism_decks(UUID, JSONB, JSONB, JSONB, JSONB) TO authenticated;
 COMMIT;
