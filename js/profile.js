@@ -3,7 +3,7 @@
  * Handles user profile, PRISM management, and account settings
  */
 
-import { startAuth, onAuthChange, getCurrentUser, signOut, updatePassword, updateEmail, updateAuthUI, ensureAuthReady, canPaintAuthState, connectDiscord, getIdentities, disconnectIdentity, deleteAccount } from './modules/auth.js';
+import { startAuth, onAuthChange, getCurrentUser, signOut, updatePassword, updateEmail, updateAuthUI, openAuthDialog, canPaintAuthState, connectDiscord, getIdentities, disconnectIdentity, deleteAccount } from './modules/auth.js';
 import { getAllPrisms, setCurrentPrism, deletePrism, savePrism, getCurrentPrism, getLastCloudSyncDate, syncWithSupabase, queueSurplusSync } from './modules/storage.js';
 import { surplusBackup, isSurplusBackup, restoreSurplus } from './modules/surplus.js';
 import { renderCloudLoadNotice } from './layout.js';
@@ -91,7 +91,6 @@ function getElements() {
     // Auth
     btnProfileLogin: document.getElementById('btn-profile-login'),
     btnProfileLogout: document.getElementById('btn-profile-logout'),
-    authDialog: document.getElementById('auth-dialog'),
 
     // Delete PRISM dialog
     deletePrismDialog: document.getElementById('delete-prism-dialog'),
@@ -155,13 +154,7 @@ async function init() {
 function setupEventListeners() {
   // Profile login button
   if (elements.btnProfileLogin) {
-    elements.btnProfileLogin.addEventListener('click', () => {
-      // Warm the lazily-loaded SDK while the user types credentials
-      ensureAuthReady();
-      if (elements.authDialog) {
-        elements.authDialog.setAttribute('open', '');
-      }
-    });
+    elements.btnProfileLogin.addEventListener('click', openAuthDialog);
   }
 
   // Profile logout button
