@@ -30,7 +30,8 @@ const S = await import('../js/modules/storage.js');
 const P = await import('../js/modules/processor.js');
 const L = await import('../js/modules/land-plan.js');
 const { isCardDone } = await import('../js/core/utils.js');
-const { applySwap, openRemovals } = await import('../js/modules/swap.js');
+const { applySwap, openRemovals, listedRemovals } = await import('../js/modules/swap.js');
+const { planSleeveReuse } = await import('../js/modules/sleeve-reuse.js');
 const { exportToJSON } = await import('../js/modules/export.js');
 const { buildPrismFromJson } = await import('../js/modules/prism-import.js');
 const { state } = await import('../js/core/state.js');
@@ -475,4 +476,70 @@ test('Marks to Clear gains no row when a plan is saved', () => {
 	prism.markedCards = land(prism).batches.map((b) => b.key);
 	L.saveLandPlan(prism, 'Island', PLAN());
 	assert.deepEqual(openRemovals(prism), []);
+});
+
+// --- Sleeve reuse (#636) ---
+
+// A and B run 2 Island each: one painted for both decks, one for each alone.
+function paintedPair() {
+	reset();
+	const prism = P.createPrism('P');
+	prism.decks = [
+		deck('A', 1, '#FF0000', [card('Island', 2)]),
+		deck('B', 2, '#0000FF', [card('Island', 2), card('Forest')]),
+	];
+	L.saveLandPlan(prism, 'Island', [group(1, ['A', 'B']), group(1, ['A']), group(1, ['B'])].map((g) => ({ ...g, painted: true })));
+	prism.markedCards.push('Forest');
+	return use(prism);
+}
+const listed = () => [...listedRemovals(state.currentPrism)].map(([row, copies]) => `${copies} ${row.cardName} ${row.deckId}`);
+function assertNoIslandSleeve() {
+	const { freedSleeves, spareSleeves, matches, prep } = planSleeveReuse(state.currentPrism);
+	assert.deepEqual([...freedSleeves, ...spareSleeves].filter((s) => s.cardName === 'Island'), []);
+	assert.deepEqual(matches, []);
+	assert.deepEqual(prep.pullList, []);
+	assert.equal(prep.marksToClear, 0);
+}
+
+test('Sleeve reuse suggests no old sleeve of a planned land, and Marks to Clear still lists it', async () => {
+	paintedPair();
+	await paste('B', '1 Forest\n1 Opt'); // Opt needs a sleeve
+	assert.deepEqual(listed(), ['2 Island B']);
+	assertNoIslandSleeve();
+	assert.deepEqual(planSleeveReuse(state.currentPrism).needsFreshSleeve.map((n) => n.cardName), ['Opt']);
+});
+
+test('Sleeve reuse suggests none once the land is back to the suggested split', async () => {
+	paintedPair();
+	L.useSuggestedSplit(state.currentPrism, 'Island');
+	use(state.currentPrism);
+	assert.equal(state.currentPrism.landPlans.island, undefined);
+	await paste('B', '1 Forest\n1 Opt');
+	await paste('A', '1 Island');
+	assert.deepEqual(listed().sort(), ['1 Island A', '2 Island B']);
+	assertNoIslandSleeve();
+});
+
+test('Sleeve reuse suggests none once a deck change empties the plan', async () => {
+	paintedPair();
+	await paste('B', '1 Forest\n1 Opt');
+	await paste('A', '1 Opt');
+	assert.equal(state.currentPrism.landPlans.island, undefined);
+	assert.deepEqual(listed().sort(), ['2 Island A', '2 Island B']);
+	assertNoIslandSleeve();
+});
+
+test('a planned land still asks for a fresh sleeve when it needs one', async () => {
+	paintedPair();
+	await paste('B', '1 Forest');
+	await paste('A', '6 Island');
+	assertNoIslandSleeve();
+	assert.deepEqual(planSleeveReuse(state.currentPrism).needsFreshSleeve.map((n) => `${n.copyCount} ${n.cardName}`), ['3 Island']);
+});
+
+test('a planned land leaves another basic land\'s Freed sleeve alone', async () => {
+	paintedPair();
+	await paste('B', '2 Island\n1 Opt'); // Opt takes the Forest sleeve
+	const { matches } = planSleeveReuse(state.currentPrism);
+	assert.deepEqual(matches.map((m) => `${m.freedSleeves[0].cardName} > ${m.incomingBatch.cardName}`), ['Forest > Opt']);
 });

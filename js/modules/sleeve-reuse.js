@@ -241,6 +241,9 @@ export function planSleeveReuse(prism) {
   const current = processCards(prism);
   const markedSet = new Set(prism.markedCards || []);
 
+  // A land that ever had a Land plan (#625): what its old sleeves were painted
+  // for isn't stored, so they are never suggested (#636).
+  const plannedLands = new Set(Object.keys({ ...prism.landPlans, ...prism.landPlanTimes }));
   const rowsByCard = new Map();
   for (const row of prism.removedCards || []) {
     // A stillInDeck row (#423) is a stale mark on a sleeve still in use: nothing freed.
@@ -248,6 +251,7 @@ export function planSleeveReuse(prism) {
     // sleeve keeps its row open; teach the matcher those marks if that misleads.
     if (typeof row?.cardName !== 'string' || row.stillInDeck || row.poolMark || row.proxyMark || removalOpenCopies(row) === 0) continue;
     const name = normalizeCardName(row.cardName);
+    if (plannedLands.has(name)) continue;
     if (!rowsByCard.has(name)) rowsByCard.set(name, []);
     rowsByCard.get(name).push(row);
   }
