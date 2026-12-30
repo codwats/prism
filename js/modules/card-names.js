@@ -8,7 +8,7 @@
 import { cachedCardAttributes, canonicalizeCards } from './scryfall.js';
 import { normalizeCardName } from './parser.js';
 import { processCards } from './processor.js';
-import { closeRemoval, markId, removalKey, removalOpenCopies, trackStaleMarks } from './swap.js';
+import { closeRemoval, markId, removalKey, removalOpenCopies, rowDeckCopies, trackStaleMarks } from './swap.js';
 import { poolMarkKey, poolNameKey } from './pool-mark.js';
 import { clonePrism, isCardDone, isRemovedCardRow, markSingleBatchDone, passKeysForCard } from '../core/utils.js';
 
@@ -203,6 +203,7 @@ function renameRemoval(prism, row, full) {
     Object.assign(renamed, {
       previousQuantity: sum('previousQuantity', 1),
       newQuantity: sum('newQuantity'),
+      ...((renamed.deckQuantity ?? twin.deckQuantity) != null && { deckQuantity: rowDeckCopies(renamed) + rowDeckCopies(twin), reusedQuantity: sum('reusedQuantity') }),
       clearedQuantity: sum('clearedQuantity'),
       sleeveSwappedQuantity: sum('sleeveSwappedQuantity'),
       generation: twin.generation || 0,

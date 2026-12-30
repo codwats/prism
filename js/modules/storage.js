@@ -5,7 +5,7 @@
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
 import { cleanBaseList, fullCards, likelyBase, moveToBase, ownCards, runsWholeBase } from './base-list.js';
-import { copiesOf, removalKey, removalOpenCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
+import { copiesOf, countsDeckCopies, removalKey, removalOpenCopies, rowDeckCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
 import { renamedAs, shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
@@ -1861,10 +1861,13 @@ export function mergeRemovedCards(localArr, cloudArr) {
         continue;
       }
       const newer = new Date(entry.removedAt) > new Date(existing.removedAt) ? entry : existing;
-      // A stillInDeck row (#423) newer than a plain one folded that row's open
-      // copies in when it replaced it: the plain row's fields are not its own.
-      if (newer.stillInDeck && !(newer === entry ? existing : entry).stillInDeck) {
-        map.set(key, newer);
+      const older = newer === entry ? existing : entry;
+      // A variant's row that counts marks folded in the open copies of one that
+      // counted the deck's (#647) when it took over: the older fields are not its own,
+      // but a Clear made on the other device since still counts.
+      if (countsDeckCopies(older) && !countsDeckCopies(newer)) {
+        const cleared = Math.max(newer.clearedQuantity || 0, older.clearedQuantity || 0);
+        map.set(key, newer.deckQuantity != null && cleared ? { ...newer, clearedQuantity: cleared } : newer);
         continue;
       }
       const maxPrev = Math.max(entry.previousQuantity || 0, existing.previousQuantity || 0);
@@ -1876,8 +1879,10 @@ export function mergeRemovedCards(localArr, cloudArr) {
       map.set(key, {
         ...newer,
         ...(maxPrev > 0 && { previousQuantity: maxPrev }),
+        ...((entry.deckQuantity != null || existing.deckQuantity != null) && { deckQuantity: Math.max(rowDeckCopies(entry), rowDeckCopies(existing)) }),
         ...(maxCleared > 0 && { clearedQuantity: maxCleared }),
         ...(maxSwapped > 0 && { sleeveSwappedQuantity: maxSwapped }),
+        ...((entry.reusedQuantity || existing.reusedQuantity) && { reusedQuantity: Math.max(entry.reusedQuantity || 0, existing.reusedQuantity || 0) }), // #647
       });
     }
   }
