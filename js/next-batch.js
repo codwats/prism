@@ -1,0 +1,84 @@
+/** The home page's "Missed the Kickstarter?" signup (#601). */
+
+import { loadTurnstile, TURNSTILE_SITE_KEY } from './modules/turnstile.js';
+import { trackEvent } from './modules/supabase-client.js';
+
+const FAILED = 'You couldn’t be signed up. Try again later.';
+
+export function initNextBatch(form) {
+  if (!form) return;
+  const status = form.parentElement.querySelector('#next-batch-status');
+  const button = form.querySelector('wa-button[type="submit"]');
+  const say = text => { status.textContent = text; };
+  let token = '';
+  let widgetId = null;
+  let loading = false;
+  let sending = false;
+
+  // Nothing from Cloudflare loads until the person starts using the form.
+  const startCheck = () => {
+    if (loading) return;
+    loading = true;
+    loadTurnstile().then(turnstile => {
+      widgetId = turnstile.render(form.querySelector('#next-batch-turnstile'), {
+        sitekey: TURNSTILE_SITE_KEY,
+        callback: t => { token = t; },
+        'expired-callback': () => { token = ''; },
+      });
+    }).catch(() => {
+      loading = false;
+      say('The human check could not load. Try again.');
+    });
+  };
+  for (const type of ['focusin', 'pointerdown']) form.addEventListener(type, startCheck);
+
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (sending) return;
+    startCheck();
+    const field = form.querySelector('wa-input');
+    const email = (field.value || '').trim();
+    // Same rules as /api/next-batch, which enforces them.
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      say('Enter a valid email address.');
+      field.focus();
+      return;
+    }
+    const consent = form.querySelector('wa-checkbox');
+    if (!consent.checked) {
+      say('Tick the box to get the email.');
+      consent.focus();
+      return;
+    }
+    if (!token) {
+      say('Wait for the human check below to finish, then press Sign me up again.');
+      return;
+    }
+    sending = true;
+    button.setAttribute('loading', '');
+    say('');
+    try {
+      const res = await fetch('/api/next-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, consent: true, turnstileToken: token }),
+      });
+      if (res.ok) {
+        form.hidden = true;
+        say('You’re on the list. We’ll email you when there is news about the next batch.');
+        status.focus();
+        trackEvent('next_batch_signup');
+        return;
+      }
+      say((await res.json().catch(() => null))?.error || FAILED);
+    } catch {
+      say(FAILED);
+    } finally {
+      sending = false;
+      button.removeAttribute('loading');
+    }
+    // A Turnstile token is single-use; get a fresh one for the retry.
+    token = '';
+    if (widgetId !== null) window.turnstile?.reset(widgetId);
+  });
+}

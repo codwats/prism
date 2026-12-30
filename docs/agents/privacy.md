@@ -7,11 +7,12 @@ Read before touching `privacy.html`, `terms.html`, analytics, account deletion, 
 - **Analytics:** Umami tag in the head of the public pages (none on the Extras pages, `links.html`, `ops.html` or `rukarumel64*`); events go through `trackEvent` (`supabase-client.js`), which sends only the properties in `ANALYTICS_KEYS`. Keep `data-exclude-hash` (URL fragments carry login tokens and claim codes).
 - **Operator:** DefCat Productions, based in Canada; business mailing address 8611 Concord Mills Blvd #252, Concord, NC 28027, USA. Data is in Supabase and Netlify in the US.
 - **Rules aimed at:** PIPEDA, CASL, GDPR/UK GDPR, CAN-SPAM. Not reviewed by a lawyer.
-- **Email:** service email only. Marketing needs Marketing consent (`CONTEXT.md`): unticked, timestamped, withdrawable, sender name and mailing address in every message.
+- **Email:** PRISM sends service email only. Marketing needs Marketing consent (`CONTEXT.md`): unticked, timestamped, withdrawable, sender name and mailing address in every message.
+- **Next batch signup (#601):** the home page form posts to `/api/next-batch` (`next-batch-edge.ts`, tests `tests/next-batch.test.js`), which stores address, consent wording and time in `next_batch_signups` (service role only). The list is imported into Shopify's email tool by hand. Removal is by email request: delete the row (and the Shopify contact) before the next import. Account deletion does not touch it, and `privacy.html` says so. The wording is `CONSENT_TEXT` in the function and beside the checkbox in `index.html`; change both together. The address never goes into logs or analytics.
 
 ## Third-party services
 
-Supabase, Netlify, Stripe, Resend, Umami, Cloudflare Turnstile, Discord, Scryfall, Web Awesome CDN, Adobe Fonts, Bunny Fonts, jsDelivr, YouTube (nocookie). Moxfield, Archidekt, CommanderTemplate and DeckCheck are reached through our proxies and receive only the deck link or id being imported. CubeCobra is called from the browser, so it also receives the IP address and browser details. `privacy.html` lists the ones that receive personal information.
+Supabase, Netlify, Stripe, Resend, Shopify, Umami, Cloudflare Turnstile, Discord, Scryfall, Web Awesome CDN, Adobe Fonts, Bunny Fonts, jsDelivr, YouTube (nocookie). Moxfield, Archidekt, CommanderTemplate and DeckCheck are reached through our proxies and receive only the deck link or id being imported. CubeCobra is called from the browser, so it also receives the IP address and browser details. `privacy.html` lists the ones that receive personal information.
 
 ## Account deletion
 

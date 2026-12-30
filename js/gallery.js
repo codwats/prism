@@ -30,6 +30,7 @@ import { escapeHtml } from './core/utils.js';
 import { lightboxHtml } from './modules/gallery-lightbox.js';
 import { linkIcon } from './modules/gallery-links.js';
 import { artworksQuery, GRID_PAGE_SIZE } from './modules/gallery-query.js';
+import { loadTurnstile, TURNSTILE_SITE_KEY } from './modules/turnstile.js';
 
 // ============================================================
 // Demo fallback data (used only when the gallery schema isn't deployed)
@@ -66,8 +67,6 @@ const LICENSE_HTML = 'Personal, non-commercial use only — credit the artist. <
 // An alter is a photograph of a real painted card, display-only unless its
 // uploader turns downloads on (#322, #342).
 const ALTER_LICENSE_HTML = 'Display only — not for reproduction. Commission the artist for your own.';
-// Public Turnstile site key (prismmtg.com + localhost); its secret is TURNSTILE_SECRET_KEY in Netlify.
-const TURNSTILE_SITE_KEY = '0x4AAAAAAFSxouNPhJdr5HGl';
 
 // ============================================================
 // Data layer (Supabase)
@@ -761,19 +760,6 @@ async function renderArtist(root, id) {
   renderCommissionForm(root.querySelector('#commission'), artist, works);
   // The section renders after the page loads, so the browser's own hash scroll misses it.
   if (window.location.hash === '#commission') root.querySelector('#commission')?.scrollIntoView();
-}
-
-let turnstileReady = null;
-function loadTurnstile() {
-  turnstileReady ??= new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-    script.async = true;
-    script.onload = () => resolve(window.turnstile);
-    script.onerror = () => { turnstileReady = null; reject(new Error('Turnstile failed to load')); };
-    document.head.appendChild(script);
-  });
-  return turnstileReady;
 }
 
 /** The Commission form under the artist's note: relayed once by /api/commission. */
