@@ -30,6 +30,7 @@ import { escapeHtml } from './core/utils.js';
 import { lightboxHtml } from './modules/gallery-lightbox.js';
 import { linkIcon } from './modules/gallery-links.js';
 import { artworksQuery, GRID_PAGE_SIZE } from './modules/gallery-query.js';
+import { mountTurnstile } from './modules/turnstile.js';
 
 // ============================================================
 // Demo fallback data (used only when the gallery schema isn't deployed)
@@ -66,8 +67,6 @@ const LICENSE_HTML = 'Personal, non-commercial use only — credit the artist. <
 // An alter is a photograph of a real painted card, display-only unless its
 // uploader turns downloads on (#322, #342).
 const ALTER_LICENSE_HTML = 'Display only — not for reproduction. Commission the artist for your own.';
-// Public Turnstile site key (prismmtg.com + localhost); its secret is TURNSTILE_SECRET_KEY in Netlify.
-const TURNSTILE_SITE_KEY = '0x4AAAAAAFSxouNPhJdr5HGl';
 
 // ============================================================
 // Data layer (Supabase)
@@ -763,19 +762,6 @@ async function renderArtist(root, id) {
   if (window.location.hash === '#commission') root.querySelector('#commission')?.scrollIntoView();
 }
 
-let turnstileReady = null;
-function loadTurnstile() {
-  turnstileReady ??= new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-    script.async = true;
-    script.onload = () => resolve(window.turnstile);
-    script.onerror = () => { turnstileReady = null; reject(new Error('Turnstile failed to load')); };
-    document.head.appendChild(script);
-  });
-  return turnstileReady;
-}
-
 /** The Commission form under the artist's note: relayed once by /api/commission. */
 function renderCommissionForm(section, artist, works) {
   if (!section) return;
@@ -804,21 +790,15 @@ function renderCommissionForm(section, artist, works) {
       <div><wa-button type="submit" variant="brand" id="cm-send"><wa-icon slot="start" name="paper-plane"></wa-icon>Send request</wa-button></div>
     </form>`;
 
-  let token = '';
-  let widgetId = null;
-  loadTurnstile().then(turnstile => {
-    if (!section.isConnected) return;
-    widgetId = turnstile.render(section.querySelector('#cm-turnstile'), {
-      sitekey: TURNSTILE_SITE_KEY,
-      callback: t => { token = t; },
-      'expired-callback': () => { token = ''; },
-    });
-  }).catch(() => showError('The human check could not load. Refresh to try again.'));
+  let check = null;
+  const checkFailed = () => showError('The human check could not load. Refresh to try again.');
+  mountTurnstile(section.querySelector('#cm-turnstile'), checkFailed).then(c => { check = c; }).catch(checkFailed);
 
   section.querySelector('#commission-form').addEventListener('submit', async e => {
     e.preventDefault();
     const message = fieldValue(section, '#cm-message').trim();
     if (message.length < 20) { showError('Tell the artist a little more (at least 20 characters).'); return; }
+    const token = check?.token;
     if (!token) { showError('Complete the human check first.'); return; }
     if (usingDemo) {
       showToast('Demo data — deploy the gallery schema to send commissions', 'neutral', 'database');
@@ -844,9 +824,7 @@ function renderCommissionForm(section, artist, works) {
     } finally {
       button.removeAttribute('loading');
     }
-    // A Turnstile token is single-use; get a fresh one for the retry.
-    token = '';
-    if (widgetId !== null) window.turnstile?.reset(widgetId);
+    check.reset();
   });
 }
 
@@ -1217,7 +1195,7 @@ async function renderEditArtwork(root, id) {
   // Only a pending upload has a Withdraw button; approved work is removed by an admin.
   const replaceHint = {
     pending: 'withdraw this upload and submit a new one to replace it.',
-    approved: 'to replace it, email <a href="mailto:prismmtg@gmail.com">prismmtg@gmail.com</a> to have it removed, then submit a new one.',
+    approved: 'to replace it, email <a href="mailto:hello@prismcardco.com">hello@prismcardco.com</a> to have it removed, then submit a new one.',
     rejected: 'submit a new upload instead.'
   }[artwork.status];
 

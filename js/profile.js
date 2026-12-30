@@ -587,15 +587,15 @@ const LIFETIME_CODE_MESSAGES = {
   ...REDEEM_MESSAGES,
   claimed: ['success', 'Your lifetime Membership is on this account now.'],
   yours: ['success', 'This code is already on this account: your lifetime Membership is active.'],
-  used: ['danger', 'That code has already been redeemed. If that was not you, email prismmtg@gmail.com with your backer number.'],
+  used: ['danger', 'That code has already been redeemed. If that was not you, email hello@prismcardco.com with your backer number.'],
 };
 
 const YEAR_CODE_MESSAGES = {
   ...REDEEM_MESSAGES,
   claimed: ['success', 'Your Membership has started. It lasts one year and does not renew.'],
   yours: ['success', 'This code is already on this account. Its year started when you redeemed it.'],
-  used: ['danger', 'That code has already been redeemed. If that was not you, email prismmtg@gmail.com with a photo of your card.'],
-  cancelled: ['danger', 'That code has been cancelled. Email prismmtg@gmail.com with a photo of your card.'],
+  used: ['danger', 'That code has already been redeemed. If that was not you, email hello@prismcardco.com with a photo of your card.'],
+  cancelled: ['danger', 'That code has been cancelled. Email hello@prismcardco.com with a photo of your card.'],
   already_member: ['neutral', 'This account already has a paid Membership, so the code was not used. Redeem it after your Membership ends, or give it to someone else.'],
   already_running: ['neutral', 'This account already has a 1-year code running, so this one was not used. Redeem it after that year ends, or give it to someone else.'],
 };

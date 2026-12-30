@@ -242,6 +242,14 @@
         border-radius: 2px;
       }
 
+      .next-batch {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-s);
+        margin: 0 0 var(--space-2xl);
+      }
+
       /* ---------------------------------------------------------------
          Flanks. Single centred column today, because there is no photo yet.
          Adding `flank--media` to the section and uncommenting its media div
@@ -551,8 +559,14 @@
         <span style="background: #4fab33"></span>
       </div>
 
-      <!-- The next-batch signup (#601) goes here. The CSS for a video in this spot
-           (.flank__media--video) is kept for it. -->
+      <!-- The signup itself lives on the home page (#601): its Turnstile key and
+           same-origin request would not work if this page moved. The CSS for a
+           video in this spot (.flank__media--video) is kept. -->
+      <p class="next-batch">
+        Missed the Kickstarter?
+        <a class="btn btn--loud" href="https://prismmtg.com/#next-batch">Hear about the next batch</a>
+      </p>
+
       <section class="flank flank--media">
         <div class="flank__media">
           <!-- Not lazy: this is the first thing under the masthead. -->

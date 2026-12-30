@@ -92,6 +92,8 @@
           </div>
         </section>
 
+ 
+
         <wa-divider style="--spacing: var(--wa-space-2xl);"></wa-divider>
 
         <!-- How It Works -->
@@ -128,8 +130,8 @@
           </div>
         </section>
 
-
-        <wa-divider style="--spacing: var(--wa-space-2xl);"></wa-divider>
+       
+                <wa-divider style="--spacing: var(--wa-space-2xl);"></wa-divider>
 
         <!-- Site-wide total from /api/prism-savings (cached daily). Hidden until
              it loads, so a failed fetch shows nothing rather than $0. -->
@@ -143,11 +145,28 @@
           <div class="wa-stack wa-gap-3xs" style="max-width: 32ch;">
             <p class="wa-body-l" style="margin: 0; font-weight: 500;">saved by PRISM players</p>
             <p class="wa-caption-s" style="color: var(--wa-color-neutral-text-subtle); margin: 0;">
-              <span id="site-savings-copies"></span> duplicate copies across every synced PRISM. Approximate, priced at each card’s default-printing USD price (foil or etched if no regular price).
+              <span id="site-savings-copies"></span> duplicate copies across every synced PRISM.<br/> <small>Approximate, priced at each card’s default-printing USD price (foil or etched if no regular price). </small>
             </p>
             <a class="wa-caption-s" href="stats.html">See all PRISM stats</a>
           </div>
         </section>
+
+<wa-divider style="--spacing: var(--wa-space-2xl);"></wa-divider>
+        <!-- Next batch signup (#601). links.html links to #next-batch. -->
+        <section id="next-batch" class="wa-stack wa-gap-m" style="max-width: 32rem; margin: 0 auto; scroll-margin-top: calc(var(--header-height, 4.5rem) + var(--wa-space-m));">
+          <h2 class="wa-heading-2xl" style="text-align: center;">Missed the Kickstarter?</h2>
+          <p style="text-align: center; margin: 0;">Sign up here to be notified of the next batch.</p>
+          <form id="next-batch-form" class="wa-stack wa-gap-m" novalidate>
+            <wa-input type="email" name="email" label="Email" autocomplete="email" required></wa-input>
+            <!-- Same words as CONSENT_TEXT in next-batch-edge.ts (tests/next-batch.test.js). -->
+            <wa-checkbox name="consent" required>Email me news about the next Spirit Guide batch. <small>Unsubscribe at any time. Check our Privacy Policy for details</small></wa-checkbox>
+            <div id="next-batch-turnstile"></div>
+            <wa-button type="submit" variant="brand">Sign me up</wa-button>
+          </form>
+          <p id="next-batch-status" role="status" tabindex="-1" style="text-align: center; margin: 0;"></p>
+          <p class="wa-caption-s" style="text-align: center; margin: 0;"><a href="privacy.html">Privacy Policy</a></p>
+        </section>
+
 
         <wa-divider style="--spacing: var(--wa-space-2xl);"></wa-divider>
    <!-- Before / After -->
@@ -388,8 +407,17 @@
       import { formatUsd as usd } from './js/modules/savings.js';
       import { DEFAULT_COLORS } from './js/modules/processor.js';
       import { initHeroLight } from './js/hero-light.js';
+      import { initNextBatch } from './js/next-batch.js';
       initLayout({ activePage: 'home' });
       initMembershipPitch();
+      initNextBatch(document.getElementById('next-batch-form'));
+
+      // Images and upgrading components move the page after the browser's own hash scroll.
+      if (location.hash === '#next-batch') {
+        const ready = ['wa-page', 'wa-input', 'wa-checkbox', 'wa-button'].map(n => customElements.whenDefined(n));
+        ready.push(new Promise(resolve => addEventListener('load', resolve, { once: true })));
+        Promise.all(ready).then(() => setTimeout(() => document.getElementById('next-batch').scrollIntoView(), 100));
+      }
 
       initHeroLight(document.getElementById('home-hero'), DEFAULT_COLORS.slice(0, 5)).catch(console.warn);
 

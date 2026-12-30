@@ -20,6 +20,7 @@
 
 import { missingEnv } from './lib/stripe-helpers.js';
 import { corsHelpers, SITE } from './lib/cors.js';
+import { verifyTurnstile } from './lib/turnstile.js';
 
 const { getCorsHeaders, jsonResponse } = corsHelpers({ allowMethods: 'POST, OPTIONS', allowHeaders: 'Content-Type, Authorization' });
 
@@ -78,11 +79,7 @@ export default async function handler(request: Request): Promise<Response> {
   }
 
   try {
-    const verify = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-      method: 'POST',
-      body: new URLSearchParams({ secret: Deno.env.get('TURNSTILE_SECRET_KEY') as string, response: body.turnstileToken }),
-    });
-    if (!(await verify.json().catch(() => null))?.success) {
+    if (!(await verifyTurnstile(body.turnstileToken, Deno.env.get('TURNSTILE_SECRET_KEY')))) {
       return jsonResponse(request, 403, { error: 'The human check failed. Try again.' });
     }
 

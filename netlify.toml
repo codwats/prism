@@ -40,6 +40,10 @@
   function = "commission-edge"
 
 [[edge_functions]]
+  path = "/api/next-batch"
+  function = "next-batch-edge"
+
+[[edge_functions]]
   path = "/api/gallery-artist"
   function = "gallery-artist-edge"
 

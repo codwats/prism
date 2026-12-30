@@ -18,7 +18,7 @@ import { parseCsv } from './backer-codes.mjs';
 import { render, C, SANS } from './build-email-templates.mjs';
 
 const FROM = 'PRISM <accounts@prismmtg.com>';
-const REPLY_TO = 'prismmtg@gmail.com';
+const REPLY_TO = 'hello@prismcardco.com';
 const BATCH = 100; // Resend's most per batch call
 const CODE = /^PRISM-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
 const claimUrl = code => `https://prismmtg.com/profile.html#claim=${code}`;

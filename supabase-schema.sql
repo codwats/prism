@@ -3046,3 +3046,46 @@ BEGIN;
   ALTER TABLE deck_cards
     ADD COLUMN IF NOT EXISTS printing JSONB DEFAULT NULL;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Next batch signups (#601)
+-- ============================================
+-- "Missed the Kickstarter?" on the home page. Each row is the record of consent:
+-- the address, the wording shown and when. /api/next-batch writes it with the
+-- service role. News goes out through Shopify, imported by hand; delete the row
+-- of anyone who asks to be removed. No tie to an account, so deleting one leaves
+-- the signup. Run before deploying the function.
+-- Safe to re-run (IF NOT EXISTS).
+-- Tests: tests/next-batch.sql.
+BEGIN;
+  CREATE TABLE IF NOT EXISTS next_batch_signups (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email TEXT NOT NULL,
+    consent_text TEXT NOT NULL,
+    consented_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS next_batch_signups_email_key
+    ON next_batch_signups (lower(email));
+
+  ALTER TABLE next_batch_signups ENABLE ROW LEVEL SECURITY;
+  -- next_batch_signups: RLS enabled, zero policies — service role only.
+
+  -- A repeat does nothing. A plain insert would raise a unique violation, and
+  -- Postgres logs that with the address in it. False means already on the list.
+  CREATE OR REPLACE FUNCTION add_next_batch_signup(p_email TEXT, p_consent_text TEXT)
+    RETURNS boolean
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    INSERT INTO next_batch_signups (email, consent_text) VALUES (p_email, p_consent_text)
+      ON CONFLICT (lower(email)) DO NOTHING;
+    RETURN FOUND;
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION add_next_batch_signup(TEXT, TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION add_next_batch_signup(TEXT, TEXT) FROM anon;
+  REVOKE EXECUTE ON FUNCTION add_next_batch_signup(TEXT, TEXT) FROM authenticated;
+  GRANT EXECUTE ON FUNCTION add_next_batch_signup(TEXT, TEXT) TO service_role;
+COMMIT;
