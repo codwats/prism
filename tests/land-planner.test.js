@@ -272,9 +272,18 @@ test('the confirm window lists what the save leaves to mark when a claim overlap
 	L.saveLandPlan(prism, 'Island', [group(1, ['A', 'B']), group(2, ['A'])]);
 	prism.markedCards = [island(prism).batches.find((b) => b.participantIds.join() === 'A').key];
 	const next = [group(1, ['A'], { painted: true }), group(2, ['A']), group(1, ['B'])];
-	const listed = N.saveRows(prism, 'island', next).filter((r) => r.marks.map((m) => m.name).join() === 'A' || r.add.length);
+	const listed = brief(N.saveRows(prism, 'island', next));
 	L.saveLandPlan(prism, 'Island', next);
 	const a = island(prism).batches.find((b) => b.participantIds.join() === 'A');
 	assert.equal(prism.markedCards.includes(a.key), false);
-	assert.ok(listed.length, 'a batch saved as To mark is listed');
+	assert.deepEqual(listed, ['new 1 (A)', 'new 1 (B)']);
+});
+
+test('a land whose every group is claimed painted is all Done after saving', () => {
+	const prism = abc();
+	const draft = N.loadDraft(prism, 'island');
+	assert.equal(N.doneAfterSave(prism, 'island', draft), false);
+	draft.groups.forEach((g) => { g.painted = true; });
+	assert.equal(N.doneAfterSave(prism, 'island', draft), true);
+	assert.deepEqual(prism.markedCards, [], 'asking changes nothing');
 });

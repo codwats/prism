@@ -7,6 +7,7 @@ import { processCards, marksForParticipants } from './processor.js';
 import { fitPlan, saveLandPlan, useSuggestedSplit, deckQuantities, paintedBatches, setPlan } from './land-plan.js';
 import { POOL_MARK_COLOR } from './pool-mark.js';
 import { printingLabel } from './printings.js';
+import { isCardDone } from '../core/utils.js';
 
 const sum = (list, of) => list.reduce((n, x) => n + of(x), 0);
 const sig = (ids) => [...ids].sort().join();
@@ -83,7 +84,10 @@ function trim(prints, max) {
   }).filter((p) => p.copies);
 }
 
-/** The group now holds `copies`; printings past that are dropped, last first. */
+/**
+ * The group now holds `copies`; printings past that are dropped, last first.
+ * More copies than before were not all painted, so that claim is cleared.
+ */
 export function setCopies(g, copies) {
   const next = Math.max(1, Math.floor(copies) || 1);
   if (next > g.copies) g.painted = false;
@@ -91,7 +95,10 @@ export function setCopies(g, copies) {
   g.prints = trim([...(g.prints || [])].reverse(), g.copies).reverse();
 }
 
-/** `copies` of a printing for a group: free copies first, then the earliest chosen. */
+/**
+ * `copies` more of a printing for a group, up to its size. They take free copies
+ * first, then those of the earliest other printing.
+ */
 export function choosePrint(g, key, copies) {
   const n = Math.max(1, Math.min(copies || 1, g.copies));
   const others = (g.prints || []).filter((p) => p.key !== key);
@@ -246,8 +253,9 @@ export function saveRows(prism, name, groups) {
         if (n) old.push({ ...e, n, hasPool });
       }
     }
-    if (e.now > e.was) gaps.push({ ...e, n: e.now - e.was, // A claim can cover sleeves already ticked: count it as saveLandPlan does
-    done: Math.min(e.now - e.was, Math.max(0, e.said - e.was)) });
+    // A claim can cover sleeves already ticked: count it as saveLandPlan does
+    const n = e.now - e.was;
+    if (n > 0) gaps.push({ ...e, n, done: Math.min(n, Math.max(0, e.said - e.was)) });
   }
 
   const rows = [];
@@ -305,6 +313,14 @@ export function saveDraft(prism, name, draft) {
   saveLandPlan(prism, name, draft.groups);
   // The same split as suggested is no plan. Going through the plan first keeps "already painted".
   if (suggested) useSuggestedSplit(prism, name);
+}
+
+/** Whether every sleeve of the land reads Done once `draft` (null: the suggested split) is saved. */
+export function doneAfterSave(prism, name, draft) {
+  const next = structuredClone(prism);
+  if (draft) saveDraft(next, name, draft);
+  else useSuggestedSplit(next, name);
+  return isCardDone(landCard(next, name), new Set(next.markedCards));
 }
 
 // WUBRG, each Snow-Covered land after its plain one, then Wastes

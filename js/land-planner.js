@@ -9,7 +9,7 @@ import { getCurrentPrism, savePrism } from './modules/storage.js';
 import { fetchCard } from './modules/scryfall.js';
 import { processCards } from './modules/processor.js';
 import { isBasicLand } from './modules/parser.js';
-import { useSuggestedSplit, deckQuantities, paintedBatches } from './modules/land-plan.js';
+import { useSuggestedSplit, deckQuantities } from './modules/land-plan.js';
 import * as N from './modules/land-planner.js';
 import { printingLabel } from './modules/printings.js';
 import { showPrintingDialog, setupPrintingPicker } from './modules/printing-picker.js';
@@ -19,7 +19,7 @@ import { showError, showSuccess } from './core/notifications.js';
 const $ = (id) => document.getElementById(id);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // Escaped, for innerHTML: a deck list can put markup after " // " in a land's name
-const lands = (n, name) => esc(plural(n, name, name.endsWith('s') ? name : `${name}s`));
+const landCount = (n, name) => esc(plural(n, name, name.endsWith('s') ? name : `${name}s`));
 
 let readOnly = true;
 let land = new URLSearchParams(location.search).get('land')?.toLowerCase() || '';
@@ -146,7 +146,8 @@ function render(focus = document.activeElement?.dataset?.k) {
 }
 
 async function restoreFocus(key) {
-  const el = document.querySelector(`[data-k="${CSS.escape(key)}"]`) ?? document.querySelector('[data-k="add"]');
+  const el = document.querySelector(`[data-k="${CSS.escape(key)}"]:not([disabled])`)
+    ?? document.querySelector('[data-k="add"]') ?? document.querySelector('[data-k^="tile-"]');
   if (!el) return;
   await el.updateComplete;
   el.focus();
@@ -191,7 +192,7 @@ function renderSummary() {
     return `<wa-callout variant="warning">
       <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
       <div class="wa-stack wa-gap-s">
-        <span><strong>${esc(deck.name)}</strong> is new. Its ${lands(need, card.name)} are not in your plan, so PRISM counts them as extra copies.</span>
+        <span><strong>${esc(deck.name)}</strong> is new. Its ${landCount(need, card.name)} are not in your plan, so PRISM counts them as extra copies.</span>
         <div class="wa-cluster wa-gap-s">
           ${cost ? `<wa-button class="lp-share" size="s" variant="warning" data-act="share" data-deck="${esc(id)}" data-need="${need}" data-k="share-${esc(id)}">Share ${plural(cost, 'copy', 'copies')} (adds a mark to ${plural(cost, 'sleeve')})</wa-button>` : ''}
           <wa-button size="s" appearance="outlined" data-act="hand" data-deck="${esc(id)}" data-k="hand-${esc(id)}">Place by hand</wa-button>
@@ -201,12 +202,13 @@ function renderSummary() {
   }).join('');
 
   // Copies a planned deck gained have no tile yet, but Mark sleeves shows them
-  const loose = readOnly ? 0 : counts.reduce((n, c) => Math.max(n, c.need - c.placed), 0);
+  // Mark sleeves follows the saved plan, not this draft
+  const loose = !readOnly && N.deckCounts(prism, land, N.loadDraft(prism, land)).some((c) => c.need > c.placed);
   const unplaced = loose ? `<p class="wa-caption-m">Copies still to place are split the suggested way on Mark sleeves until you save them in the plan.</p>` : '';
 
   $('lp-summary').innerHTML = `
     <div class="wa-split wa-gap-m">
-      <p class="wa-heading-l">${lands(total, card.name)}<span class="wa-body-m wa-color-text-quiet">, ${difference}</span></p>
+      <p class="wa-heading-l">${landCount(total, card.name)}<span class="wa-body-m wa-color-text-quiet">, ${difference}</span></p>
       <div class="wa-cluster wa-gap-s">${actions}</div>
     </div>
     ${unknown}${warnings}
@@ -292,7 +294,10 @@ function pickPrinting(g, i = null) {
       render(null);
     },
     // Choosing every copy removes the button that opened this
-    onClosed: () => restoreFocus(document.querySelector(`[data-k="${back}"]`) ? back : `tile-${g.id}`),
+    onClosed: () => {
+      const tile = view?.draft.groups.includes(g) ? g : view?.draft.groups[0];
+      restoreFocus(document.querySelector(`[data-k="${back}"]`) ? back : `tile-${tile?.id}`);
+    },
   });
   if (old) $('printing-dialog').setAttribute('label', `Change ${printingLabel(old.key)}`);
 }
@@ -300,6 +305,13 @@ function pickPrinting(g, i = null) {
 // --- Confirm window ---
 
 let saving = null; // 'save' or 'suggested'
+let shown = null; // what the confirm window describes
+
+// The window goes stale when its draft is replaced or its rows change
+function describes() {
+  const rows = N.saveRows(view.prism, land, saving === 'suggested' ? null : view.draft.groups);
+  return JSON.stringify([rows, view.draft.unknown]);
+}
 
 function saveRow(row) {
   const { card } = view;
@@ -333,8 +345,9 @@ function confirmSave(kind) {
        <ul class="lp-save-list">${rows.map(saveRow).join('')}</ul>
        <p class="wa-caption-m">${rows.some((r) => r.kind === 'repaint') ? 'You can use new sleeves instead of repainting. ' : ''}This list is only shown now, so copy it if you'll paint later.</p>
        <div><wa-button size="s" appearance="outlined" data-act="copy"><wa-icon slot="start" name="copy"></wa-icon>Copy list</wa-button></div>`
-    : `<p>${paintedBatches(card, prism.markedCards).stripes.length ? 'Your painted sleeves already match this plan.' : 'This adds nothing to paint. Sleeves still to mark are on Mark sleeves.'}</p>`);
+    : `<p>${N.doneAfterSave(prism, land, kind === 'suggested' ? null : draft) ? 'Your sleeves already match this plan.' : 'This adds nothing to paint. Sleeves still to mark are on Mark sleeves.'}</p>`);
   dialog.dataset.copy = N.listText(card.name, rows);
+  shown = { draft, data: describes() };
   loadArt($('lp-save-body'));
   dialog.setAttribute('open', '');
 }
@@ -465,9 +478,13 @@ function wire() {
   });
   // A sync in this tab, or a save in another: a draft made from older data must not be saved over it
   const refresh = () => {
-    // The confirm window describes the old data: its land, its marks, its rows
-    $('lp-save-dialog').removeAttribute('open');
     if (!main.hidden) render();
+    // Saves that leave the confirm window true (the card cache, a preference) keep it open
+    const dialog = $('lp-save-dialog');
+    if (!dialog.hasAttribute('open') || (view?.draft === shown.draft && describes() === shown.data)) return;
+    // The control that opened it has been redrawn
+    dialog.addEventListener('wa-after-hide', () => restoreFocus(saving), { once: true });
+    dialog.removeAttribute('open');
   };
   window.addEventListener('prism:saved', refresh);
   window.addEventListener('storage', refresh);
