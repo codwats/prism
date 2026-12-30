@@ -2352,6 +2352,24 @@ test('two tabs signing in to a new account together both keep every PRISM', asyn
 	});
 });
 
+test('a page that has not heard of a Lapse changes nothing in the cloud, and its edits go up after rejoining (#597)', async (t) => {
+	t.mock.method(console, 'error', () => {});
+	const id = await seed();
+	const before = cloudRow(id);
+	const statuses = [];
+	const stop = S.onSyncStatusChange((status) => statuses.push(status));
+	account.lapsed = true;
+	await on('A', T(10), () => { editCards('Alpha', [card('Lapsed')]); deleteDeck('Beta'); });
+	await on('A', T(11), sync);
+	assert.deepEqual(cloudRow(id), before);
+	assert.equal(statuses.at(-1), 'failed');
+	account.lapsed = false;
+	await on('A', T(12), sync);
+	stop();
+	await bothHold(id, ['Alpha']);
+	await on('B', T(31), () => assert.deepEqual(cardNames(deck(prism(), 'Alpha')), ['Lapsed']));
+});
+
 // ============================================================================
 // Deck history (#495)
 // ============================================================================

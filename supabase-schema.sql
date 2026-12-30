@@ -3205,6 +3205,13 @@ BEGIN;
   DECLARE
     v_deck JSONB;
   BEGIN
+    -- RLS gates only INSERT, which an upsert passes through and the UPDATEs and
+    -- DELETE below do not. This save comes before the PRISM's upsert, so a page
+    -- that has not heard of a Lapse would get its deck changes in.
+    IF NOT is_entitled() THEN
+      RAISE EXCEPTION 'not a Member: cloud saves are paused' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
     -- Locks the PRISM's row too, so two saves of it run one after the other.
     UPDATE prisms SET split_groups = p_split_groups
       WHERE id = p_prism_id AND COALESCE(split_groups, '[]') = p_expected_split_groups;

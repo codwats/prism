@@ -117,6 +117,39 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- A lapsed account: refused as the upserts of prisms and decks are (their INSERT
+-- policies), whatever it sends, an edit, split groups or a delete.
+UPDATE public.app_config SET value = 'true'::jsonb WHERE key = 'payment_enforcement';
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE
+  mine CONSTANT UUID := '59700000-0000-0000-0001-000000000001';
+  before CONSTANT TEXT := pg_temp.cloud();
+  held CONSTANT JSONB := (SELECT split_groups FROM public.prisms WHERE id = '59700000-0000-0000-0001-000000000001');
+  sent JSONB[];
+BEGIN
+  FOREACH sent SLICE 1 IN ARRAY ARRAY[
+    [jsonb_build_array(pg_temp.deck(4, 'Lapsed edit', 3, NULL, '2026-03-01T00:00:00Z', '2026-02-03T00:00:00Z', 'Edited')), held, '{}'::jsonb],
+    ['[]'::jsonb, '[]'::jsonb, '{}'::jsonb],
+    ['[]'::jsonb, held, '{"59700000-0000-0000-0002-000000000004": "2027-01-01T00:00:00Z"}'::jsonb]
+  ] LOOP
+    BEGIN
+      PERFORM public.save_prism_decks(mine, sent[1], sent[2], held, sent[3]);
+      RAISE EXCEPTION 'a lapsed account saved %', sent USING ERRCODE = 'assert_failure';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  ASSERT pg_temp.cloud() = before, 'a lapsed save must change nothing: ' || pg_temp.cloud();
+END $$;
+RESET ROLE;
+INSERT INTO public.founders (user_id) VALUES ('59700000-0000-0000-0000-000000000001');
+SET LOCAL ROLE authenticated;
+SELECT public.save_prism_decks('59700000-0000-0000-0001-000000000001', '[]', split_groups, split_groups,
+  '{"59700000-0000-0000-0002-000000000004": "2027-01-01T00:00:00Z"}')
+  FROM public.prisms WHERE id = '59700000-0000-0000-0001-000000000001';
+DO $$ BEGIN ASSERT pg_temp.cloud() NOT LIKE '%Shared id%', 'a Member saves again: ' || pg_temp.cloud(); END $$;
+RESET ROLE;
+
 DO $$
 BEGIN
   ASSERT (SELECT split_groups FROM public.prisms WHERE id = '59700000-0000-0000-0001-000000000002') = '[]',

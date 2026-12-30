@@ -89,10 +89,15 @@ const { listedRemovals, openRemovals } = await import('../js/modules/swap.js');
 const { state } = await import('../js/core/state.js');
 const { handleEditClick, handleEditConfirm, setCardMarked } = await import('../js/features/deck-list.js');
 const { handleDeckSubmit, openAddDeckDialog } = await import('../js/features/deck-form.js');
+const { renameCards, withFullNames } = await import('../js/modules/card-names.js');
 state.elements = new Proxy({}, { get: (t, k) => (t[k] ??= fakeElement()) });
 await ensureAuthReady();
 
-const T = (min) => new Date(Date.parse('2026-11-01T10:00:00.000Z') + min * 60000).toISOString();
+// Each test runs an hour after the last: Scryfall's 500 ms chain waits past its
+// last request, which would push a clock set back past the times a test names.
+let hour = 0;
+test.beforeEach(() => { hour += 1; });
+const T = (min) => new Date(Date.parse('2026-11-01T10:00:00.000Z') + (hour * 60 + min) * 60000).toISOString();
 const card = (name, quantity = 1) => ({ name, quantity, isCommander: false, isBasicLand: false });
 const SLOTS = { A: [1, '#FF0000'], B: [2, '#0000FF'], C: [3, '#00FF00'], D: [4, '#FFFF00'] };
 const deck = (id, cards, extra = {}) =>
@@ -398,11 +403,102 @@ test('an edit that also renames counts as an edit on a device whose clock is beh
 	});
 });
 
+// #598 x sync: a deck changed on another device still holds the half, and wins the merge.
+for (const [what, half, fields] of [
+	['color', 'Ice', { color: '#123456' }], ['name', 'Ice', { name: 'Renamed' }], ['bracket', 'Fire', { bracket: 4 }], ['Move', 'Fire', { stripePosition: 9 }],
+]) {
+	const change = () => {
+		const d = state.currentPrism.decks.find((x) => x.id === 'B');
+		Object.assign(d, fields);
+		state.currentPrism.updatedAt = d.updatedAt = new Date().toISOString();
+		S.savePrism(state.currentPrism);
+	};
+	const renameOnA = async () => { reload(); await edit('C', '1 Fire // Ice\n1 Opt'); await sync(); };
+	const oneCard = async () => {
+		await shows(5, ['Fire // Ice: B+C x1 ✓', 'Opt: C x1'], []);
+		await shows(6, ['Fire // Ice: B+C x1 ✓', 'Opt: C x1'], []);
+		const kept = state.currentPrism.decks.find((d) => d.id === 'B');
+		for (const [field, value] of Object.entries(fields)) assert.equal(kept[field], value);
+		assert.deepEqual(cloudRow(state.currentPrism.id).decks.flatMap((d) => d.deck_cards.map((c) => c.card_name)).sort(), ['Fire // Ice', 'Fire // Ice', 'Opt']);
+	};
+
+	test(`a ${what} change waiting to sync keeps the card shared and Done when another device renamed it`, async () => {
+		await onBoth({ B: `1 ${half}`, C: `1 ${half}` }, [half]);
+		await on('B', T(2), async () => { reload(); change(); });
+		await on('A', T(3), renameOnA);
+		await on('B', T(4), sync);
+		await oneCard();
+	});
+
+	test(`a ${what} change synced before the rename keeps the card shared and Done`, async () => {
+		await onBoth({ B: `1 ${half}`, C: `1 ${half}` }, [half]);
+		await on('B', T(2), async () => { reload(); change(); await sync(); });
+		await on('A', T(3), renameOnA);
+		await oneCard();
+	});
+
+	test(`a ${what} change on a page open since before the rename keeps the card shared and Done`, async () => {
+		await onBoth({ B: `1 ${half}`, C: `1 ${half}` }, [half]);
+		let page;
+		await on('B', T(1), () => { reload(); page = state.currentPrism; });
+		await on('A', T(2), renameOnA);
+		await on('B', T(3), async () => { await load(); state.currentPrism = page; change(); });
+		await on('B', T(4), async () => { state.currentPrism = page; await sync(); });
+		await oneCard();
+	});
+}
+
+test('the one deck that runs the card, edited on both devices: the card stays Done', async () => {
+	await onBoth({ B: '1 Ice\n1 Opt' }, ['Ice', 'Opt']);
+	await on('A', T(2), async () => { reload(); await edit('B', '1 Ice\n1 Opt\n1 Shock'); await sync(); });
+	await on('B', T(3), async () => { reload(); setList('B', '1 Ice\n1 Ponder'); await sync(); });
+	await shows(4, ['Fire // Ice: B x1 ✓', 'Ponder: B x1'], []);
+});
+
+test('a tick or un-tick and a proxy count made under the half after another device renamed it hold', async () => {
+	for (const ticked of [true, false]) {
+		await on('A', T(0), async () => { start({ B: '1 Ice', C: '1 Ice' }, ticked ? ['Ice'] : [], { useProxies: true, proxies: { ice: 1 } }); await sync(); });
+		await on('B', T(1), async () => { await load(); S.setCurrentPrism(S.getAllPrisms()[0].id); });
+		await on('A', T(2), async () => { reload(); await edit('C', '1 Ice\n1 Opt'); await sync(); });
+		await on('B', T(3), async () => {
+			reload();
+			setCardMarked('Ice', !ticked);
+			state.currentPrism.proxies = { ice: 2 };
+			S.savePrism(state.currentPrism);
+			await sync();
+		});
+		await shows(4, [`Fire // Ice: B+C x1${ticked ? '' : ' ✓'}`, 'Opt: C x1'], []);
+		assert.deepEqual(state.currentPrism.proxies, { fire: 2 });
+		hour += 1;
+	}
+});
+
+test('a rename and a slot repair of one version of a deck never give it the same date (#596)', () => {
+	const at = Date.parse(T(0));
+	const past = (d) => Date.parse(d.updatedAt) - at;
+	const onSlot = (id, stripePosition, min) => createDeck({ id, name: id, bracket: 2, color: '#FF0000', stripePosition, createdAt: T(min), updatedAt: T(0), cards: [card('Ice')] });
+	// The last deck shares slot 1 (or 25) with the first; every slot but `free` on that side is taken.
+	const repaired = Array.from({ length: 48 }, (_, i) => i + 1).filter((slot) => slot !== 1 && slot !== 25).map((free) => {
+		const first = free > 24 ? 25 : 1;
+		const taken = Array.from({ length: 24 }, (_, i) => first + i).filter((slot) => slot !== free);
+		const prism = { ...createPrism('P'), updatedAt: T(0), decks: [...taken.map((slot) => onSlot(`S${slot}`, slot, -9)), onSlot('moved', first, -1)] };
+		const moved = S.mergePrismVersions(prism, structuredClone(prism)).decks.find((d) => d.id === 'moved');
+		assert.equal(moved.stripePosition, free);
+		return past(moved);
+	});
+	const deckToRename = { ...onSlot('moved', 1, -1), cards: ['Ice', 'Tear', 'Insectile'].map((name) => card(name)) };
+	const prism = { ...createPrism('P'), updatedAt: T(0), decks: [deckToRename] };
+	const renamed = ['Ice', 'Tear', 'Insectile'].map((half) => {
+		renameCards(prism, new Map([[half.toLowerCase(), `Front of ${half} // ${half}`]]));
+		return past(prism.decks[0]);
+	});
+	assert.equal(new Set([...repaired, ...renamed, 0]).size, 46 + 3 + 1, `repairs ${repaired}, renames ${renamed}`);
+});
+
 // ---------------------------------------------------------------------------
 // Swap Planner
 // ---------------------------------------------------------------------------
 
-const { withFullNames } = await import('../js/modules/card-names.js');
 const { rankComparables } = await import('../js/modules/comparables.js');
 const { applySwap } = await import('../js/modules/swap.js');
 

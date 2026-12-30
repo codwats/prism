@@ -77,7 +77,7 @@ const visible = (table, r, uid) => (table === 'prisms' || table === 'surplus_car
 function refusal(table, r, uid) {
 	const refused = (message) => ({ code: '42501', message: `${message} for table "${table}"` });
 	if (!visible(table, r, uid)) return refused(RLS);
-	if (table === 'surplus_cards' && account.lapsed) return refused(RLS); // its INSERT policy, an upsert's too
+	if (['prisms', 'decks', 'planned_swaps', 'surplus_cards'].includes(table) && account.lapsed) return refused(RLS); // their INSERT policies, an upsert's too
 	const existing = tables[table].get(keyOf(table, r));
 	return existing && !visible(table, existing, uid) ? refused(`${RLS} (USING expression)`) : null;
 }
@@ -220,6 +220,7 @@ async function savePrismDecks(args) {
 	}
 	if (ids.filter((id) => failDecksOnce.delete(id)).length) return { data: null, error: { message: 'network error' } };
 
+	if (account.lapsed) return { data: null, error: { code: '42501', message: 'not a Member: cloud saves are paused' } };
 	const refused = (message) => ({ data: null, error: { code: 'P0001', message } });
 	const row = tables.prisms.get(args.p_prism_id);
 	if (!row || !visible('prisms', row, uid) || !isDeepStrictEqual(row.split_groups ?? [], args.p_expected_split_groups)) return refused('split groups saved on another device during this save');

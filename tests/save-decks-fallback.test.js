@@ -3,7 +3,7 @@
 // fallback, once taken, holds for the rest of the process.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, missingRpcs, cloudRow } from './helpers/two-devices.mjs';
+import { on, account, missingRpcs, cloudRow } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -53,4 +53,23 @@ test('without the RPC, a split, a new deck and a deleted deck still reach the ot
 		assert.deepEqual(p.splitGroups.map((g) => g.childDeckIds.length), [2]);
 		assert.equal(cloudRow(p.id).decks.length, 3);
 	});
+});
+
+test('without the RPC, a page that has not heard of a Lapse changes nothing in the cloud', async (t) => {
+	t.mock.method(console, 'error', () => {});
+	const cloud = () => cloudRow(S.getCurrentPrism().id);
+	const before = await on('A', T(30), async () => { await S.syncWithSupabase(); return cloud(); });
+	account.lapsed = true;
+	const beta = (p) => p.decks.find((d) => d.name === 'Beta').id;
+	await on('A', T(31), async () => {
+		S.savePrism(P.updateDeckInPrism(S.getCurrentPrism(), beta(S.getCurrentPrism()), { cards: [card('Lapsed')] }));
+		await S.forceSyncCurrentPrism();
+		assert.deepEqual(cloud(), before, 'an edit went up');
+		const noDecks = { ...S.getCurrentPrism(), decks: [], splitGroups: [], updatedAt: T(32) };
+		S.savePrism(noDecks);
+		await S.forceSyncCurrentPrism();
+		assert.deepEqual(cloud(), before, 'a delete went up');
+	});
+	account.lapsed = false;
+	await on('A', T(33), async () => { await S.forceSyncCurrentPrism(); assert.deepEqual(cloud().decks, [], 'a Member again, and it goes up'); });
 });

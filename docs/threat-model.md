@@ -91,7 +91,7 @@ Supabase is configured by hand from `supabase-schema.sql`, and the live database
 - reached by: P1, P3
 - input: claim codes, email address, `#claim=` fragment
 - invariants:
-  - I9 Adding a PRISM or deck to the cloud needs `is_entitled()`. Enforced: `supabase-schema.sql` INSERT policies.
+  - I9 Adding a PRISM or deck to the cloud needs `is_entitled()`, and so does `save_prism_decks`. Enforced: `supabase-schema.sql` INSERT policies, the check in `save_prism_decks`.
   - I10 A code or allowlist email grants once, also after the account is deleted. Enforced: `redeem_backer_code`, `redeem_year_code`, `claim_backer_membership`.
   - I11 An email claim needs a confirmed address. Enforced: `claim_backer_membership` `email_confirmed_at`.
   - I12 Ten wrong codes an hour per account. Enforced: `backer_code_attempts`.

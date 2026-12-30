@@ -4,8 +4,8 @@ Helps MTG players who share cards across decks mark sleeves with colored stripes
 
 ## Read before touching
 
-- **Storage, cloud sync, auth init, deck history, Surplus list** (`storage.js`, `deck-history.js`, `surplus.js`, `card-details.js`, `auth.js`, `syncState`, build.html sync UI) → `docs/agents/sync.md`
-- **Marks, batches, split groups, decklist parsing, Swap** (`processor.js`, `parser.js`, `swap.js`, `sleeve-reuse.js`, `results.js`, `deck-form.js`, `deck-list.js`, `list-edits.js`, `markedCards`/`removedCards`) → `docs/agents/marking.md`
+- **Storage, cloud sync, auth init, deck history, Surplus list** (`storage.js`, `deck-history.js`, `surplus.js`, `card-details.js`, `auth.js`, `turnstile.js`, `syncState`, build.html sync UI) → `docs/agents/sync.md`
+- **Marks, batches, split groups, decklist parsing, Swap** (`processor.js`, `parser.js`, `card-names.js`, `swap.js`, `sleeve-reuse.js`, `results.js`, `deck-form.js`, `deck-list.js`, `list-edits.js`, `markedCards`/`removedCards`) → `docs/agents/marking.md`
 - **Billing, Membership, entitlement, stats page** (`billing.js`, `stripe-*-edge.ts`, `founders`/`subscriptions`/`year_codes`/`app_config`, `isEntitled()`, `/redeem`, `stats.html`) → `docs/agents/billing.md`
 - **Deck export / `sourceUrl`** (`deck-export.js`, Copy for Moxfield/Archidekt) → `docs/agents/deck-export.md`
 - **Gallery** (`gallery.html`, `js/gallery.js`, `gallery_*` tables/RPCs, `gallery-artist`/`gallery-notify`/`commission` edge functions) → `docs/agents/gallery.md`

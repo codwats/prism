@@ -10,7 +10,12 @@ import { normalizeCardName } from './parser.js';
 import { processCards } from './processor.js';
 import { closeRemoval, markId, openRemovals, removalKey, removalOpenCopies, trackStaleMarks } from './swap.js';
 import { poolMarkKey, poolNameKey } from './pool-mark.js';
-import { isCardDone, isRemovedCardRow, markSingleBatchDone, passKeysForCard } from '../core/utils.js';
+import { clonePrism, isCardDone, isRemovedCardRow, markSingleBatchDone, passKeysForCard } from '../core/utils.js';
+
+// Prefix of a markTimes key that records a rename, `full:ice|Fire // Ice`. No
+// tick ever has it: it is there because markTimes sync, merge as a union and are
+// never pruned, so every copy of the PRISM learns the name (shareFullNames).
+const FULL_NAME = 'full:';
 
 /**
  * The names this PRISM holds that are one half of a card in `cards`, a list
@@ -46,11 +51,45 @@ export function withFullNames(prism) {
   return prism;
 }
 
+/**
+ * Versions of one PRISM about to merge or rebase (storage.js): a card one of them
+ * gave its full name gets it in all, or a deck changed on another device would
+ * bring the half back as a second card, without its tick. Returns them in order;
+ * one that changes is a copy, with the PRISM's date as it was.
+ */
+export function shareFullNames(versions) {
+  const known = versions.flatMap((version) => Object.keys(version.markTimes || {}))
+    .filter((key) => key.startsWith(FULL_NAME)).map((key) => key.slice(FULL_NAME.length).split('|'));
+  if (!known.length) return versions;
+  return versions.map((version) => {
+    const halves = new Set((version.decks || []).flatMap((d) => (d.cards || []).map((c) => c.name))
+      .filter((name) => !name.includes(' // ')).map(normalizeCardName));
+    const fullNames = new Map(known.filter(([half]) => halves.has(half)));
+    if (!fullNames.size) return version;
+    const next = clonePrism(version);
+    renameCards(next, fullNames, version.updatedAt);
+    return next;
+  });
+}
+
 /** Give each card in `fullNames` (fullNamesFor) its full name. Changes `prism`; the caller saves. */
 export function renameCards(prism, fullNames, now = new Date().toISOString()) {
   for (const full of new Set(fullNames.values())) {
     renameCard(prism, new Set([normalizeCardName(full), ...[...fullNames].filter(([, name]) => name === full).map(([key]) => key)]), full, now);
   }
+}
+
+const msPast = (time, ms) => new Date(Date.parse(time) + ms || Date.now()).toISOString();
+
+// A half's times go to the full name too, unless that has a later one: a merge
+// then compares the last change made under either name.
+function carryTimes(times = {}, nameNow) {
+  const carried = { ...times };
+  for (const [key, at] of Object.entries(times)) {
+    const to = nameNow(key);
+    if (!(Date.parse(carried[to]) >= Date.parse(at))) carried[to] = at;
+  }
+  return carried;
 }
 
 const visible = (batch) => batch.stripes.filter((s) => s.markType !== 'membership');
@@ -69,14 +108,17 @@ function renameCard(prism, keys, full, now) {
     for (const c of halves) c.name = full;
     // Just past the version it renames, with that one's time kept: an edit to or
     // a delete of this deck on another device wins the merge (getEditedAt, storage.js).
-    // 2 ms: an edit saved with it on a clock that is behind is dated 1 ms past (stampAfter).
+    // 2 ms, and 3 more per later rename: an edit saved with it on a clock that is
+    // behind is dated 1 ms past (stampAfter), a slot repair a multiple of 3 (slotMoveStamp).
     const last = deck.updatedAt || prism.updatedAt;
-    const at = new Date(Date.parse(last) + 2 || Date.now()).toISOString();
-    deck.renamed = { from: deck.renamed?.at === last ? deck.renamed.from : last, at };
+    const again = deck.renamed?.at === last;
+    const at = msPast(last, again ? 3 : 2);
+    deck.renamed = { from: again ? deck.renamed.from : last, at };
     deck.updatedAt = at;
   }
   for (const row of openRemovals(prism)) if (isRemovedCardRow(row) && isHalf(row.cardName)) renameRemoval(prism, row, full);
   const front = normalizeCardName(full);
+  prism.proxyTimes = carryTimes(prism.proxyTimes, (name) => (keys.has(name) ? front : name));
   for (const key of keys) {
     if (key === front || !prism.proxies?.[key]) continue;
     const { [key]: copies, ...others } = prism.proxies;
@@ -84,10 +126,12 @@ function renameCard(prism, keys, full, now) {
   }
   if (prism.plannedSwaps) {
     prism.plannedSwaps = prism.plannedSwaps.map((s) => (isHalf(s.incoming) || (s.outgoing && isHalf(s.outgoing))
-      ? { ...s, incoming: fullName(s.incoming), ...(s.outgoing && { outgoing: fullName(s.outgoing) }), updatedAt: now } : s));
+      ? { ...s, incoming: fullName(s.incoming), ...(s.outgoing && { outgoing: fullName(s.outgoing) }), updatedAt: msPast(s.updatedAt, 2) } : s));
   }
-  prism.markedCards = [...new Set((prism.markedCards || [])
-    .map((key) => key.replace(/^(pool:|proxy:)?([^|]+)/, (_, prefix = '', name) => prefix + fullName(name))))];
+  const keyNow = (key) => key.replace(/^(pool:|proxy:)?([^|]+)/, (_, prefix = '', name) => prefix + fullName(name));
+  prism.markedCards = [...new Set((prism.markedCards || []).map(keyNow))];
+  prism.markTimes = carryTimes(prism.markTimes, keyNow);
+  for (const half of keys) prism.markTimes[`${FULL_NAME}${half}|${full}`] = now;
   // Two variants that wrote the card differently now share it: their child marks go stale (#423).
   if (named.length > 1) trackStaleMarks(prism, before.map((c) => ({ ...c, name: fullName(c.name) })), now);
   const card = processCards(prism).find((c) => c.name === full);

@@ -5,6 +5,7 @@
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
 import { removalKey, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
+import { shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
@@ -191,8 +192,10 @@ function stampAfter(time, floor) {
 // What the slot repair stamps a deck or group it moves (#596): just after the version
 // it moved, not the clock, so a delete made after that version still wins. Plus the
 // slot, so two devices that pick different slots never stamp alike and end on one.
+// In steps of 3 ms: an edit steps 1 (stampAfter) and a rename 2 (card-names.js), so
+// neither shares a date with a repair of the same version.
 function slotMoveStamp(updatedAt, slot) {
-  return new Date(getTimestampMs(updatedAt) + slot).toISOString();
+  return new Date(getTimestampMs(updatedAt) + 3 * slot).toISOString();
 }
 
 function getEntityUpdatedAt(entity, fallback = null) {
@@ -356,6 +359,7 @@ const withoutPrintings = (decks = []) => decks.map(deck => ({
 }));
 
 function rebasePrism(base, mine, theirs) {
+  [base, mine, theirs] = shareFullNames([base, mine, theirs]);
   const next = { ...theirs };
   // One record: its own timestamp decides, as in mergePrismVersions (newer wins, ties mine).
   const ownTimed = [
@@ -443,8 +447,9 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   const previousDecks = new Map((previousPrism?.decks || []).map(deck => [deck.id, deck]));
   const previousGroups = new Map((previousPrism?.splitGroups || []).map(group => [group.id, group]));
   const deletedAt = nextPrism.updatedAt || new Date().toISOString();
-  // Past any stamp a slot repair of that version gets elsewhere, whatever this clock says (#596).
-  const stampDelete = item => stampAfter(deletedAt, slotMoveStamp(item.updatedAt, 48));
+  // Past any stamp a slot repair of that version gets elsewhere, renamed too (so 49,
+  // not 48), whatever this clock says (#596).
+  const stampDelete = item => stampAfter(deletedAt, slotMoveStamp(item.updatedAt, 49));
 
   for (const deckId of previousDeckIds) {
     if (!nextDeckIds.has(deckId)) {
@@ -764,6 +769,7 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     deletedSplitGroups: {}
   };
   coverOldSlotRepairs(cloudPrism, baseline);
+  [localPrism, cloudPrism] = shareFullNames([localPrism, cloudPrism]);
   const localUpdatedAt = localPrism.updatedAt || localPrism.createdAt || null;
   const cloudUpdatedAt = cloudPrism.updatedAt || cloudPrism.createdAt || null;
   const basePrism = getTimestampMs(localUpdatedAt) >= getTimestampMs(cloudUpdatedAt)
@@ -1041,7 +1047,7 @@ async function replaceDeckCardsFallback(supabase, { row, cards }) {
   return insError || null;
 }
 
-// What save_prism_decks does, one write at a time and checked against nothing:
+// What save_prism_decks does, one write at a time and checked for Membership only:
 // a deck or split another device saves meanwhile is written over (#513, #597).
 async function saveDecksFallback(supabase, prism, cloudPrism, decks, deletedDecks) {
   const write = async (what, request) => {
@@ -1049,6 +1055,10 @@ async function saveDecksFallback(supabase, prism, cloudPrism, decks, deletedDeck
     if (error) console.error(`Error ${what} in Supabase:`, error);
     return !error;
   };
+
+  // As save_prism_decks does: no policy gates replacing cards or deleting a deck.
+  const { data: entitled } = await supabase.rpc('is_entitled');
+  if (!entitled) return false;
 
   // A new deck's row goes up at the epoch, and every row gets its real
   // updated_at once its cards are saved: a device pulling in between must not
