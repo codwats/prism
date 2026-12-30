@@ -676,7 +676,7 @@ async function whileLoading(button, errorId, work) {
   try {
     await work();
   } catch (err) {
-    console.error('Sign-in link failed:', err);
+    console.error('Auth dialog error:', err);
     if (errorEl) {
       errorEl.textContent = err.message;
       errorEl.hidden = false;
@@ -684,6 +684,19 @@ async function whileLoading(button, errorId, work) {
   } finally {
     button.loading = false;
   }
+}
+
+// Runs a form's work on submit, by view name. Not while its button still spins:
+// a second Enter must not send the same human-check token twice.
+function onAuthSubmit(view, work) {
+  document.getElementById(`${view}-form`)?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submitBtn = document.getElementById(`btn-${view}-submit`);
+    if (submitBtn.loading) return;
+    const successEl = document.getElementById(`${view}-success`); // the login form has none
+    if (successEl) successEl.hidden = true;
+    await whileLoading(submitBtn, `${view}-error`, () => work(submitBtn, successEl));
+  });
 }
 
 // Clear all error and success messages
@@ -791,114 +804,28 @@ function setupAuthListeners() {
     btnBackToLogin.addEventListener('click', () => showAuthView('login'));
   }
 
-  // Login form submission
-  const loginForm = document.getElementById('login-form');
-  if (loginForm) {
-    loginForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const email = document.getElementById('login-email')?.value;
-      const password = document.getElementById('login-password')?.value;
-      const submitBtn = document.getElementById('btn-login-submit');
-      // A second Enter must not send the same token twice.
-      if (submitBtn?.loading) return;
-      const errorEl = document.getElementById('login-error');
+  onAuthSubmit('login', async () => {
+    const email = document.getElementById('login-email')?.value;
+    const password = document.getElementById('login-password')?.value;
+    await authCheck('login').run(token => signIn(email, password, token));
+    document.getElementById('auth-dialog')?.removeAttribute('open');
+  });
 
-      try {
-        if (submitBtn) submitBtn.loading = true;
-        if (errorEl) errorEl.hidden = true;
+  onAuthSubmit('signup', async (submitBtn, successEl) => {
+    const email = document.getElementById('signup-email')?.value;
+    await authCheck('signup').run(token => signUp(email, token));
+    logToSupabase('info', 'user_signed_up');
+    successEl.textContent = 'Check your email and open the link to choose your password. No email? You may already have an account, so try logging in or resetting your password.';
+    successEl.hidden = false;
+    submitBtn.disabled = true;
+  });
 
-        await authCheck('login').run(token => signIn(email, password, token));
-
-        // Close dialog on successful login
-        const dialog = document.getElementById('auth-dialog');
-        if (dialog) dialog.removeAttribute('open');
-      } catch (err) {
-        console.error('Login error:', err);
-        if (errorEl) {
-          errorEl.textContent = err.message;
-          errorEl.hidden = false;
-        }
-      } finally {
-        if (submitBtn) submitBtn.loading = false;
-      }
-    });
-  }
-
-  // Signup form submission
-  const signupForm = document.getElementById('signup-form');
-  if (signupForm) {
-    signupForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const email = document.getElementById('signup-email')?.value;
-      const submitBtn = document.getElementById('btn-signup-submit');
-      // A second Enter must not send the same token twice.
-      if (submitBtn?.loading) return;
-      const errorEl = document.getElementById('signup-error');
-      const successEl = document.getElementById('signup-success');
-
-      try {
-        if (submitBtn) submitBtn.loading = true;
-        if (errorEl) errorEl.hidden = true;
-        if (successEl) successEl.hidden = true;
-
-        await authCheck('signup').run(token => signUp(email, token));
-        logToSupabase('info', 'user_signed_up');
-
-        // Show success message
-        if (successEl) {
-          successEl.textContent = 'Check your email and open the link to choose your password. No email? You may already have an account, so try logging in or resetting your password.';
-          successEl.hidden = false;
-        }
-
-        // Disable form after successful signup
-        if (submitBtn) submitBtn.disabled = true;
-      } catch (err) {
-        console.error('Signup error:', err);
-        if (errorEl) {
-          errorEl.textContent = err.message;
-          errorEl.hidden = false;
-        }
-      } finally {
-        if (submitBtn) submitBtn.loading = false;
-      }
-    });
-  }
-
-  // Forgot password form submission
-  const forgotForm = document.getElementById('forgot-form');
-  if (forgotForm) {
-    forgotForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const email = document.getElementById('forgot-email')?.value;
-      const submitBtn = document.getElementById('btn-forgot-submit');
-      // A second Enter must not send the same token twice.
-      if (submitBtn?.loading) return;
-      const errorEl = document.getElementById('forgot-error');
-      const successEl = document.getElementById('forgot-success');
-
-      try {
-        if (submitBtn) submitBtn.loading = true;
-        if (errorEl) errorEl.hidden = true;
-        if (successEl) successEl.hidden = true;
-
-        await authCheck('forgot').run(token => resetPassword(email, token));
-
-        // Show success message
-        if (successEl) {
-          successEl.textContent = 'Check your email for a password reset link!';
-          successEl.hidden = false;
-        }
-      } catch (err) {
-        console.error('Password reset error:', err);
-        if (errorEl) {
-          errorEl.textContent = err.message;
-          errorEl.hidden = false;
-        }
-      } finally {
-        if (submitBtn) submitBtn.loading = false;
-      }
-    });
-  }
+  onAuthSubmit('forgot', async (submitBtn, successEl) => {
+    const email = document.getElementById('forgot-email')?.value;
+    await authCheck('forgot').run(token => resetPassword(email, token));
+    successEl.textContent = 'Check your email for a password reset link!';
+    successEl.hidden = false;
+  });
 
   // A link's session: accept it, or close the dialog, which drops it
   document.getElementById('btn-landing-accept')?.addEventListener('click', (e) => whileLoading(e.currentTarget, 'landing-error', acceptLanding));
@@ -987,8 +914,7 @@ function showLandingError(message) {
     customElements.whenDefined('wa-toast').then(() => showError(message));
     return;
   }
-  document.getElementById('auth-dialog')?.setAttribute('open', '');
-  showAuthView('login');
+  openAuthDialog();
   const errorEl = document.getElementById('login-error');
   if (errorEl) {
     errorEl.textContent = message;
