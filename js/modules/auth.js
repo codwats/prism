@@ -5,6 +5,7 @@ import { releaseSurplus } from './surplus.js';
 import { clearEntitlementCache } from './billing.js';
 import { debugLog } from '../core/utils.js';
 import { showError } from '../core/notifications.js';
+import { createAuthCheck } from './turnstile.js';
 
 // Current user state
 let currentUser = null;
@@ -312,7 +313,7 @@ export function ensureAuthReady() {
 // Supabase wants a password here, but nobody has proved they own the address yet:
 // the one that counts is chosen on the page the emailed link opens. This one is
 // never shown or used, and drop_unproven_password clears it.
-export async function signUp(email) {
+export async function signUp(email, captchaToken) {
   await ensureAuthReady();
   const supabase = getSupabase();
   if (!supabase) throw new Error('Supabase not configured');
@@ -320,7 +321,7 @@ export async function signUp(email) {
   const { data, error } = await supabase.auth.signUp({
     email,
     password: `Aa1!${crypto.randomUUID()}`,
-    options: { emailRedirectTo: window.location.origin }
+    options: { emailRedirectTo: window.location.origin, captchaToken }
   });
 
   if (error) throw error;
@@ -328,14 +329,15 @@ export async function signUp(email) {
 }
 
 // Sign in with email/password
-export async function signIn(email, password) {
+export async function signIn(email, password, captchaToken) {
   await ensureAuthReady();
   const supabase = getSupabase();
   if (!supabase) throw new Error('Supabase not configured');
 
   const { data, error } = await supabase.auth.signInWithPassword({
     email,
-    password
+    password,
+    options: { captchaToken }
   });
 
   if (error) throw error;
@@ -429,13 +431,14 @@ export async function deleteAccount() {
 }
 
 // Send password reset email
-export async function resetPassword(email) {
+export async function resetPassword(email, captchaToken) {
   await ensureAuthReady();
   const supabase = getSupabase();
   if (!supabase) throw new Error('Supabase not configured');
 
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: window.location.origin
+    redirectTo: window.location.origin,
+    captchaToken
   });
   if (error) throw error;
 }
@@ -509,6 +512,21 @@ export function showAuthUnavailable() {
   showAuthState('unavailable');
 }
 
+// One human check per form, by view name, made when first needed.
+const authChecks = {};
+function authCheck(view) {
+  return authChecks[view] ??= createAuthCheck(
+    document.getElementById(`${view}-turnstile`), document.getElementById(`${view}-error`));
+}
+
+// Opens the auth dialog at the login form.
+export function openAuthDialog() {
+  // Warm the lazily-loaded SDK while the user types credentials
+  ensureAuthReady();
+  document.getElementById('auth-dialog')?.setAttribute('open', '');
+  showAuthView('login');
+}
+
 // Show specific auth view
 function showAuthView(viewName) {
   const loginView = document.getElementById('auth-login-view');
@@ -551,6 +569,10 @@ function showAuthView(viewName) {
 
   // Clear any error/success messages
   clearAuthMessages();
+
+  // Turnstile loads for an open dialog only, so open it before showing a view.
+  const hasCheck = ['login', 'signup', 'forgot'].includes(viewName);
+  if (hasCheck && document.getElementById('auth-dialog')?.hasAttribute('open')) authCheck(viewName).start();
 }
 
 // What each email link that ends in a new password says. A sign-up is one too:
@@ -688,15 +710,7 @@ function setupAuthListeners() {
   // Login button - opens dialog
   const loginBtn = document.getElementById('btn-login');
   if (loginBtn) {
-    loginBtn.addEventListener('click', () => {
-      // Warm the lazily-loaded SDK while the user types credentials
-      ensureAuthReady();
-      const dialog = document.getElementById('auth-dialog');
-      if (dialog) {
-        showAuthView('login');
-        dialog.setAttribute('open', '');
-      }
-    });
+    loginBtn.addEventListener('click', openAuthDialog);
   }
 
   // Retry button on the "couldn't reach the login service" state
@@ -785,13 +799,15 @@ function setupAuthListeners() {
       const email = document.getElementById('login-email')?.value;
       const password = document.getElementById('login-password')?.value;
       const submitBtn = document.getElementById('btn-login-submit');
+      // A second Enter must not send the same token twice.
+      if (submitBtn?.loading) return;
       const errorEl = document.getElementById('login-error');
 
       try {
         if (submitBtn) submitBtn.loading = true;
         if (errorEl) errorEl.hidden = true;
 
-        await signIn(email, password);
+        await authCheck('login').run(token => signIn(email, password, token));
 
         // Close dialog on successful login
         const dialog = document.getElementById('auth-dialog');
@@ -815,6 +831,8 @@ function setupAuthListeners() {
       e.preventDefault();
       const email = document.getElementById('signup-email')?.value;
       const submitBtn = document.getElementById('btn-signup-submit');
+      // A second Enter must not send the same token twice.
+      if (submitBtn?.loading) return;
       const errorEl = document.getElementById('signup-error');
       const successEl = document.getElementById('signup-success');
 
@@ -823,7 +841,7 @@ function setupAuthListeners() {
         if (errorEl) errorEl.hidden = true;
         if (successEl) successEl.hidden = true;
 
-        await signUp(email);
+        await authCheck('signup').run(token => signUp(email, token));
         logToSupabase('info', 'user_signed_up');
 
         // Show success message
@@ -853,6 +871,8 @@ function setupAuthListeners() {
       e.preventDefault();
       const email = document.getElementById('forgot-email')?.value;
       const submitBtn = document.getElementById('btn-forgot-submit');
+      // A second Enter must not send the same token twice.
+      if (submitBtn?.loading) return;
       const errorEl = document.getElementById('forgot-error');
       const successEl = document.getElementById('forgot-success');
 
@@ -861,7 +881,7 @@ function setupAuthListeners() {
         if (errorEl) errorEl.hidden = true;
         if (successEl) successEl.hidden = true;
 
-        await resetPassword(email);
+        await authCheck('forgot').run(token => resetPassword(email, token));
 
         // Show success message
         if (successEl) {
@@ -967,11 +987,11 @@ function showLandingError(message) {
     customElements.whenDefined('wa-toast').then(() => showError(message));
     return;
   }
+  document.getElementById('auth-dialog')?.setAttribute('open', '');
   showAuthView('login');
   const errorEl = document.getElementById('login-error');
   if (errorEl) {
     errorEl.textContent = message;
     errorEl.hidden = false;
   }
-  document.getElementById('auth-dialog')?.setAttribute('open', '');
 }

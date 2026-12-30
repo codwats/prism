@@ -10,6 +10,7 @@ const el = () => ({
   style: {}, attrs: {}, hidden: true, textContent: '', value: '', listeners: {}, children: [],
   setAttribute(k, v) { this.attrs[k] = v; },
   removeAttribute(k) { delete this.attrs[k]; },
+  hasAttribute(k) { return k in this.attrs; },
   addEventListener(type, cb) { this.listeners[type] = cb; },
   replaceChildren(...rows) { this.children = rows; },
   append(...rows) { this.children.push(...rows); },
@@ -61,7 +62,7 @@ async function land(t, name, { hash = 'access_token=abc&refresh_token=def', sear
     supabase: { createClient: (u, k, opts) => { options.push(opts.auth); return opts.auth.persistSession === false ? held : main; } },
     location: Object.assign(new URL(url), { reload() {} }),
     history: { replaceState: (s, title, to) => { globalThis.window.url = String(to); } },
-    addEventListener() {},
+    addEventListener() {}, matchMedia: () => ({ matches: false }),
   };
   const { startAuth } = await import(`../js/modules/auth.js?${name}`);
   await startAuth();

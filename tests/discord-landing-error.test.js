@@ -15,12 +15,13 @@ test('a failed Discord sign-in is taken off the URL and shown in the login dialo
       hash: `#${query}`, search: `?${query}`, pathname: '/build.html', origin: 'http://localhost',
     },
     history: { replaceState: (state, title, url) => replaced.push(String(url)) },
-    addEventListener() {},
+    addEventListener() {}, matchMedia: () => ({ matches: false }),
   };
   const el = () => ({
     hidden: true, textContent: '', style: {}, attrs: {},
     setAttribute(name, value) { this.attrs[name] = value; },
     removeAttribute(name) { delete this.attrs[name]; },
+    hasAttribute(name) { return name in this.attrs; },
     addEventListener() {},
   });
   const els = {};
