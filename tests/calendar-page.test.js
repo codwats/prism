@@ -25,7 +25,7 @@ const created = () => element({
 const els = {};
 for (const id of [...[...html.matchAll(/\bid="(cal-[^"]+)"/g)].map(([, id]) => id), 'header-nav', 'tab-bar', 'nav-more', 'btn-nav-more']) {
   const attrs = {};
-  els[id] = element({ innerHTML: '', offsetTop: 0, scrollTop: 0, querySelector: () => null, getAttribute: name => attrs[name] ?? null, setAttribute: (name, value) => { attrs[name] = value; } });
+  els[id] = element({ innerHTML: '', offsetTop: 0, scrollTop: 0, querySelector: () => null, textContent: '', getAttribute: name => attrs[name] ?? null, setAttribute: (name, value) => { attrs[name] = value; } });
 }
 
 // Opened on 2026-11-24. Made-up sets: Alpha's Spotlight has ended, Beta's has no next set to end it.
@@ -38,7 +38,7 @@ const DATA = {
   ],
 };
 const requests = [];
-let click;
+const clickListeners = [];
 globalThis.fetch = async url => { requests.push(String(url)); return Response.json(DATA); };
 globalThis.localStorage = globalThis.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
 globalThis.requestAnimationFrame = cb => setImmediate(cb);
@@ -49,19 +49,20 @@ globalThis.document = {
   head: element({ querySelector: () => null }), body: blank, documentElement: blank, activeElement: null,
   getElementById: id => els[id] ?? null, createElement: created,
   querySelector: () => blank, querySelectorAll: () => [],
-  addEventListener: (type, cb) => { if (type === 'click') click = cb; },
+  addEventListener: (type, cb) => { if (type === 'click') clickListeners.push(cb); },
 };
 await import('../js/calendar.js');
-await new Promise(resolve => setTimeout(resolve, 20));
+// Drawn, then wired up a frame later; naming the month is the last step.
+for (let i = 0; i < 200 && !els['cal-month'].textContent; i++) await new Promise(resolve => setTimeout(resolve, 5));
 
 /** The attributes of each <button> in `markup`, by data attribute name. */
 const buttons = (markup, data) => [...markup.matchAll(/<button\b([^>]*)>/g)].map(([, attrs]) => attrs).filter(attrs => attrs.includes(`${data}="`));
 const attr = (attrs, name) => attrs.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`))?.[1];
 /** Click a drawn button, given its attributes. */
-const press = (attrs, data) => click({
+const press = (attrs, data) => clickListeners.forEach(listener => listener({
   preventDefault() {},
   target: { closest: sel => (sel === `[${data}]` ? { id: attr(attrs, 'id'), dataset: { [data.replace('data-', '')]: attr(attrs, data) } } : null) },
-});
+}));
 
 test('the calendar is a free, indexable page with share tags and a canonical link', () => {
   assert.ok(html.includes('<link rel="canonical" href="https://prismmtg.com/calendar.html" />'));
