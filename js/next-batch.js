@@ -21,7 +21,12 @@ export function initNextBatch(form) {
     if (loading) return;
     loading = true;
     const failed = () => { checkFailed = true; say(CHECK_FAILED); };
-    mountTurnstile(form.querySelector('#next-batch-turnstile'), failed)
+    const recovered = () => {
+      checkFailed = false;
+      if (status.textContent === CHECK_FAILED) say('');
+    };
+    recovered();
+    mountTurnstile(form.querySelector('#next-batch-turnstile'), failed, recovered)
       .then(c => { check = c; })
       // The script did not load: the next use of the form tries again.
       .catch(() => { loading = false; failed(); });

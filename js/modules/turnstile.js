@@ -19,15 +19,16 @@ function loadTurnstile() {
 /**
  * Loads Turnstile and draws one widget in `el`. Resolves to `{ token, reset() }`
  * (token is '' until the check passes), or null if `el` has left the page.
- * Rejects if the script cannot load; `onError` is for a widget that fails.
+ * Rejects if the script cannot load. `onError` is for a widget that fails,
+ * `onPass` for each new token, which a failed widget can still give.
  */
-export async function mountTurnstile(el, onError) {
+export async function mountTurnstile(el, onError, onPass) {
   const turnstile = await loadTurnstile();
   if (!el.isConnected) return null;
   let token = '';
   const id = turnstile.render(el, {
     sitekey: TURNSTILE_SITE_KEY,
-    callback: t => { token = t; },
+    callback: t => { token = t; onPass?.(); },
     'expired-callback': () => { token = ''; },
     'error-callback': () => { token = ''; onError(); },
   });

@@ -85,18 +85,26 @@ test('a stored signup hides the form and says so', async t => {
   assert.match(form.status.textContent, /on the list/);
 });
 
-test('a widget that fails says so instead of asking the person to wait', async t => {
+test('a widget failure shows after mounting and clears when the check recovers', async t => {
   globalThis.window = { turnstile: stub };
   globalThis.document = {};
   t.after(() => { delete globalThis.window; delete globalThis.document; });
-  stub.render = (node, o) => { o['error-callback'](); return 'w3'; };
+  let widget;
+  stub.render = (node, o) => { widget = o; return 'w3'; };
 
   const form = fakeForm();
   initNextBatch(form);
-  form.email.value = 'a@example.invalid';
-  form.consent.checked = true;
   form.fire('focusin');
   await new Promise(setImmediate);
-  await form.fire('submit');
+  widget['error-callback']();
   assert.match(form.status.textContent, /could not run/);
+
+  widget.callback('tok');
+  assert.equal(form.status.textContent, '');
+
+  // A later validation message is not the check's to clear.
+  widget['error-callback']();
+  await form.fire('submit');
+  widget.callback('tok');
+  assert.equal(form.status.textContent, 'Enter a valid email address.');
 });
