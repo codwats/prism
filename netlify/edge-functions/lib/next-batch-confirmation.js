@@ -29,8 +29,8 @@ function message(email, token) {
 
 /**
  * Claim, then send. `rest` is a service-role supabaseRest. Returns 'sent',
- * 'skipped' (confirmed or at a limit) or 'failed' (Resend; the claim is given
- * back). Throws on a database error. Never logs the address.
+ * 'skipped' (confirmed or at a limit) or 'failed' (Resend; a refused send
+ * gives its claim back). Throws on a database error. Never logs the address.
  */
 export async function sendConfirmation(rest, email, apiKey) {
   const claim = await rest('rpc/claim_next_batch_confirmation', { method: 'POST', body: JSON.stringify({ p_email: email }) });
@@ -39,12 +39,16 @@ export async function sendConfirmation(rest, email, apiKey) {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(message(claim.email, claim.token)),
-    // A hung send must still give its claim back before the runtime gives up.
+    // A hung send ends here rather than when the runtime gives up.
     signal: AbortSignal.timeout(10_000),
   }).catch(() => null);
   if (res?.ok) return 'sent';
   // Status only: Resend's error body can quote the address.
   console.error('Next batch confirmation not sent', res?.status ?? 'unreachable');
-  await rest('rpc/release_next_batch_confirmation', { method: 'POST', body: JSON.stringify({ p_token: claim.token }) });
+  // Release only on a refusal. With no reply, or a 5xx, the email may have gone,
+  // so it stays counted; a repeat signup can send again in 24 hours.
+  if (res && res.status < 500) {
+    await rest('rpc/release_next_batch_confirmation', { method: 'POST', body: JSON.stringify({ p_token: claim.token }) });
+  }
   return 'failed';
 }

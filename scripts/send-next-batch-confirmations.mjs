@@ -32,7 +32,8 @@ async function main([mode]) {
   }
   const rest = supabaseRest(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
   if (!mode) {
-    console.log(`${(await rest(UNSENT)).length} signups have not been sent a link. Nothing sent.`);
+    const { length } = await rest(UNSENT);
+    console.log(`${length}${length === 1000 ? ' or more' : ''} signups have not been sent a link. Nothing sent.`);
     return;
   }
   const { sent, skipped, failed } = await sendExisting(rest, RESEND_API_KEY);

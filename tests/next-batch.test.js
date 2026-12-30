@@ -128,15 +128,16 @@ endpointTest('a confirmed or limited address is sent nothing and gets the same r
   assert.deepEqual(emails, []);
 });
 
-for (const [name, resend] of [
-  ['a refused send', () => new Response(`bad recipient ${EMAIL}`, { status: 422 })],
-  ['an unreachable Resend', () => { throw new TypeError(`fetch failed for ${EMAIL}`); }],
+for (const [name, resend, released] of [
+  ['a refused send releases the claim', () => new Response(`bad recipient ${EMAIL}`, { status: 422 }), [{ p_token: TOKEN }]],
+  ['a lost reply keeps the claim', () => { throw new TypeError(`fetch failed for ${EMAIL}`); }, []],
+  ['a Resend server error keeps the claim', () => new Response(EMAIL, { status: 502 }), []],
 ]) {
-  endpointTest(`${name} releases the claim, replies the same and logs no address`, async t => {
+  endpointTest(`${name}, replies the same and logs no address`, async t => {
     const { res, data, releases, logs } = await send(t, valid(), { resend });
     assert.equal(res.status, 200);
     assert.deepEqual(data, { ok: true });
-    assert.deepEqual(releases, [{ p_token: TOKEN }]);
+    assert.deepEqual(releases, released);
     assert.ok(logs.length);
     assert.ok(!logs.join().includes(EMAIL));
   });
