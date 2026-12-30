@@ -3069,4 +3069,23 @@ BEGIN;
 
   ALTER TABLE next_batch_signups ENABLE ROW LEVEL SECURITY;
   -- next_batch_signups: RLS enabled, zero policies — service role only.
+
+  -- A repeat does nothing. A plain insert would raise a unique violation, and
+  -- Postgres logs that with the address in it. False means already on the list.
+  CREATE OR REPLACE FUNCTION add_next_batch_signup(p_email TEXT, p_consent_text TEXT)
+    RETURNS boolean
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    INSERT INTO next_batch_signups (email, consent_text) VALUES (p_email, p_consent_text)
+      ON CONFLICT (lower(email)) DO NOTHING;
+    RETURN FOUND;
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION add_next_batch_signup(TEXT, TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION add_next_batch_signup(TEXT, TEXT) FROM anon;
+  REVOKE EXECUTE ON FUNCTION add_next_batch_signup(TEXT, TEXT) FROM authenticated;
+  GRANT EXECUTE ON FUNCTION add_next_batch_signup(TEXT, TEXT) TO service_role;
 COMMIT;

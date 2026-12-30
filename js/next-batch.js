@@ -1,17 +1,18 @@
 /** The home page's "Missed the Kickstarter?" signup (#601). */
 
-import { loadTurnstile, TURNSTILE_SITE_KEY } from './modules/turnstile.js';
+import { mountTurnstile } from './modules/turnstile.js';
 import { trackEvent } from './modules/supabase-client.js';
 
 const FAILED = 'You couldn’t be signed up. Try again later.';
+const CHECK_FAILED = 'The human check could not run. Refresh the page to try again.';
 
 export function initNextBatch(form) {
   if (!form) return;
   const status = form.parentElement.querySelector('#next-batch-status');
   const button = form.querySelector('wa-button[type="submit"]');
   const say = text => { status.textContent = text; };
-  let token = '';
-  let widgetId = null;
+  let check = null;
+  let checkFailed = false;
   let loading = false;
   let sending = false;
 
@@ -19,16 +20,11 @@ export function initNextBatch(form) {
   const startCheck = () => {
     if (loading) return;
     loading = true;
-    loadTurnstile().then(turnstile => {
-      widgetId = turnstile.render(form.querySelector('#next-batch-turnstile'), {
-        sitekey: TURNSTILE_SITE_KEY,
-        callback: t => { token = t; },
-        'expired-callback': () => { token = ''; },
-      });
-    }).catch(() => {
-      loading = false;
-      say('The human check could not load. Try again.');
-    });
+    const failed = () => { checkFailed = true; say(CHECK_FAILED); };
+    mountTurnstile(form.querySelector('#next-batch-turnstile'), failed)
+      .then(c => { check = c; })
+      // The script did not load: the next use of the form tries again.
+      .catch(() => { loading = false; failed(); });
   };
   for (const type of ['focusin', 'pointerdown']) form.addEventListener(type, startCheck);
 
@@ -50,8 +46,9 @@ export function initNextBatch(form) {
       consent.focus();
       return;
     }
+    const token = check?.token;
     if (!token) {
-      say('Wait for the human check below to finish, then press Sign me up again.');
+      say(checkFailed ? CHECK_FAILED : 'Wait for the human check below to finish, then press Sign me up again.');
       return;
     }
     sending = true;
@@ -77,8 +74,6 @@ export function initNextBatch(form) {
       sending = false;
       button.removeAttribute('loading');
     }
-    // A Turnstile token is single-use; get a fresh one for the retry.
-    token = '';
-    if (widgetId !== null) window.turnstile?.reset(widgetId);
+    check.reset();
   });
 }

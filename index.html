@@ -410,6 +410,13 @@
       initMembershipPitch();
       initNextBatch(document.getElementById('next-batch-form'));
 
+      // Images and upgrading components move the page after the browser's own hash scroll.
+      if (location.hash === '#next-batch') {
+        const ready = ['wa-page', 'wa-input', 'wa-checkbox', 'wa-button'].map(n => customElements.whenDefined(n));
+        ready.push(new Promise(resolve => addEventListener('load', resolve, { once: true })));
+        Promise.all(ready).then(() => setTimeout(() => document.getElementById('next-batch').scrollIntoView(), 100));
+      }
+
       initHeroLight(document.getElementById('home-hero'), DEFAULT_COLORS.slice(0, 5)).catch(console.warn);
 
       // Site savings counter: counts up once, when it first scrolls into view.

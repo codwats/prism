@@ -30,7 +30,7 @@ import { escapeHtml } from './core/utils.js';
 import { lightboxHtml } from './modules/gallery-lightbox.js';
 import { linkIcon } from './modules/gallery-links.js';
 import { artworksQuery, GRID_PAGE_SIZE } from './modules/gallery-query.js';
-import { loadTurnstile, TURNSTILE_SITE_KEY } from './modules/turnstile.js';
+import { mountTurnstile } from './modules/turnstile.js';
 
 // ============================================================
 // Demo fallback data (used only when the gallery schema isn't deployed)
@@ -790,21 +790,15 @@ function renderCommissionForm(section, artist, works) {
       <div><wa-button type="submit" variant="brand" id="cm-send"><wa-icon slot="start" name="paper-plane"></wa-icon>Send request</wa-button></div>
     </form>`;
 
-  let token = '';
-  let widgetId = null;
-  loadTurnstile().then(turnstile => {
-    if (!section.isConnected) return;
-    widgetId = turnstile.render(section.querySelector('#cm-turnstile'), {
-      sitekey: TURNSTILE_SITE_KEY,
-      callback: t => { token = t; },
-      'expired-callback': () => { token = ''; },
-    });
-  }).catch(() => showError('The human check could not load. Refresh to try again.'));
+  let check = null;
+  const checkFailed = () => showError('The human check could not load. Refresh to try again.');
+  mountTurnstile(section.querySelector('#cm-turnstile'), checkFailed).then(c => { check = c; }).catch(checkFailed);
 
   section.querySelector('#commission-form').addEventListener('submit', async e => {
     e.preventDefault();
     const message = fieldValue(section, '#cm-message').trim();
     if (message.length < 20) { showError('Tell the artist a little more (at least 20 characters).'); return; }
+    const token = check?.token;
     if (!token) { showError('Complete the human check first.'); return; }
     if (usingDemo) {
       showToast('Demo data — deploy the gallery schema to send commissions', 'neutral', 'database');
@@ -830,9 +824,7 @@ function renderCommissionForm(section, artist, works) {
     } finally {
       button.removeAttribute('loading');
     }
-    // A Turnstile token is single-use; get a fresh one for the retry.
-    token = '';
-    if (widgetId !== null) window.turnstile?.reset(widgetId);
+    check.reset();
   });
 }
 

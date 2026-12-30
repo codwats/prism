@@ -6,10 +6,10 @@ import { initNextBatch } from '../js/next-batch.js';
 function fakeForm() {
   const listeners = {};
   const el = () => ({ value: '', checked: false, textContent: '', hidden: false, focus() {}, setAttribute() {}, removeAttribute() {} });
-  const parts = { 'wa-input': el(), 'wa-checkbox': el(), 'wa-button[type="submit"]': el(), '#next-batch-turnstile': el() };
+  const parts = { 'wa-input': el(), 'wa-checkbox': el(), 'wa-button[type="submit"]': el(), '#next-batch-turnstile': { ...el(), isConnected: true } };
   const status = el();
   return {
-    status, email: parts['wa-input'], consent: parts['wa-checkbox'], hidden: false,
+    status, parts, email: parts['wa-input'], consent: parts['wa-checkbox'], hidden: false,
     parentElement: { querySelector: () => status },
     querySelector: s => parts[s],
     addEventListener: (type, fn) => { listeners[type] = fn; },
@@ -17,10 +17,13 @@ function fakeForm() {
   };
 }
 
+const stub = {};
+
 test('errors keep what was typed; only a stored signup hides the form', async t => {
   const scripts = [];
   let resets = 0;
-  globalThis.window = { turnstile: { render: (node, o) => { o.callback('tok'); return 'w1'; }, reset: () => { resets++; } } };
+  Object.assign(stub, { render: (node, o) => { o.callback('tok'); return 'w1'; }, reset: () => { resets++; } });
+  globalThis.window = { turnstile: stub };
   globalThis.document = {
     createElement: () => ({}),
     head: { appendChild: s => { scripts.push(s.src); queueMicrotask(s.onload); } },
@@ -63,12 +66,13 @@ test('errors keep what was typed; only a stored signup hides the form', async t 
 });
 
 test('a stored signup hides the form and says so', async t => {
-  globalThis.window = { turnstile: {} };
+  globalThis.window = { turnstile: stub };
   t.after(() => { delete globalThis.window; });
   t.mock.method(globalThis, 'fetch', async () => Response.json({ ok: true }));
-  // loadTurnstile already resolved in the test above, to that test's stub.
-  const { loadTurnstile } = await import('../js/modules/turnstile.js');
-  (await loadTurnstile()).render = (node, o) => { o.callback('tok'); return 'w2'; };
+  // The script already loaded in the test above, so this is that test's stub.
+  stub.render = (node, o) => { o.callback('tok'); return 'w2'; };
+  globalThis.document = {};
+  t.after(() => { delete globalThis.document; });
 
   const form = fakeForm();
   initNextBatch(form);
@@ -79,4 +83,20 @@ test('a stored signup hides the form and says so', async t => {
   await form.fire('submit');
   assert.equal(form.hidden, true);
   assert.match(form.status.textContent, /on the list/);
+});
+
+test('a widget that fails says so instead of asking the person to wait', async t => {
+  globalThis.window = { turnstile: stub };
+  globalThis.document = {};
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  stub.render = (node, o) => { o['error-callback'](); return 'w3'; };
+
+  const form = fakeForm();
+  initNextBatch(form);
+  form.email.value = 'a@example.invalid';
+  form.consent.checked = true;
+  form.fire('focusin');
+  await new Promise(setImmediate);
+  await form.fire('submit');
+  assert.match(form.status.textContent, /could not run/);
 });

@@ -58,19 +58,15 @@ export default async function handler(request: Request): Promise<Response> {
       return jsonResponse(request, 403, { error: 'The human check failed. Try again.' });
     }
     const rest = supabaseRest(Deno.env.get('SUPABASE_URL'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
-    await rest('next_batch_signups', {
+    await rest('rpc/add_next_batch_signup', {
       method: 'POST',
-      headers: { 'Prefer': 'return=representation' },
-      body: JSON.stringify({ email, consent_text: CONSENT_TEXT }),
+      body: JSON.stringify({ p_email: email, p_consent_text: CONSENT_TEXT }),
     });
   } catch (error) {
     // PostgREST error bodies can quote the row: log the status only.
     const status = String((error as Error).message).match(/failed: (\d+)/)?.[1];
-    // 409 is the unique index: already on the list.
-    if (status !== '409') {
-      console.error('Next batch signup failed', status ?? (error as Error).name);
-      return jsonResponse(request, 500, { error: FAILED });
-    }
+    console.error('Next batch signup failed', status ?? (error as Error).name);
+    return jsonResponse(request, 500, { error: FAILED });
   }
   return jsonResponse(request, 200, { ok: true });
 }

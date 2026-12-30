@@ -12,14 +12,14 @@ const EMAIL = 'backer-later@example.invalid';
 const env = { SUPABASE_URL: 'https://db.example', SUPABASE_SERVICE_ROLE_KEY: 'test-service-key', TURNSTILE_SECRET_KEY: 'test-turnstile-secret' };
 const valid = (over = {}) => ({ email: EMAIL, consent: true, turnstileToken: 'tok', ...over });
 
-async function send(t, body, { turnstile = true, insert = () => Response.json([{}], { status: 201 }), method = 'POST', vars = env } = {}) {
+async function send(t, body, { turnstile = true, insert = () => Response.json(true), method = 'POST', vars = env } = {}) {
   const inserts = [];
   const logs = [];
   for (const level of ['log', 'warn', 'error']) t.mock.method(console, level, (...args) => logs.push(args.map(String).join(' ')));
   t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
     const url = String(input);
     if (url === 'https://challenges.cloudflare.com/turnstile/v0/siteverify') return Response.json({ success: turnstile });
-    if (url === 'https://db.example/rest/v1/next_batch_signups') {
+    if (url === 'https://db.example/rest/v1/rpc/add_next_batch_signup') {
       inserts.push(JSON.parse(options.body));
       return insert();
     }
@@ -38,16 +38,13 @@ endpointTest('a valid signup stores the trimmed email with the server’s consen
   const { res, data, inserts } = await send(t, valid({ email: `  ${EMAIL} `, consent_text: 'forged' }));
   assert.equal(res.status, 200);
   assert.deepEqual(data, { ok: true });
-  assert.deepEqual(inserts, [{ email: EMAIL, consent_text: mod.CONSENT_TEXT }]);
+  assert.deepEqual(inserts, [{ p_email: EMAIL, p_consent_text: mod.CONSENT_TEXT }]);
 });
 
 endpointTest('a repeat signup answers exactly like a first one', async t => {
-  const { res, data, logs } = await send(t, valid(), {
-    insert: () => new Response(`{"code":"23505","details":"Key (lower(email))=(${EMAIL}) already exists."}`, { status: 409 }),
-  });
+  const { res, data } = await send(t, valid(), { insert: () => Response.json(false) });
   assert.equal(res.status, 200);
   assert.deepEqual(data, { ok: true });
-  assert.ok(!logs.join().includes(EMAIL));
 });
 
 for (const [name, body] of [
