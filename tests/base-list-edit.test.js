@@ -164,7 +164,7 @@ test('a card in both lists adds up, and the message names it unless it is basic 
 test('a cartridge needs no commander, can add one, and can be empty', async () => {
 	await start(null, null);
 	await editCartridge(0, '1 Shock');
-	assert.match(toasts.at(-1), /^Updated ".*" with 1 cards in its cartridge/);
+	assert.match(toasts.at(-1), /^Updated ".*" with 1 card in its cartridge/);
 	assert.deepEqual(P.commanderNames(deck(0)), ['Ruka']);
 	await editCartridge(0, 'Commander\n1 Tuktuk\n\nDeck\n1 Shock');
 	assert.deepEqual(P.commanderNames(deck(0)), ['Ruka', 'Tuktuk']);
@@ -178,6 +178,8 @@ test('a cartridge needs no commander, can add one, and can be empty', async () =
 
 test('the form shows only the part it edits', async () => {
 	await start('Commander\n1 Tuktuk\n\nDeck\n1 Shock');
+	D.renderDecksList();
+	for (const button of ['btn-edit-base-list', 'btn-export-base']) assert.ok(state.elements.decksList.innerHTML.includes(button));
 	const els = state.elements;
 	const hidden = () => ['deckName', 'deckFormat', 'deckCommander', 'deckBracket', 'deckSectionMark'].filter((k) => els[k].hidden);
 	D.handleEditClick(deck(0).id);
