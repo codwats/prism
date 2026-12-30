@@ -59,10 +59,11 @@ test('Skip leaves the card findable; Skip on a found card returns to the walk', 
   assert.equal(scryMatches(s, 'command').length, 1, 'found card still in the walk');
 });
 
-test('Audit: skipAnswers makes Wrong an answer', () => {
+test('Audit: skipAnswers makes Wrong an answer, and the tally counts it (#491)', () => {
   const s = createScrySession(rows);
   scryAnswer(s, { onDone() {}, onSkip() {}, skipAnswers: true }, 'skip');
   assert.equal(scryMatches(s, 'sol').length, 0);
+  assert.equal(scryTally(s), 1);
 });
 
 test('clearing the search without acting returns to the card the player was on', () => {
@@ -93,13 +94,6 @@ test('tally counts a card answered by search, and Skip does not (#491)', () => {
   scryAnswer(s, { onDone() {}, onSkip() {} }, 'done');
   assert.equal(scryTally(s), 1);
   assert.equal(s.index, 0, 'walk position unchanged');
-});
-
-test('tally counts Audit Wrong via skipAnswers (#491)', () => {
-  const s = createScrySession(rows);
-  scryJump(s, 5);
-  scryAnswer(s, { onDone() {}, onSkip() {}, skipAnswers: true }, 'skip');
-  assert.equal(scryTally(s), 1);
 });
 
 test('a plain Skip during the walk does not move the tally (#491)', () => {

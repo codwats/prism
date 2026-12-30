@@ -1,6 +1,7 @@
 // #519: the Mark sleeves text search narrows the table and Audit, not SCRY's rows.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {}, clear() {} };
 globalThis.document = { querySelector: () => null, getElementById: () => null };

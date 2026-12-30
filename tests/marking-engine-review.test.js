@@ -112,19 +112,7 @@ test('basic land: marking the Side A passes alone must not read Done while a chi
 	assert.equal(isCardDone(forest, new Set(['Forest|G', 'Forest|E'])), false);
 });
 
-test('isNameTaken: decks and groups share one case-insensitive namespace (#419)', () => {
-	let prism = createPrism('T');
-	prism.decks = [createDeck({ name: 'Elves', bracket: 3, color: '#111111', stripePosition: 1, cards: [card('Forest', 2)] })];
-	prism = splitDeck(prism, prism.decks[0].id, 2); // group "Elves", variants "Elves (1)", "Elves (2)"
-	assert.equal(isNameTaken(prism, ' elves '), true);
-	assert.equal(isNameTaken(prism, 'Elves (2)'), true);
-	assert.equal(isNameTaken(prism, 'Goblins'), false);
-	const g = prism.splitGroups[0];
-	assert.equal(isNameTaken(prism, 'Elves', { exceptGroupId: g.id }), false);
-	assert.equal(isNameTaken(prism, 'Elves (1)', { exceptDeckId: g.childDeckIds[0] }), false);
-});
-
-test('isNameTaken as the Add, Edit and Rename-group handlers call it (#419)', () => {
+test('isNameTaken: decks and groups share one case-insensitive namespace, as Add, Edit and Rename group call it (#419)', () => {
 	let prism = createPrism('T');
 	prism.decks = [
 		createDeck({ name: 'Elves', bracket: 3, color: '#111111', stripePosition: 1, cards: [] }),
@@ -133,9 +121,12 @@ test('isNameTaken as the Add, Edit and Rename-group handlers call it (#419)', ()
 	prism = splitDeck(prism, prism.decks[0].id, 2);
 	const goblins = prism.decks.find((d) => d.name === 'Goblins');
 	const g = prism.splitGroups[0];
-	assert.equal(isNameTaken(prism, 'elves'), true); // Add deck: group name is reserved
+	assert.equal(isNameTaken(prism, ' elves '), true); // Add deck: group name is reserved
+	assert.equal(isNameTaken(prism, 'Elves (2)'), true); // a variant's name too
+	assert.equal(isNameTaken(prism, 'Merfolk'), false);
 	assert.equal(isNameTaken(prism, 'Elves', { exceptDeckId: goblins.id }), true); // Edit deck
 	assert.equal(isNameTaken(prism, 'Goblins', { exceptDeckId: goblins.id }), false); // Edit, unchanged name
+	assert.equal(isNameTaken(prism, 'Elves (1)', { exceptDeckId: g.childDeckIds[0] }), false); // the same for a variant
 	assert.equal(isNameTaken(prism, 'Goblins', { exceptGroupId: g.id }), true); // Rename group onto a deck
 	assert.equal(isNameTaken(prism, 'Elves', { exceptGroupId: g.id }), false); // Rename group, unchanged name
 });
@@ -258,24 +249,12 @@ test('a card back in its only variant keeps Done: parent and child marks are bot
 	const back = applySwap(away, { outgoing: 'Island', incoming: 'Sol Ring', deckIds: ['G1'] }).prism;
 	assert.deepEqual(visible(find(back, 'Sol Ring').stripes).map((s) => s.deckName), ['G', 'G1']);
 	assert.ok(back.markedCards.includes('Sol Ring'));
+	assert.deepEqual(openRemovals(back).filter((r) => r.cardName === 'Sol Ring'), []);
 
 	// the group has moved slot since: the parent stripe on the sleeve is in the old one
 	away.splitGroups[0].sideAPosition = 9;
 	const moved = applySwap(away, { outgoing: 'Island', incoming: 'Sol Ring', deckIds: ['G1'] }).prism;
 	assert.ok(!moved.markedCards.includes('Sol Ring'));
-});
-
-test('a subset card that becomes shared by every variant has stale child marks to deal with', () => {
-	const prism = createPrism('T');
-	group(prism, 'G', 1, [[card('Sol Ring')], [card('Sol Ring')], [card('Opt')]]);
-	prism.markedCards = ['Sol Ring'];
-	const { prism: next, summary } = applySwap(prism, { outgoing: 'Opt', incoming: 'Sol Ring', deckIds: ['G3'] });
-	assert.equal(summary.staleMarks, 4); // the Swap cost counts them: Opt's two marks plus the G1 and G2 child marks
-	const sol = find(next, 'Sol Ring');
-	assert.deepEqual(visible(sol.stripes).map((s) => s.deckName), ['G']);
-	// ...but the sleeve still says "G1 and G2 only": it must be undone or listed to clear
-	const listed = openRemovals(next).some((r) => r.cardName === 'Sol Ring');
-	assert.ok(listed || !isCardDone(sol, new Set(next.markedCards)));
 });
 
 test('Separate sleeve and dedicated batches do not paint a deck mark on more copies than the deck runs (#424)', () => {
@@ -342,12 +321,4 @@ test('backup import: malformed card rows do not reach the batch derivation', asy
 	assert.equal(forest.totalQuantity, 5); // repeated rows sum, as repeated decklist lines do (#413)
 	assert.equal(visible(forest.stripes).length, 1);
 	assert.deepEqual(find(prism, 'Island').batches.map((b) => b.copyCount), [3]); // no 0-copy batch
-});
-
-test('a card leaving one variant of a group that all shared it lists no child mark to clear: none was painted', () => {
-	const prism = createPrism('T');
-	group(prism, 'G', 1, [[card('Sol Ring')], [card('Sol Ring')], [card('Sol Ring')]]);
-	assert.deepEqual(visible(find(prism, 'Sol Ring').stripes).map((s) => s.deckName), ['G']);
-	const { prism: next } = applySwap(prism, { outgoing: 'Sol Ring', incoming: 'Opt', deckIds: ['G3'] });
-	assert.deepEqual(openRemovals(next).filter((r) => r.cardName === 'Sol Ring'), []);
 });

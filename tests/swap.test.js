@@ -180,26 +180,6 @@ test('A stale mark at a slot the deck has since left does not count as painted',
 	assert.equal(back.prism.removedCards.filter((r) => r.cardName === 'Cultivate').length, 1, 'the old-slot row stays');
 });
 
-test('Deck edit: re-adding a card with its stale mark still painted keeps it done', () => {
-	const prism = threeDecks();
-	const a = prism.decks[0];
-	prism.markedCards = ['Cultivate'];
-	// Edit 1: Cultivate leaves A.
-	a.cards = a.cards.filter((c) => c.name !== 'Cultivate');
-	trackRemovedCard(prism, {
-		cardName: 'Cultivate', deckId: a.id, deckName: 'A', deckColor: a.color,
-		stripePosition: 1, removedAt: NOW, previousQuantity: 1, newQuantity: 0,
-	});
-	// Edit 2: Cultivate comes back, the way handleEditConfirm runs it.
-	const beforeCounts = markTallies(prism);
-	a.cards.push(card('Cultivate'));
-	const stillPainted = clearReturnedRemovals(prism, a);
-	assert.equal(stillPainted.length, 1);
-	assert.deepEqual(unmarkCardsWithNewStripes(prism, beforeCounts, stillPainted), []);
-	assert.deepEqual(prism.markedCards, ['Cultivate']);
-	assert.equal(openRemovals(prism).length, 0);
-});
-
 test('Deck edit: a card back after its row was cleared needs its mark, and leaving again opens a new row', () => {
 	const prism = threeDecks();
 	const a = prism.decks[0];

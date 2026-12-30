@@ -15,7 +15,10 @@ test('Start marking leads the first toolbar row, above the view switch', () => {
 });
 
 test('stat and column labels are sentence case', () => {
-	for (const bad of ['All Cards', 'Total Cards', 'Pool Cards', 'Card Name', 'Deck Overlap Matrix', 'Sleeves Done', 'Copies in 2+ Decks']) {
-		assert.ok(!html.includes(bad), `${bad} still in build.html`);
-	}
+	const area = html.slice(html.indexOf('id="results-stats"'), html.indexOf('id="results-tbody"'));
+	const labels = [...area.matchAll(/<(?:th|span class="wa-caption-s(?: stat-note)?")>([^<]+)</g)].map(([, text]) => text.trim());
+	labels.push(html.match(/id="overlap-matrix-container"[\s\S]*?<\/wa-icon>([^<]+)</)[1].trim());
+	for (const known of ['Total cards', 'Card name', 'Deck overlap matrix']) assert.ok(labels.includes(known), known);
+	// Only the first word takes a capital, apart from acronyms such as PRISM.
+	assert.deepEqual(labels.filter((text) => /\s[A-Z][a-z]/.test(text)), []);
 });

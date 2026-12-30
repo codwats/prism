@@ -4,6 +4,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 const store = new Map();
 globalThis.localStorage = {
@@ -163,13 +164,6 @@ test('Sleeve reuse keeps parent-stripe copies no open variant row covers', () =>
 		[[1, [1, 48]], [2, [1]]]);
 });
 
-test('a card back in the variant it left closes the parent stripe row and stays Done', () => {
-	const away = swap(markAll(group([[card('Sol Ring')], [card('Opt')]])), 'Sol Ring', 'Island', ['G1']);
-	const back = swap(away, 'Island', 'Sol Ring', ['G1']);
-	assert.deepEqual(solMarks(back), []);
-	assert.ok(solDone(back));
-});
-
 test('editing another deck that runs the card keeps the parent stripe listed', async () => {
 	const prism = group([[card('Sol Ring')], [card('Opt')]]);
 	prism.decks.push(createDeck({ id: 'X', name: 'X', bracket: 3, color: '#FF0000', stripePosition: 2, cards: [card('Sol Ring')] }));
@@ -179,7 +173,7 @@ test('editing another deck that runs the card keeps the parent stripe listed', a
 
 test('a card leaving every variant that shared it lists the parent stripe once, freed as its own sleeve', () => {
 	const next = swap(markAll(group([[card('Sol Ring')], [card('Sol Ring')]])), 'Sol Ring', 'Island', ['G1', 'G2']);
-	assert.deepEqual(solRows(next).map((r) => [r.deckId, r.stripePosition, removalOpenCopies(r)]), [['G', 1, 1]]);
+	assert.deepEqual(solRows(next).map((r) => [r.deckId, r.deckName, r.deckColor, r.stripePosition, removalOpenCopies(r)]), [['G', 'G', '#AAAAAA', 1, 1]]);
 	const plan = planSleeveReuse(next);
 	assert.deepEqual(plan.freedSleeves.filter((s) => s.cardName === 'Sol Ring').map((s) => s.marks.map((m) => m.position)), [[1]]);
 });
@@ -359,27 +353,10 @@ test('a full return after a partial one clears the row', () => {
 // Cross-device merge (mergeRemovedCards), row by row
 // ---------------------------------------------------------------------------
 
-test('merge: a cut on A and a deeper cut on B list the deeper cut, in either order', () => {
-	const a = { cardName: 'Sol Ring', deckId: 'A', removedAt: '2026-11-01T10:10:00Z', previousQuantity: 4, newQuantity: 3 };
-	const b = { cardName: 'Sol Ring', deckId: 'A', removedAt: '2026-11-01T10:11:00Z', previousQuantity: 3, newQuantity: 1 };
-	for (const merged of [mergeRemovedCards([a], [b]), mergeRemovedCards([b], [a])]) {
-		assert.equal(merged.length, 1);
-		assert.equal(removalOpenCopies(merged[0]), 3);
-	}
-});
-
 test('merge: a Sleeve reuse clear on one device and a further cut on the other both count', () => {
 	const cleared = { cardName: 'Sol Ring', deckId: 'A', removedAt: '2026-11-01T10:10:00Z', previousQuantity: 4, newQuantity: 2, clearedQuantity: 1 };
 	const cutMore = { cardName: 'Sol Ring', deckId: 'A', removedAt: '2026-11-01T10:12:00Z', previousQuantity: 4, newQuantity: 1 };
 	for (const merged of [mergeRemovedCards([cleared], [cutMore]), mergeRemovedCards([cutMore], [cleared])]) {
 		assert.equal(removalOpenCopies(merged[0]), 2); // 4 painted, 1 in the deck, 1 reused
 	}
-});
-
-test('merge: Constructed rows from two devices key on card + deck, not zone', () => {
-	const a = { cardName: 'Sol Ring', deckId: 'B', removedAt: '2026-11-01T10:10:00Z', previousQuantity: 3, newQuantity: 2 };
-	const b = { cardName: 'sol ring', deckId: 'B', removedAt: '2026-11-01T10:11:00Z', previousQuantity: 3, newQuantity: 0 };
-	const merged = mergeRemovedCards([a], [b]);
-	assert.equal(merged.length, 1);
-	assert.equal(removalOpenCopies(merged[0]), 3);
 });

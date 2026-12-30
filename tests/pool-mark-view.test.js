@@ -2,6 +2,7 @@
 // ticked, and never moves the stripe progress.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {}, clear() {} };
 globalThis.document = {
@@ -124,6 +125,8 @@ test('both holes sit on the Side B edge clear of the stripe lane, the Pool mark 
 			assert.equal(y < H / 2 ? 'top' : 'bottom', end, `${corner} ${hole}: end`);
 			assert.ok(Math.min(x, W - x) - radius > LANE, `${corner} ${hole}: clear of the Side B stripes`);
 		}
+		const [pool, proxy] = ['pool', 'proxy'].map((hole) => markHolePoint(hole, config, W, H));
+		assert.ok(Math.hypot(proxy.x - pool.x, proxy.y - pool.y) > 2 * radius, `${corner}: the holes do not overlap`);
 	}
 });
 

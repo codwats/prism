@@ -2,6 +2,7 @@
 // to one identity per oracle_id through /cards/collection on the shared chain.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 const store = new Map();
 let fullKey = null; // a key whose write fails, as a full localStorage would

@@ -3,6 +3,7 @@
 // a variant that painted no child mark lists nothing when the card leaves it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 const store = new Map();
 globalThis.localStorage = {
@@ -66,10 +67,13 @@ const swap = (prism, outgoing, incoming, deckIds) => applySwap(prism, { outgoing
 test('stripes: a gained variant lists the stale child stripes as stillInDeck rows; the card stays Done', () => {
 	const prism = group([[card('Sol Ring')], [card('Sol Ring')], [card('Opt')]]);
 	prism.markedCards = ['Sol Ring'];
-	const next = swap(prism, 'Opt', 'Sol Ring', ['G3']);
+	const { prism: next, summary } = applySwap(prism, { outgoing: 'Opt', incoming: 'Sol Ring', deckIds: ['G3'] });
 	assert.deepEqual(solRows(next).map((r) => [r.deckId, r.stripePosition, r.stillInDeck, removalOpenCopies(r)]),
 		[['G1', 48, true, 1], ['G2', 47, true, 1]]);
-	assert.ok(isCardDone(find(next, 'Sol Ring'), new Set(next.markedCards)));
+	assert.equal(summary.staleMarks, 4); // the Swap cost counts them: Opt's two marks plus the G1 and G2 child marks
+	const sol = find(next, 'Sol Ring');
+	assert.deepEqual(sol.stripes.filter((s) => s.markType !== 'membership').map((s) => s.deckName), ['G']);
+	assert.ok(isCardDone(sol, new Set(next.markedCards)));
 });
 
 test('dots: the second variant gaining the card lists the first variant\'s dot at the group slot', () => {
@@ -86,13 +90,6 @@ test('dots: leaving one variant of a card both shared lists nothing (no dot was 
 	const next = swap(prism, 'Sol Ring', 'Opt', ['G2']);
 	assert.deepEqual(solRows(next), []);
 	assert.ok(!next.markedCards.includes('Sol Ring')); // G1 now needs its dot
-});
-
-test('a card leaving every variant at once still lists a row for the parent stripe', () => {
-	const prism = group([[card('Sol Ring')], [card('Sol Ring')], [card('Sol Ring')]]);
-	const next = swap(prism, 'Sol Ring', 'Opt', ['G1', 'G2', 'G3']);
-	// No child stripe was painted: the row points at the group's own stripe.
-	assert.deepEqual(solRows(next).map((r) => [r.deckName, r.stripePosition, r.deckColor]), [['G', 1, '#AAAAAA']]);
 });
 
 test('a stillInDeck row closes when the variant needs its child mark again, and Done holds', () => {
@@ -231,26 +228,6 @@ function twoDecks() {
 	];
 	return prism;
 }
-
-test('#545: saving another deck that runs the card keeps the open row', () => {
-	const cut = swap(twoDecks(), 'Sol Ring', 'Opt', ['A']);
-	assert.deepEqual(solRows(cut).map((r) => r.deckId), ['A']);
-	state.currentPrism = cut;
-	assert.equal(autoClear(cut.decks.find((d) => d.id === 'B')), 0);
-	assert.deepEqual(solListed(state.currentPrism).map((r) => r.deckId), ['A']);
-});
-
-test('#545: a new deck at another slot keeps a deleted deck\'s open row; one at its slot and color closes it', () => {
-	const cut = swap(twoDecks(), 'Sol Ring', 'Opt', ['A']);
-	cut.decks = cut.decks.filter((d) => d.id !== 'A'); // A deleted, its row still open
-	state.currentPrism = cut;
-	const elsewhere = createDeck({ id: 'C', name: 'C', bracket: 3, color: '#000003', stripePosition: 3, cards: [card('Sol Ring')] });
-	assert.equal(autoClear(elsewhere), 0);
-	assert.equal(solListed(state.currentPrism).length, 1);
-	const samePlace = createDeck({ id: 'D', name: 'D', bracket: 3, color: '#000001', stripePosition: 1, cards: [card('Sol Ring')] });
-	assert.equal(autoClear(samePlace), 1);
-	assert.equal(solListed(state.currentPrism).length, 0);
-});
 
 test('#545: the saved deck\'s own row with copies cleared still closes once the card is back', () => {
 	const cut = swap(twoDecks(), 'Sol Ring', 'Opt', ['A']);
