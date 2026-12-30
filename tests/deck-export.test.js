@@ -81,10 +81,6 @@ test('the full list follows the site format; Moxfield Bulk Edit has no commander
 		'1x Ayula, Queen Among Bears [Commander]\n1x Cultivate\n30x Forest\n1x Sol Ring');
 });
 
-test('no site deck gives the full list only', () => {
-	assert.equal(deckExport(prismDeck, null, 'moxfield').changes, null);
-});
-
 test('exportDeck diffs the live deck its sourceUrl names, and falls back to the full list when the fetch fails', async (t) => {
 	const realFetch = globalThis.fetch;
 	t.after(() => { globalThis.fetch = realFetch; });

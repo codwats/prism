@@ -136,11 +136,12 @@ test('Planned swaps applied together are one save, so one entry', () => {
 	assert.deepEqual(log('Alpha'), [['swap', '+1 Shock', '+1 Duress', '-1 Opt', '-1 Ponder']]);
 });
 
-test('the Swap Planner page labels both of its applying saves', async () => {
+test('the Swap Planner page labels every save of an applied Swap', async () => {
 	const { readFileSync } = await import('node:fs');
 	const page = readFileSync(new URL('../js/swap-planner.js', import.meta.url), 'utf8');
-	assert.equal(page.match(/savePrism\(result\.prism, 'swap'\)/g)?.length, 2);
-	assert.doesNotMatch(page, /savePrism\(result\.prism\)/);
+	const saves = [...page.matchAll(/savePrism\(\s*\w+\.prism\b\s*([^)]*)\)/g)]; // applySwap and applyDeck return { prism, ... }
+	assert.ok(saves.length > 0);
+	for (const [call, source] of saves) assert.match(source, /^,\s*['"]swap['"]/, call);
 });
 
 test('a new deck gets one "added" entry, with no line per card', async () => {

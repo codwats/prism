@@ -205,10 +205,12 @@ test('mergeRemovedCards keeps max previousQuantity with the latest row', () => {
 	const local = [{ cardName: 'Rat Colony', deckId: 'd1', previousQuantity: 5, newQuantity: 4, removedAt: '2026-01-01T00:00:00Z' }];
 	const cloud = [{ cardName: 'Rat Colony', deckId: 'd1', previousQuantity: 4, newQuantity: 3, removedAt: '2026-01-02T00:00:00Z' }];
 
-	const [row] = mergeRemovedCards(local, cloud);
-	assert.equal(row.previousQuantity, 5);
-	assert.equal(row.newQuantity, 3);
-	assert.equal(row.removedAt, '2026-01-02T00:00:00Z');
+	for (const merged of [mergeRemovedCards(local, cloud), mergeRemovedCards(cloud, local)]) {
+		assert.equal(merged.length, 1);
+		assert.equal(merged[0].previousQuantity, 5);
+		assert.equal(merged[0].newQuantity, 3);
+		assert.equal(merged[0].removedAt, '2026-01-02T00:00:00Z');
+	}
 
 	// legacy rows without quantities still merge on removedAt
 	const [legacy] = mergeRemovedCards(
