@@ -800,9 +800,10 @@
           get the variant's child mark (stripe or dot) in addition to the Side A mark.
         </p>
         <input type="hidden" id="split-deck-id" />
-        <wa-radio-group id="split-style" label="Variant marking style" value="stripes">
+        <wa-radio-group id="split-style" label="Split style" value="stripes">
           <wa-radio value="stripes">Stripes (Side B marks on opposite edge)</wa-radio>
           <wa-radio value="dots">Dots (colored dots next to Side A stripe)</wa-radio>
+          <wa-radio value="base">Base list + cartridges (stripes; this deck becomes the shared cards, and each variant lists only what it adds)</wa-radio>
         </wa-radio-group>
         <wa-number-input
           id="split-count"

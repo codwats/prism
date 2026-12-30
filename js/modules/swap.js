@@ -12,6 +12,7 @@ import { POOL_MARK_COLOR, poolMarkKey, poolNameKey, isPoolTickOf } from "./pool-
 import { PROXY_MARK_COLOR, proxyMarkKey, proxyMarksPainted, isProxyTickOf, proxyTickName } from "./proxy-mark.js";
 import { proxyCopies } from "./proxies.js";
 import { fitLandPlans, setPlan } from "./land-plan.js";
+import { fullCards, ownCards } from "./base-list.js";
 
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
 // A time strictly after `floor`, so mergeRemovedCards reads a changed row as newer.
@@ -201,7 +202,7 @@ export function getRemovalStripePosition(prism, deck) {
 const isChildMark = (s, deckId) => s.side === 'b' && s.deckId === deckId && s.markType !== 'membership';
 
 // Copies of a card that carry a split variant's child mark (Side B stripe or dot).
-function childMarkCopies(card, deckId) {
+export function childMarkCopies(card, deckId) {
   return (card?.batches || [])
     .filter((b) => b.stripes.some((s) => isChildMark(s, deckId)))
     .reduce((n, b) => n + b.copyCount, 0);
@@ -670,13 +671,105 @@ export function unmarkCardsWithNewStripes(prism, before, stillPainted = []) {
   return unmarkedKeys;
 }
 
+/** Copies of a card in a list, its main and Sideboard rows together. */
+export const copiesOf = (cards, name) => cards.reduce((n, c) => n + (sameName(c.name, name) ? c.quantity || 1 : 0), 0);
+
+// A card list with `copies` of `outgoing` gone and `incoming` where they were.
+// A card's main and Sideboard rows (#29) are one card with one mark: copies
+// leave the main row first.
+function moveCopies(cards, { outgoing, incoming }, copies) {
+  const next = cards.map((c) => ({ ...c }));
+  let left = copies;
+  for (const row of next.filter((c) => sameName(c.name, outgoing)).sort((a, b) => !!a.isSideboard - !!b.isSideboard)) {
+    const take = Math.min(left, row.quantity || 1);
+    if (!take) break;
+    row.quantity = (row.quantity || 1) - take;
+    left -= take;
+    const existing = next.find((c) => sameName(c.name, incoming) && !!c.isSideboard === !!row.isSideboard);
+    if (existing) existing.quantity = (existing.quantity || 1) + take;
+    else next.push({ name: incoming, quantity: take, isCommander: false, isBasicLand: false, ...(row.isSideboard ? { isSideboard: true } : {}) });
+  }
+  return next.filter((c) => c.quantity !== 0);
+}
+
+/**
+ * The lists a Swap changes: `decks` (deck id -> its new cards) and `bases`
+ * (group id -> its new Base list cards). Copies leave a Cartridge's own cards
+ * first; the rest leave the Base list, which changes every deck in the group
+ * (#644). Throws when a deck can't give up the copies.
+ */
+function swappedCards(prism, { outgoing, incoming, deckIds, copies }) {
+  const chosen = deckIds.map((id) => {
+    const deck = prism.decks.find((d) => d.id === id);
+    if (!deck || copiesOf(deck.cards, outgoing) < copies) throw new Error(`${deck?.name ?? id} doesn't run ${copies} ${outgoing}.`);
+    if (deck.cards.some((c) => c.isCommander && sameName(c.name, outgoing))) throw new Error(`${outgoing} is ${deck.name}'s commander.`);
+    return deck;
+  });
+  const move = (cards, n) => moveCopies(cards, { outgoing, incoming }, n);
+  const groups = (prism.splitGroups || []).filter((g) => g.baseList && chosen.some((d) => d.splitGroupId === g.id));
+  const decks = new Map(chosen.map((d) => [d.id, move(d.cards, copies)]));
+  const bases = new Map();
+  for (const { id, baseList } of groups) {
+    const own = new Map(prism.decks.filter((d) => d.splitGroupId === id).map((d) => [d, ownCards(d.cards, baseList.cards)]));
+    const isChosen = (d) => decks.has(d.id);
+    const fromBase = Math.max(0, ...[...own].filter(([d]) => isChosen(d)).map(([, cards]) => copies - copiesOf(cards, outgoing)));
+    const baseCards = move(baseList.cards, fromBase);
+    if (fromBase) bases.set(id, baseCards);
+    for (const [d, cards] of [...own].filter(([d]) => fromBase || isChosen(d))) {
+      decks.set(d.id, fullCards(baseCards, isChosen(d) ? move(cards, copies - fromBase) : cards, d.cards));
+    }
+  }
+  return { decks, bases };
+}
+
+/** Whether every deck of a Swap can still give up its copies. */
+export function canSwap(prism, swap) {
+  try {
+    return !!swappedCards(prism, swap);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The Base lists a Swap changes (#644), each with its group's name and deck
+ * count, and the names of the decks it leaves with more than one copy of the
+ * incoming card (`doubled`), or a card `short` or `over`: a commander counts
+ * once, so a Cartridge whose own commander is the incoming card gains none,
+ * and one whose own commander is the outgoing card keeps it.
+ */
+export function changedBaseLists(prism, swap) {
+  const { decks: changed, bases } = swappedCards(prism, swap);
+  const size = (cards) => cards.reduce((n, c) => n + (c.quantity || 1), 0);
+  return (prism.splitGroups || []).filter((g) => bases.has(g.id)).map((g) => {
+    const decks = prism.decks.filter((d) => d.splitGroupId === g.id);
+    const names = (test) => decks.filter((d) => test(d.cards, changed.get(d.id))).map((d) => d.name);
+    return {
+      name: g.name,
+      decks: decks.length,
+      doubled: names((was, now) => copiesOf(was, swap.incoming) && copiesOf(now, swap.incoming) > copiesOf(was, swap.incoming)),
+      short: names((was, now) => size(now) < size(was)),
+      over: names((was, now) => size(now) > size(was)),
+    };
+  });
+}
+
+/** Whether a Swap takes exactly one marking batch's copies: all of them, and no other deck's. */
+export function fillsBatch(prism, batch, swap) {
+  const { decks } = swappedCards(prism, swap);
+  const lost = (id) => copiesOf(prism.decks.find((d) => d.id === id).cards, swap.outgoing) - copiesOf(decks.get(id), swap.outgoing);
+  return decks.size === batch.participantIds.length
+    && batch.participantIds.every((id) => decks.has(id) && lost(id) === batch.copyCount);
+}
+
 /**
  * Whether swapping `outgoing` for `incoming` across one marking batch can be
  * a Sleeve swap: no deck in the batch has the outgoing card as its commander
  * or already runs the incoming card. An incoming card elsewhere in the PRISM
  * is fine — the Sleeve swap gives it a Separate sleeve (#309) — unless it is a
  * dedicated commander in a sibling split variant: dedication would fold the
- * new copy into that commander's sleeve. Color-identity fit is the caller's
+ * new copy into that commander's sleeve. Nor can it when the copies come from a
+ * Base list (#644) that also changes decks outside the batch. Color-identity fit is the caller's
  * check.
  */
 export function canSleeveSwap(prism, batch, { outgoing, incoming }) {
@@ -689,7 +782,7 @@ export function canSleeveSwap(prism, batch, { outgoing, incoming }) {
     (d) => batch.participantIds.includes(d.id)
       && (dedicatedGroups.has(d.splitGroupId)
         || d.cards.some((c) => sameName(c.name, incoming) || (c.isCommander && sameName(c.name, outgoing)))),
-  );
+  ) && fillsBatch(prism, batch, { outgoing, incoming, deckIds: batch.participantIds, copies: batch.copyCount });
 }
 
 // A physical mark's identity: side, slot, mark type, color. Sleeve reuse
@@ -723,32 +816,37 @@ function diffMarks(before, after) {
 /**
  * Apply a Swap: `copies` of `outgoing` leave each deck in `deckIds` and the
  * same number of `incoming` come in. With `sleeve`, it is a Sleeve swap:
- * `deckIds` must be exactly one of the outgoing card's marking batches,
- * `copies` its copyCount, and canSleeveSwap must hold. No stale-mark rows,
+ * the decks it changes must be exactly one of the outgoing card's marking
+ * batches, `copies` its copyCount, and canSleeveSwap must hold. No stale-mark rows,
  * and the batch's done state carries to the incoming card. An incoming card
  * already in the PRISM gets a Separate sleeve: the new rows share a `sleeve`
  * id, and its existing sleeves keep their marks and done state. Otherwise it
  * is a plain Swap per deck. The outgoing card's mark keys are never pruned,
- * so swapping back resurrects them.
+ * so swapping back resurrects them. Copies that come from a Base list (#644)
+ * leave every deck in its group, and `incoming` joins the Base list.
  *
  * @returns {{ prism: Object, summary: { sleeveSwap: boolean, marksToAdd: number,
- *   staleMarks: number, copiesToBuy: number, unmarkedKeys: string[], carriedKey: string|null } }}
+ *   staleMarks: number, copiesToBuy: number, unmarkedKeys: string[], carriedKey: string|null,
+ *   deckIds: string[], baseLists: { name: string, decks: number, doubled: string[], short: string[], over: string[] }[] } }}
+ *   summary.deckIds: every deck it changed. summary.baseLists: changedBaseLists.
  *   summary.unmarkedKeys: the keys it un-marked (savePrism records them for sync, #500).
  */
 export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, sleeve = false, now = new Date().toISOString() }) {
   const before = processCards(prism);
   const outgoingBefore = findCard(before, outgoing);
   const incomingBefore = findCard(before, incoming);
-  const deckSet = [...deckIds].sort().join(",");
   const sleeveBatch = sleeve
     ? (outgoingBefore?.batches || []).find(
-      (b) => b.participantIds.join(",") === deckSet
-        && b.copyCount === copies
-        && canSleeveSwap(prism, b, { outgoing, incoming }),
+      (b) => b.copyCount === copies
+        && deckIds.every((id) => b.participantIds.includes(id))
+        && canSleeveSwap(prism, b, { outgoing, incoming })
+        && fillsBatch(prism, b, { outgoing, incoming, deckIds, copies }),
     )
     : null;
   if (sleeve && !sleeveBatch) throw new Error(`No Sleeve swap of ${outgoing} for ${incoming} in these decks.`);
+  const deckSet = sleeveBatch?.participantIds.join(",");
   const separateSleeve = sleeveBatch && incomingBefore ? crypto.randomUUID() : null;
+  const changed = swappedCards(prism, { outgoing, incoming, deckIds, copies });
 
   const next = clonePrism(prism);
   fitLandPlans(next); // the groups as shown, when the decks have outgrown the stored plan (#625)
@@ -758,40 +856,22 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   // incoming card in the outgoing card's sleeve, so its old sleeve stays stale.
   const returned = [];
 
-  for (const deckId of deckIds) {
+  for (const group of next.splitGroups || []) {
+    if (!changed.bases.has(group.id)) continue;
+    group.baseList = { ...group.baseList, cards: changed.bases.get(group.id), updatedAt: now };
+    group.updatedAt = now;
+  }
+  for (const [deckId, cards] of changed.decks) {
     const deck = next.decks.find((d) => d.id === deckId);
-    // A card's main and Sideboard rows (#29) are one card with one mark:
-    // copies leave the main row first.
-    const outRows = (deck?.cards || []).filter((c) => sameName(c.name, outgoing))
-      .sort((a, b) => !!a.isSideboard - !!b.isSideboard);
-    const out = outRows[0];
-    const previousQuantity = outRows.reduce((sum, c) => sum + (c.quantity || 1), 0);
-    if (!out || previousQuantity < copies) {
-      throw new Error(`${deck?.name ?? deckId} doesn't run ${copies} ${outgoing}.`);
-    }
-    if (outRows.some((c) => c.isCommander)) throw new Error(`${outgoing} is ${deck.name}'s commander.`);
-
-    let left = copies;
-    const taken = []; // [isSideboard, copies]: the incoming card goes where the copies left
-    for (const r of outRows) {
-      const take = Math.min(left, r.quantity || 1);
-      r.quantity = (r.quantity || 1) - take;
-      left -= take;
-      if (take) taken.push([!!r.isSideboard, take]);
-    }
-    const newQuantity = previousQuantity - copies;
-    deck.cards = deck.cards.filter((c) => !outRows.includes(c) || c.quantity > 0);
-    for (const [isSideboard, n] of taken) {
-      const existing = deck.cards.find((c) => sameName(c.name, incoming) && !!c.isSideboard === isSideboard);
-      if (existing) existing.quantity += n;
-      else deck.cards.push({
-        name: incoming, quantity: n, isCommander: false, isBasicLand: false,
-        ...(isSideboard ? { isSideboard } : {}),
-        ...(separateSleeve ? { sleeve: separateSleeve } : {}),
-      });
-    }
+    const out = deck.cards.find((c) => sameName(c.name, outgoing));
+    const previousQuantity = copiesOf(deck.cards, outgoing);
+    const newQuantity = copiesOf(cards, outgoing);
+    deck.cards = cards;
+    // No deck of a Sleeve swap ran the incoming card, so its rows are all new.
+    if (separateSleeve) for (const c of cards) if (sameName(c.name, incoming)) c.sleeve = separateSleeve;
     deck.updatedAt = now;
     deck.cardsUpdatedAt = now;
+    if (newQuantity >= previousQuantity) continue; // its own commander, which only the Base list ran as a plain card
 
     const mark = !sleeveBatch && removalMark(next, before, deck, out.name, previousQuantity, newQuantity);
     if (mark) {
@@ -802,7 +882,7 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
         removedAt: now,
         previousQuantity,
         newQuantity,
-        isCommander: false, // a commander throws above
+        isCommander: false, // a commander throws in swappedCards
       }, before);
     }
   }
@@ -812,7 +892,7 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
   if (plan) setPlan(next, landName, plan.filter((g) => g.decks.join(",") !== deckSet));
   const changedPlans = fitLandPlans(next, prism.landPlans);
   if (!sleeveBatch) {
-    for (const deck of next.decks.filter((d) => deckIds.includes(d.id))) returned.push(...clearReturnedRemovals(next, deck, now));
+    for (const deck of next.decks.filter((d) => changed.decks.has(d.id))) returned.push(...clearReturnedRemovals(next, deck, now));
   }
   // The outgoing card's open rows rebuild its old sleeves in Sleeve reuse, but
   // this swap wrote none: they record the copies whose sleeve the incoming
@@ -924,6 +1004,8 @@ export function applySwap(prism, { outgoing, incoming, deckIds, copies = 1, slee
       unmarkedKeys,
       carriedKey,
       changedPlans,
+      deckIds: [...changed.decks.keys()],
+      baseLists: changedBaseLists(prism, { outgoing, incoming, deckIds, copies }),
     },
   };
 }

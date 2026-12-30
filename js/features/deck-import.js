@@ -16,7 +16,9 @@ import {
   initColorSwatches,
   syncCommanderFieldsFromText,
   commanderRefs,
-  setDeckFormat,
+  showDeckFields,
+  formPart,
+  formKeepsSideboard,
 } from './deck-form.js';
 import { renderAll } from './init.js';
 
@@ -39,6 +41,16 @@ export function resetFileInput(input) {
   }
 }
 
+// Puts an imported or uploaded list in the form, and its commanders in their fields.
+function fillList(text) {
+  if (state.elements.deckList) state.elements.deckList.value = text;
+  // Else the old Base list's commander would go back into a list that has none (#644)
+  if (formPart() === 'base' && state.elements.deckCommander) state.elements.deckCommander.value = '';
+  // Commander fields auto-fill from the text's Commander section (#147).
+  // Programmatic .value writes fire no change event, so sync explicitly
+  syncCommanderFieldsFromText(commanderRefs());
+}
+
 export function handleFileUpload(e) {
   const file = e.target.files?.[0];
   if (!file) return;
@@ -48,14 +60,12 @@ export function handleFileUpload(e) {
     const content = event.target.result;
     // An import still in flight must not overwrite the uploaded list
     cancelDeckUrlImport();
-    if (state.elements.deckList) state.elements.deckList.value = content;
+    fillList(content);
     // The list no longer comes from the imported URL
     if (state.deckFormMode === 'edit') {
       state.editSourceUrl = null;
       state.editImported = true;
     } else state.addSourceUrl = null;
-    // Programmatic .value writes fire no change event — sync fields explicitly
-    syncCommanderFieldsFromText(commanderRefs());
 
     if (state.deckFormMode !== 'edit' && state.elements.deckName && !state.elements.deckName.value) {
       const nameWithoutExt = file.name.replace(/\.(txt|dec|dek|mwDeck)$/i, '');
@@ -307,15 +317,16 @@ export async function handleDeckUrlImport(urlOrId = state.elements.deckUrl?.valu
       if (state.elements.deckName) state.elements.deckName.value = deckData.name || '';
       if (deckData.bracket && state.elements.deckBracket) state.elements.deckBracket.value = String(deckData.bracket);
     }
-    if (state.elements.deckList) state.elements.deckList.value = toDecklistText(deckData);
+    // The deck this list is part of (#644) has a commander, so no Sideboard
+    const part = formPart();
+    if (part && !formKeepsSideboard(deckData.cards)) deckData.cards = deckData.cards.filter((c) => !c.isSideboard);
+    fillList(toDecklistText(deckData));
     if (editing) {
       state.editSourceUrl = deckData.sourceUrl || null;
       state.editImported = true;
     } else state.addSourceUrl = deckData.sourceUrl || null;
-    // Commander fields auto-fill from the text's Commander section (#147)
-    syncCommanderFieldsFromText(commanderRefs());
     // A deck with no commander is Constructed (#29); its importer kept the Sideboard
-    setDeckFormat(isConstructedDeck(deckData) ? 'constructed' : 'commander');
+    if (!part) showDeckFields(isConstructedDeck(deckData) ? 'constructed' : 'commander');
 
     if (!editing) logToSupabase('info', 'url_import', { service: serviceName, name: deckData.name, cardCount: deckData.cards.length });
     showImportSuccess(editing

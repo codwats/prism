@@ -25,6 +25,7 @@ import {
   formatSlotLabel,
   processCards,
 } from "../modules/processor.js";
+import { baseListOf, ownCards } from "../modules/base-list.js";
 import { savePrism } from "../modules/storage.js";
 import { canonicalizeCards } from "../modules/scryfall.js";
 import { fullNamesFor, renameCards } from "../modules/card-names.js";
@@ -34,6 +35,7 @@ import {
   getMarkTallies,
   unmarkCardsWithNewStripes,
   handleEditConfirm,
+  handleBaseEditConfirm,
 } from "./deck-list.js";
 import { resetFileInput, cancelDeckUrlImport, hideImportMessages } from "./deck-import.js";
 import { renderAll } from "./init.js";
@@ -62,6 +64,7 @@ export function endDeckFormSession() {
   cancelDeckUrlImport();
   state.deckFormMode = "add";
   state.deckToEdit = null;
+  state.baseToEdit = null;
   state.addSourceUrl = null;
   state.editSourceUrl = null;
   state.editImported = false;
@@ -107,20 +110,61 @@ export function handleDiscardDeck() {
   closeDeckDialog();
 }
 
-/** Start a session in `mode` ('add' | 'edit'; edit needs deckId) and relabel the form. */
-export function setDeckFormMode(mode, deckId = null) {
+// #644: the form's list is part of a deck: 'base' (a Base list), 'cartridge' (a
+// Cartridge's own cards), or null for a whole deck.
+export function formPart() {
+  if (state.baseToEdit) return "base";
+  return formBaseList() ? "cartridge" : null;
+}
+
+/** The Base list the form edits, or the one its Cartridge adds to. */
+function formBaseList() {
+  const { currentPrism: prism, baseToEdit, deckToEdit } = state;
+  if (baseToEdit) return prism.splitGroups.find((g) => g.id === baseToEdit)?.baseList;
+  const deck = deckToEdit && prism.decks.find((d) => d.id === deckToEdit);
+  return deck ? baseListOf(prism, deck) : undefined;
+}
+
+/** What the form edits and Refresh reads the link of: a deck or a Base list. */
+export const formSource = () => (state.baseToEdit ? formBaseList() : state.currentPrism.decks.find((d) => d.id === state.deckToEdit));
+
+/**
+ * Whether a list of `cards` in the form keeps its Sideboard: only when the deck
+ * has no commander (#29). For part of a deck (#644) that is the full deck's.
+ */
+export function formKeepsSideboard(cards) {
+  const part = formPart();
+  if (!part) return isConstructedForm();
+  const base = formBaseList().cards;
+  const others = part === "cartridge" ? base : state.currentPrism.decks
+    .filter((d) => d.splitGroupId === state.baseToEdit).flatMap((d) => ownCards(d.cards, base));
+  return ![...cards, ...others].some((c) => c.isCommander);
+}
+
+/** Start a session in `mode` ('add' | 'edit' with a deck id | 'base' with a group id) and relabel the form. */
+export function setDeckFormMode(mode, id = null) {
   endDeckFormSession();
-  state.deckFormMode = mode;
-  state.deckToEdit = mode === "edit" ? deckId : null;
+  const editing = mode !== "add";
+  state.deckFormMode = editing ? "edit" : "add";
+  if (mode === "edit") state.deckToEdit = id;
+  if (mode === "base") state.baseToEdit = id;
 
   const els = state.elements;
-  const editing = mode === "edit";
-  const deck = editing ? state.currentPrism.decks.find((d) => d.id === deckId) : null;
-  els.deckDialog?.setAttribute("label", editing ? "Edit deck" : "Add a deck");
+  const deck = editing ? formSource() : null;
+  const part = formPart();
+  els.deckDialog?.setAttribute("label", { base: "Edit Base list", cartridge: "Edit cartridge" }[part] || (editing ? "Edit deck" : "Add a deck"));
+  if (els.deckList) {
+    els.deckList.hint = {
+      base: "The cards every cartridge shares. Saving changes every deck in the group.",
+      cartridge: "Only the cards this cartridge adds to the Base list. To add another commander, put it under a line that says Commander.",
+    }[part] || "One card per line, quantity first. Paste from any deck builder.";
+  }
   if (els.deckSubmitLabel) els.deckSubmitLabel.textContent = editing ? "Save changes" : "Add deck";
   els.deckSubmitIcon?.setAttribute("name", editing ? "check" : "plus");
   if (els.deckUrlHint) {
-    els.deckUrlHint.textContent = editing
+    els.deckUrlHint.textContent = part
+      ? `The deck must be public. Import replaces only ${part === "base" ? "the Base list" : "this cartridge's cards"}.`
+      : editing
       ? "The deck must be public. Import replaces the list and keeps the name and color."
       : "The deck must be public. Import fills in the name, commander, bracket and list.";
   }
@@ -136,7 +180,7 @@ export function setDeckFormMode(mode, deckId = null) {
     els.btnOpenSource.hidden = !url;
     els.btnOpenSource.href = url;
   }
-  if (els.deckSourceGroup) els.deckSourceGroup.hidden = !(deck?.sourceUrl || deck?.cardsUpdatedAt || deck?.createdAt);
+  if (els.deckSourceGroup) els.deckSourceGroup.hidden = !(deck?.sourceUrl || deck?.cardsUpdatedAt || deck?.createdAt || part === "base");
   if (els.deckListUpdated) els.deckListUpdated.hidden = !editing;
   renderDeckFormSlot();
 }
@@ -281,7 +325,8 @@ export async function handleDeckFormSubmit(e) {
   if (openedWith === null && state.elements.deckForm.parentElement === state.elements.deckDialog) return;
   _saving = true;
   try {
-    if (state.deckFormMode === "edit") await handleEditConfirm();
+    if (state.baseToEdit) await handleBaseEditConfirm();
+    else if (state.deckFormMode === "edit") await handleEditConfirm();
     else await handleDeckSubmit();
   } finally {
     _saving = false;
@@ -379,12 +424,12 @@ export function commanderRefs() {
  * carry it into the text.
  */
 export function syncCommanderFieldsFromText(refs) {
-  if (!refs.textarea || !refs.field1) return;
+  if (!refs.textarea || !refs.field1 || formPart() === "cartridge") return; // no fields there (#644)
   const names = parseDecklist(refs.textarea.value || "")
     .cards.filter((c) => c.isCommander)
     .map((c) => c.name);
   // A list with a commander is a Commander deck (#29)
-  if (names.length > 0 && isConstructedForm()) setDeckFormat("commander");
+  if (names.length > 0 && isConstructedForm()) showDeckFields("commander");
 
   const many = names.length > 2;
   if (names.length > 0) refs.field1.value = names[0];
@@ -410,7 +455,7 @@ export function syncCommanderFieldsFromText(refs) {
  * disabled (>2 flags: the text is being edited directly).
  */
 export function applyCommanderFieldsToText(refs) {
-  if (!refs.textarea || !refs.field1 || refs.field1.disabled || isConstructedForm()) return;
+  if (!refs.textarea || !refs.field1 || refs.field1.disabled || isConstructedForm() || formPart() === "cartridge") return;
   const names = [getInputValue(refs.field1)];
   if (refs.toggle?.checked) names.push(getInputValue(refs.field2));
   const wanted = names.filter(Boolean);
@@ -439,8 +484,19 @@ export function handleTwoCommandersToggle(refs) {
 
 export const isConstructedForm = () => state.elements.deckFormat?.value === "constructed";
 
-/** Pick a format; Constructed empties the commander fields and drops the text's Commander section. */
-export function setDeckFormat(format) {
+// Web Awesome checks a field before its inner input redraws, so a new `required`
+// would count one update late, and an empty field no longer required block the submit.
+function setRequired(field, required) {
+  field.required = required;
+  field.updateComplete?.then(() => field.updateValidity());
+}
+
+/**
+ * Set the format and show the fields it and formPart() take: a whole deck, a
+ * Cartridge or a Base list. Constructed also empties the commander fields and
+ * drops the text's Commander section.
+ */
+export function showDeckFields(format) {
   const els = state.elements;
   if (els.deckFormat) els.deckFormat.value = format;
   const constructed = format === "constructed";
@@ -461,14 +517,24 @@ export function setDeckFormat(format) {
       refs.toggle.disabled = false;
     }
   }
+  // Part of a deck (#644): a Cartridge names no commander, a Base list is no one deck's
+  const part = formPart();
+  const noCommander = constructed || part === "cartridge";
   // A hidden required field would block the native submit
   if (els.deckCommander) {
-    els.deckCommander.hidden = constructed;
-    els.deckCommander.required = !constructed;
+    els.deckCommander.hidden = noCommander;
+    setRequired(els.deckCommander, !noCommander && !part);
   }
-  if (els.deckTwoCommanders) els.deckTwoCommanders.hidden = constructed;
-  if (els.deckCommanderGroup) els.deckCommanderGroup.hidden = constructed; // or its gap stays
-  if (els.deckBracket) els.deckBracket.hidden = constructed;
+  if (els.deckTwoCommanders) els.deckTwoCommanders.hidden = noCommander;
+  if (els.deckCommanderGroup) els.deckCommanderGroup.hidden = noCommander; // or its gap stays
+  if (els.deckBracket) els.deckBracket.hidden = constructed || part === "base";
+  if (els.deckFormat) els.deckFormat.hidden = !!part;
+  if (els.deckName) {
+    els.deckName.hidden = part === "base";
+    setRequired(els.deckName, part !== "base");
+  }
+  if (els.deckSectionMark) els.deckSectionMark.hidden = part === "base";
+  if (els.deckList) setRequired(els.deckList, part !== "cartridge"); // it can add nothing yet
 }
 
 // Commanders the picker's switch to Constructed took the flag from.
@@ -480,10 +546,10 @@ export function handleFormatPick() {
   const cards = parseDecklist(refs.textarea?.value || "").cards;
   if (isConstructedForm()) {
     droppedCommanders = cards.filter((c) => c.isCommander).map((c) => c.name);
-    setDeckFormat("constructed");
+    showDeckFields("constructed");
     return;
   }
-  setDeckFormat("commander");
+  showDeckFields("commander");
   const inList = new Set(cards.map((c) => normalizeCardName(c.name)));
   const back = droppedCommanders.filter((name) => inList.has(normalizeCardName(name)));
   if (back.length === 0) return;
@@ -703,7 +769,7 @@ export function resetDeckForm() {
   }
   if (state.elements.deckBracket) state.elements.deckBracket.value = "2";
   if (state.elements.deckList) state.elements.deckList.value = "";
-  setDeckFormat("commander");
+  showDeckFields("commander");
   resetFileInput(state.elements.deckFileInput);
 
   const nextColor = getNextColor(state.currentPrism);

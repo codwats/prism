@@ -10,9 +10,10 @@ import { fetchCard, getCardAttributes } from './modules/scryfall.js';
 import { withFullNames } from './modules/card-names.js';
 import { loadJobIndex } from './modules/oracle-tags.js';
 import { rankComparables, mainType } from './modules/comparables.js';
-import { applySwap } from './modules/swap.js';
+import { applySwap, canSwap, changedBaseLists } from './modules/swap.js';
 import { planChangeNote } from './modules/land-plan.js';
 import { queueSwap, queueByDeck, applyDeck, removeSwap } from './modules/swap-queue.js';
+import { changedCopies } from './modules/deck-export.js';
 import { renderDeckExport } from './modules/deck-export-panel.js';
 import { processCards, formatSlotLabel } from './modules/processor.js';
 import { planSleeveReuse, completeReuse } from './modules/sleeve-reuse.js';
@@ -263,6 +264,13 @@ async function fillCosts(prism, incoming, version) {
 // ============================================================================
 
 const listFormat = new Intl.ListFormat('en', { type: 'conjunction' });
+// What a Swap that changes a Base list (#644) says about the group's other decks.
+const baseListNote = (baseLists) => baseLists.map(({ name, decks, doubled, short, over }) => [
+  ` This changes the Base list of ${name}, so all ${decks} of its decks change.`,
+  doubled.length && `${listFormat.format(doubled)} already ran the new card and will have more than one copy.`,
+  short.length && `${listFormat.format(short)} already had the new card as commander and will be one card short.`,
+  over.length && `${listFormat.format(over)} had the old card as commander, so will keep it and be one card over.`,
+].filter(Boolean).join(' ')).join('');
 const copiesText = (n) => `${n} ${n === 1 ? 'copy' : 'copies'}`;
 let dialogState = null;
 
@@ -309,9 +317,21 @@ function wireSwapDialog() {
   });
 }
 
+// One deck, or every deck on its Base list when the copy comes from there.
+function scopeLabel(prism, outgoing, { deckIds, copies }) {
+  const { name } = prism.decks.find((d) => d.id === deckIds[0]);
+  const [base] = changedBaseLists(prism, { outgoing, incoming: current.incoming.name, deckIds, copies });
+  return base ? `${name} and every deck on its Base list (${base.decks} decks)` : `Only ${name}`;
+}
+
 function openSwapDialog(outgoing, firstScope) {
   const prism = prismWithFullNames();
-  const scopes = scopesFor(outgoing);
+  // Another tab can have changed a deck since the search.
+  const scopes = scopesFor(outgoing).filter((s) => canSwap(prism, { outgoing, incoming: current.incoming.name, ...s }));
+  if (!scopes.some((s) => s.value === firstScope)) {
+    showError(`${outgoing} can't be swapped there any more: your decks changed since this search. Search again.`);
+    return;
+  }
   const decks = new Map(prism.decks.map((d) => [d.id, d]));
   dialogState = { outgoing, incoming: current.incoming.name, scopes, decks };
 
@@ -325,7 +345,7 @@ function openSwapDialog(outgoing, firstScope) {
   scope.innerHTML = scopes.map((s) => {
     const label = s.sleeve
       ? `Sleeve swap (${s.deckIds.map((id) => decks.get(id).name).join(', ')})`
-      : `Only ${decks.get(s.deckIds[0]).name}`;
+      : scopeLabel(prism, outgoing, s);
     return `<wa-radio value="${escapeHtml(s.value)}">${escapeHtml(label)}</wa-radio>`;
   }).join('');
   scope.value = firstScope;
@@ -372,6 +392,7 @@ function renderSwapPreview(value) {
   const scopeDecks = scope.deckIds.map((id) => decks.get(id));
   const commanders = [...new Set(scopeDecks.flatMap((d) => d.cards.filter((c) => c.isCommander).map((c) => c.name)))];
   const em = (t) => `<em>${escapeHtml(t)}</em>`;
+  $('swap-base-list').textContent = baseListNote(summary.baseLists).trim();
   $('swap-questions').innerHTML = [
     `Does ${em(incoming)} do the same job as ${em(outgoing)}?`,
     'Is it better at that job?',
@@ -407,13 +428,13 @@ function confirmSwap() {
     showError(err.message);
     return;
   }
-  const { scope: chosen, result } = swap;
+  const { result } = swap;
   savePrism(result.prism, 'swap');
 
   const { outgoing, incoming, decks } = dialogState;
-  const deckNames = listFormat.format(chosen.deckIds.map((id) => decks.get(id).name));
+  const deckNames = listFormat.format(result.summary.deckIds.map((id) => decks.get(id).name));
   $('swap-dialog').removeAttribute('open');
-  showSuccess(`Swapped ${outgoing} for ${incoming} in ${deckNames}. Update the deck on Moxfield or Archidekt too; PRISM only changes its own decklist.${planChangeNote(result.summary.changedPlans)}`);
+  showSuccess(`Swapped ${outgoing} for ${incoming} in ${deckNames}. Update the ${result.summary.baseLists.length ? 'Base list' : 'deck'} on Moxfield or Archidekt too; PRISM only changes its own decklist.${planChangeNote(result.summary.changedPlans)}`);
   search(incoming);
   renderQueue();
 }
@@ -443,7 +464,7 @@ function estimateText(prism, swap) {
   if (!swap.outgoing) return 'No cut chosen yet.';
   try {
     const { summary } = applySwap(prism, { outgoing: swap.outgoing, incoming: swap.incoming, deckIds: [swap.deckId], copies: swap.copies });
-    return `Estimate: ${costText(summary).toLowerCase()}`;
+    return `Estimate: ${costText(summary).toLowerCase()}${summary.baseLists.length ? `.${baseListNote(summary.baseLists)}` : ''}`;
   } catch (err) {
     return err.message;
   }
@@ -616,10 +637,11 @@ function renderQueuePreview() {
   const { summary, steps } = result;
   $('queue-cost').textContent = costText(summary);
   $('queue-copies').textContent = summary.copiesToBuy ? `Buy ${copiesText(summary.copiesToBuy)} in all.` : 'No copy to buy.';
-  $('queue-steps').innerHTML = steps.map(({ swap, sleeve, sleeveSwap }) => `<li class="wa-stack wa-gap-2xs">
+  $('queue-steps').innerHTML = steps.map(({ swap, sleeve, sleeveSwap, baseLists }) => `<li class="wa-stack wa-gap-2xs">
       <span><strong>${escapeHtml(swap.incoming)}</strong> for ${escapeHtml(swap.outgoing)}${swap.copies > 1 ? ` (${copiesText(swap.copies)})` : ''}</span>
       ${sleeve === 'available' ? `<wa-checkbox data-sleeve="${escapeHtml(swap.id)}" ${sleeveSwap ? 'checked' : ''} hint="${escapeHtml(swap.incoming)} goes into the ${escapeHtml(swap.outgoing)} sleeve, which already carries this deck's marks.">Sleeve swap</wa-checkbox>` : ''}
       ${sleeve === 'other-decks' ? `<span class="wa-caption-s wa-color-text-quiet">The ${escapeHtml(swap.outgoing)} sleeve also carries other decks' marks, so this is a plain Swap.</span>` : ''}
+      ${baseLists.length ? `<span class="wa-caption-s">${escapeHtml(baseListNote(baseLists).trim())}</span>` : ''}
     </li>`).join('');
   return true;
 }
@@ -638,7 +660,14 @@ function confirmQueue() {
 
   const deck = result.prism.decks.find((d) => d.id === queueState.deckId);
   $('queue-result-summary').textContent = `Applied ${plural(result.steps.length, 'Planned swap')} to ${deck.name}. PRISM only changes its own decklist, so copy the changes to Moxfield or Archidekt too.${planChangeNote(result.summary.changedPlans)}`;
-  renderDeckExport($('queue-export'), deck);
+  $('queue-export').replaceChildren(...changedCopies(prism, result.prism, deck.id).map((list) => {
+    const section = document.createElement('div');
+    section.className = 'wa-stack wa-gap-xs';
+    // A Base list or a cartridge has a link of its own (#644): say which one this is for.
+    section.innerHTML = `${list === deck ? '' : `<h3 class="wa-heading-m">${escapeHtml(list.name)}</h3>`}<div></div>`;
+    renderDeckExport(section.lastElementChild, list);
+    return section;
+  }));
   $('queue-pull').innerHTML = result.pullList.map((n) => `<li>${escapeHtml(n)}</li>`).join('');
   $('queue-pull-empty').hidden = result.pullList.length > 0;
   $('queue-preview').hidden = true;

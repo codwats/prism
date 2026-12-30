@@ -4,7 +4,8 @@
  */
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
-import { removalKey, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
+import { cleanBaseList, fullCards, likelyBase, moveToBase, ownCards, runsWholeBase } from './base-list.js';
+import { copiesOf, removalKey, removalOpenCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
 import { renamedAs, shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
@@ -202,7 +203,7 @@ function slotMoveStamp(updatedAt, slot) {
 // past every date a repair or rename gives that version, renamed and repaired too
 // (so 49, not 48). An edit of a repaired deck is then past a delete of the deck
 // before the repair, as it is when the clocks are right.
-const stampPlayer = (time, version) => stampAfter(time, slotMoveStamp(version, 49));
+export const stampPlayer = (time, version) => stampAfter(time, slotMoveStamp(version, 49));
 
 function getEntityUpdatedAt(entity, fallback = null) {
   return entity?.updatedAt || fallback || null;
@@ -337,6 +338,194 @@ const stable = value => JSON.stringify(value, (key, v) => (v && typeof v === 'ob
   : v));
 const same = (a, b) => stable(a) === stable(b);
 
+// ---- Base lists in a merge (#644, docs/agents/sync.md) ----
+// A deck reads right only against the Base list it was built on, and a Base list
+// save rewrites every deck in the group. So beside its cards a Base list keeps
+//   rewrites: { [deckId]: { from, at } }  the deck's version `at` is a rewrite, by
+//     a Base list save or a merge; a player last changed the deck itself `from`
+//   first: { cards, updatedAt }  the Base list as made, once it has been edited
+// A group that stopped using its Base list keeps all of it as `stoppedBaseList`,
+// with `stoppedAt`, so an edit another device made to it still reaches the decks.
+const baseRecord = group => group?.baseList || group?.stoppedBaseList;
+const firstBase = record => record.first || record;
+const laterTime = (a, b) => (getTimestampMs(b) > getTimestampMs(a) ? b : a);
+
+// The rewrite a deck's version is, bar a slot repair or a rename since (all
+// within the 148 ms a player's change keeps clear of, stampPlayer).
+function rewriteOf(record, deck) {
+  const rewrite = record?.rewrites?.[deck.id];
+  const since = getTimestampMs(deck.updatedAt) - getTimestampMs(rewrite?.at);
+  return rewrite && since >= 0 && since < 148 ? rewrite : undefined;
+}
+
+// Before a save: records what it did to a Base list, for the merges to come.
+// Rewrites the caller's groups and decks, as recordLocalPrismChanges does.
+function noteBaseChanges(previousPrism, nextPrism) {
+  const before = previousPrism && renamedAs(previousPrism, nextPrism);
+  for (const group of nextPrism.splitGroups || []) {
+    const old = before?.splitGroups?.find(g => g.id === group.id);
+    if (!old || same([old.baseList], [group.baseList])) continue;
+    const was = baseRecord(old);
+    const from = old.baseList?.cards;
+    const to = group.baseList?.cards;
+    if (from && to) {
+      group.baseList = {
+        ...group.baseList,
+        updatedAt: stampAfter(group.baseList.updatedAt, was.updatedAt),
+        first: was.first || { cards: was.cards, updatedAt: was.updatedAt },
+        rewrites: { ...was.rewrites }
+      };
+    } else if (to) {
+      group.baseList = { ...group.baseList, updatedAt: stampAfter(group.baseList.updatedAt, was?.stoppedAt), rewrites: { ...was?.rewrites } };
+      delete group.stoppedBaseList;
+    } else {
+      group.stoppedBaseList = { ...was, stoppedAt: stampAfter(group.updatedAt, was.updatedAt), rewrites: { ...was.rewrites } };
+    }
+    // Only a rewrite: the prior deck rebuilt on the new Base list, whatever sleeve
+    // a base card is in. Starting or stopping changes no list, and clears the decks' links.
+    const content = deck => deckContent(from && to ? { ...deck, cards: ownCards(deck.cards, to) } : { ...deck, sourceUrl: null }) + deck.stripePosition;
+    const onlyRewritten = (deck, prior) => (from && to
+      ? runsWholeBase(deck.cards, to) && content(deck) === content({ ...prior, cards: fullCards(to, ownCards(prior.cards, from)) })
+      : content(deck) === content(prior));
+    for (const deck of nextPrism.decks) {
+      const prior = deck.splitGroupId === group.id && before.decks.find(d => d.id === deck.id);
+      if (!prior || deck.updatedAt === prior.updatedAt || !onlyRewritten(deck, prior)) continue;
+      baseRecord(group).rewrites[deck.id] = { from: rewriteOf(was, prior)?.from || getEditedAt(prior, previousPrism.updatedAt), at: deck.updatedAt };
+    }
+  }
+  // A player's change on a clock just behind the rewrite's would read as part of it
+  // (rewriteOf). Moved from its own date, so two devices' changes keep their order.
+  for (const deck of nextPrism.decks || []) {
+    const prior = previousPrism?.decks?.find(d => d.id === deck.id);
+    if (!prior || [prior.updatedAt, deck.renamed?.at].includes(deck.updatedAt)) continue;
+    const rewrite = rewriteOf(baseRecord(nextPrism.splitGroups?.find(g => g.id === deck.splitGroupId)), deck);
+    if (rewrite && rewrite.at !== deck.updatedAt) deck.updatedAt = stampPlayer(deck.updatedAt, deck.updatedAt);
+  }
+}
+
+// A side's decks with each rewrite dated by the player's last change to that
+// deck: an edit or a delete of the Cartridge on the other device then wins over
+// it. Not when the other side lacks the group: a Base list edit is an edit of the
+// whole group, which brings it back from an earlier Unsplit.
+function datedByPlayer(side, other) {
+  const shared = new Map((side.splitGroups || []).filter(group => other.splitGroups?.some(g => g.id === group.id))
+    .map(group => [group.id, baseRecord(group)]));
+  return (side.decks || []).map(deck => {
+    const rewrite = rewriteOf(shared.get(deck.splitGroupId), deck);
+    return rewrite ? { ...deck, updatedAt: rewrite.from } : deck;
+  });
+}
+
+/**
+ * Merged decks and groups, with every deck on its group's merged Base list: its
+ * own cards are read with the Base list it was built on, whichever side's.
+ * `cameFrom`: deck id -> the side whose version was merged (default the last).
+ */
+function mergeBaseLists(decks, splitGroups, sides, cameFrom) {
+  for (const { id, name } of splitGroups || []) {
+    const held = sides.map(side => side.splitGroups?.find(group => group.id === id));
+    const records = held.map(baseRecord);
+    if (!records.some(Boolean)) continue;
+    // The Base list made last (a group converted again starts over), as last edited.
+    const madeAt = record => getTimestampMs(firstBase(record).updatedAt);
+    const record = records.filter(Boolean).reduce((a, b) =>
+      ((madeAt(b) - madeAt(a) || getTimestampMs(b.updatedAt) - getTimestampMs(a.updatedAt)) > 0 ? b : a));
+    // In use or stopped, whichever is later: an edit to the Base list keeps it in use.
+    const toggledAt = group => group.baseList?.updatedAt || group.stoppedBaseList.stoppedAt;
+    const last = held.filter(baseRecord).reduce((a, b) => (getTimestampMs(toggledAt(b)) > getTimestampMs(toggledAt(a)) ? b : a));
+
+    const editedAt = version => rewriteOf(version.record, version.deck)?.from || getEntityUpdatedAt(version.deck, version.side.updatedAt);
+    // Read with its save half uploaded, by a page from before #597: the deck is still on the Base list before.
+    // Not one dated as the Base list is: that save wrote both.
+    const notUpYet = ({ deck, record: builtBy }) => getTimestampMs(deck.updatedAt) < getTimestampMs(builtBy?.rewrites?.[deck.id]?.at)
+      && getTimestampMs(deck.updatedAt) !== getTimestampMs(builtBy.updatedAt);
+    const olderThan = builtBy => records.find(r => r && madeAt(r) === madeAt(builtBy) && getTimestampMs(r.updatedAt) < getTimestampMs(builtBy.updatedAt));
+    const builtOn = version => {
+      const { record: builtBy } = version;
+      // From before this Base list was made, which changed no deck, or out of the group since (an Unsplit).
+      if (!builtBy || madeAt(builtBy) < madeAt(record)) return likelyBase(version.deck.cards, firstBase(record).cards, record.cards);
+      return (notUpYet(version) ? olderThan(builtBy) || firstBase(builtBy) : builtBy).cards;
+    };
+    const upToDate = version => same(builtOn(version), record.cards);
+
+    const chosen = new Map();
+    for (const deck of decks.filter(d => d.splitGroupId === id)) {
+      const versions = sides.map((side, i) => {
+        const sideDeck = side.decks?.find(d => d.id === deck.id);
+        const inGroup = sideDeck?.splitGroupId === id;
+        // Overlapping uploads can pair a deck with the other side's Base list: then the one that dated it.
+        const wrote = record => sideDeck && getTimestampMs(record?.rewrites?.[sideDeck.id]?.at) === getTimestampMs(sideDeck.updatedAt);
+        const builtBy = !inGroup ? undefined : rewriteOf(records[i], sideDeck) ? records[i] : records.find(wrote) || records[i];
+        return sideDeck && { side, deck: sideDeck, record: builtBy, inUse: inGroup && !!held[i]?.baseList };
+      }).filter(Boolean);
+      const winner = versions.find(({ side }) => side === cameFrom.get(deck.id)) || versions.at(-1);
+      // The other side can hold the same change, already on the merged Base list.
+      const [version] = versions.filter(v => getTimestampMs(editedAt(v)) === getTimestampMs(editedAt(winner)))
+        .sort((a, b) => upToDate(b) - upToDate(a) || getTimestampMs(b.deck.updatedAt) - getTimestampMs(a.deck.updatedAt) || (b === winner) - (a === winner));
+      const kept = version === winner ? { ...deck, updatedAt: version.deck.updatedAt } : version.deck;
+      const rewritten = versions.find(v => v !== version && upToDate(v))?.deck.cards;
+      const cards = upToDate(version) ? null : moveToBase(version.deck.cards, builtOn(version), record.cards, rewritten);
+      chosen.set(deck.id, { version, versions, kept, cards });
+    }
+
+    const short = !!last.baseList && [...chosen.values()].some(({ kept, cards }) => !runsWholeBase(cards || kept.cards, record.cards));
+    const inUse = !!last.baseList && !short;
+    const rewrites = {};
+    decks = decks.map(deck => {
+      if (!chosen.has(deck.id)) return deck;
+      const { version, versions, kept, cards } = chosen.get(deck.id);
+      // A link holds the whole deck, or what it adds to one Base list.
+      const linkFits = version.inUse === inUse && (!inUse || madeAt(version.record) === madeAt(record));
+      if (!cards && (linkFits || !kept.sourceUrl)) {
+        const rewrite = rewriteOf(version.record, version.deck);
+        if (rewrite) rewrites[deck.id] = rewrite;
+        return kept;
+      }
+      // The Base list save's own rewrite of this version, whose upload is still to come: the same date.
+      const coming = record.rewrites?.[deck.id];
+      const arrives = coming && linkFits && version.record && (!notUpYet(version) || olderThan(version.record))
+        && getTimestampMs(coming.from) === getTimestampMs(editedAt(version));
+      // Else dated from the versions, never the clock, so two devices that both do this agree.
+      const at = arrives ? coming.at : stampAfter(null, [...versions.map(v => v.deck.updatedAt), ...records.map(r => r?.rewrites?.[deck.id]?.at)].reduce(laterTime));
+      rewrites[deck.id] = { from: editedAt(version), at };
+      return {
+        ...kept, cards: cards || kept.cards, sourceUrl: linkFits ? kept.sourceUrl : null, updatedAt: at,
+        cardsUpdatedAt: versions.map(v => v.deck.cardsUpdatedAt).reduce(laterTime)
+      };
+    });
+
+    if (short) showToast(`"${name}" no longer uses a Base list: a variant changed on another device lacks some of its cards. No card left a deck.`, 'warning', 'triangle-exclamation');
+    splitGroups = splitGroups.map(g => {
+      if (g.id !== id) return g;
+      const group = { ...g };
+      delete group.baseList;
+      delete group.stoppedBaseList;
+      const merged = { ...record, rewrites };
+      delete merged.stoppedAt;
+      if (inUse) return { ...group, baseList: merged };
+      return { ...group, stoppedBaseList: { ...merged, stoppedAt: short ? stampAfter(null, toggledAt(last)) : last.stoppedBaseList.stoppedAt } };
+    });
+  }
+  return { decks, splitGroups };
+}
+
+// A card in both lists, cut from the Base list on one side and from the Cartridge
+// on the other: each side's Marks to Clear row, the deck's or the group stripe's,
+// counts its own cut, and the merged one must count both.
+function countBothCuts(prism, sides) {
+  const inBaseGroup = new Set((prism.splitGroups || []).filter(baseRecord).map(group => group.id));
+  const removedCards = (prism.removedCards || []).map(row => {
+    if (!isRemovedCardRow(row) || row.stillInDeck) return row;
+    const decks = (prism.decks || []).filter(d => inBaseGroup.has(d.splitGroupId) && [d.id, d.splitGroupId].includes(row.deckId));
+    if (!decks.length) return row;
+    const rows = sides.map(side => (side.removedCards || []).find(r => isRemovedCardRow(r) && removalKey(r) === removalKey(row)));
+    if (!rows.every(r => r && removalOpenCopies(r) > 0) || rows[0].removedAt === rows[1].removedAt) return row;
+    const copies = Math.max(...decks.map(deck => copiesOf(deck.cards, row.cardName)));
+    return copies < (row.newQuantity || 0) ? { ...row, newQuantity: copies, removedAt: stampAfter(null, row.removedAt) } : row;
+  });
+  return { ...prism, removedCards };
+}
+
 // Three-way by key: theirs, minus what mine removed since base, with mine's
 // edits and adds; edited on both sides, the newer updatedAt wins (ties mine),
 // as in mergeEntityCollection. Mine's edit to something theirs removed comes
@@ -367,6 +556,7 @@ const withoutPrintings = (decks = []) => decks.map(deck => ({
 function rebasePrism(base, mine, theirs) {
   [base, mine, theirs] = shareFullNames([base, mine, theirs]);
   const next = { ...theirs };
+  const cameFrom = new Map();
   // One record: its own timestamp decides, as in mergePrismVersions (newer wins, ties mine).
   const ownTimed = [
     ['useDedicatedCommanderCopies', 'useDedicatedCommanderCopiesUpdatedAt'],
@@ -388,7 +578,14 @@ function rebasePrism(base, mine, theirs) {
   for (const key of new Set([...Object.keys(base), ...Object.keys(mine)])) {
     if (ownTimed.flat().includes(key) || same(mine[key], base[key])) continue;
     if (key === 'decks') {
-      next[key] = rebaseByKey(withoutPrintings(base[key]), withoutPrintings(mine[key]), withoutPrintings(theirs[key]));
+      const theirDecks = withoutPrintings(datedByPlayer(theirs, mine));
+      const theirIds = new Set(theirDecks.map(deck => deck.id));
+      const baseDates = new Map((base.decks || []).map(deck => [deck.id, getTimestampMs(deck.updatedAt)]));
+      // A Cartridge theirs deleted: a Base list save here is no edit that brings it back.
+      const myDecks = withoutPrintings(datedByPlayer(mine, theirs).filter((deck, i) => deck === mine.decks[i]
+        || theirIds.has(deck.id) || !(getTimestampMs(deck.updatedAt) <= baseDates.get(deck.id))));
+      next[key] = rebaseByKey(withoutPrintings(base[key]), myDecks, theirDecks);
+      for (const deck of next[key]) if (myDecks.includes(deck)) cameFrom.set(deck.id, mine);
     } else if (key === 'splitGroups' || key === 'plannedSwaps') {
       next[key] = rebaseByKey(base[key], mine[key], theirs[key], undefined, key !== 'plannedSwaps');
     } else if (key === 'markedCards') {
@@ -408,10 +605,11 @@ function rebasePrism(base, mine, theirs) {
       next[key] = mine[key];
     }
   }
-  next.decks = mergePrintings(next.decks || [], [mine.decks || [], theirs.decks || []]);
+  Object.assign(next, mergeBaseLists(next.decks || [], next.splitGroups, [mine, theirs], cameFrom));
+  next.decks = mergePrintings(next.decks, [mine.decks || [], theirs.decks || []]);
   next.splitGroups = normalizeSplitGroups(next, next.splitGroups, next.decks);
   // Split edits on the page and in storage can apply in half here too (#504).
-  return repairMergedStructure(next, [mine, theirs]);
+  return repairMergedStructure(countBothCuts(next, [mine, theirs]), [mine, theirs]);
 }
 
 function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
@@ -446,7 +644,12 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
       nextPrism[field] = stampAfter(nextPrism[field], previousPrism[field]);
     }
   }
+  const savedAt = new Map((nextPrism.decks || []).map(deck => [deck.id, deck.updatedAt]));
   stampChanged(nextPrism.decks, previousPrism?.decks, byId, 'updatedAt');
+  for (const deck of nextPrism.decks || []) {
+    const rewrite = baseRecord((nextPrism.splitGroups || []).find(group => group.id === deck.splitGroupId))?.rewrites?.[deck.id];
+    if (rewrite && rewrite.at === savedAt.get(deck.id)) rewrite.at = deck.updatedAt;
+  }
   stampChanged(nextPrism.splitGroups, previousPrism?.splitGroups, byId, 'updatedAt');
   stampChanged(nextPrism.plannedSwaps, previousPrism?.plannedSwaps, byId, 'updatedAt');
   stampChanged(nextPrism.tokenChoices, previousPrism?.tokenChoices, tokenChoiceKey, 'updatedAt', stampAfter);
@@ -795,16 +998,22 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     cloudFallback: cloudUpdatedAt
   });
 
-  const mergedDecks = mergePrintings(rejoinSplitVariants(mergeEntityCollection({
-    localItems: localPrism.decks || [],
-    cloudItems: cloudPrism.decks || [],
+  const sides = [localPrism, cloudPrism];
+  const localDecks = datedByPlayer(localPrism, cloudPrism);
+  const newestDecks = mergeEntityCollection({
+    localItems: localDecks,
+    cloudItems: datedByPlayer(cloudPrism, localPrism),
     baselineUpdatedAts: baseline.deckUpdatedAts || {},
     deletedLocally: baseline.deletedDecks || {},
     localFallback: localUpdatedAt,
     cloudFallback: cloudUpdatedAt
-  }), splitGroups, [localPrism, cloudPrism]), [localPrism.decks || [], cloudPrism.decks || []]).sort((a, b) => a.stripePosition - b.stripePosition);
+  });
+  coverRewrittenDeletes(cloudPrism, newestDecks, baseline);
+  const onBase = mergeBaseLists(rejoinSplitVariants(newestDecks, splitGroups, sides), splitGroups, sides,
+    new Map(newestDecks.map(deck => [deck.id, localDecks.includes(deck) ? localPrism : cloudPrism])));
+  const mergedDecks = mergePrintings(onBase.decks, sides.map(side => side.decks || [])).sort((a, b) => a.stripePosition - b.stripePosition);
 
-  const mergedSplitGroups = normalizeSplitGroups(basePrism, splitGroups, mergedDecks);
+  const mergedSplitGroups = normalizeSplitGroups(basePrism, onBase.splitGroups, mergedDecks);
 
   const localMCTime = getTimestampMs(localPrism.markedCardsUpdatedAt);
   const cloudMCTime = getTimestampMs(cloudPrism.markedCardsUpdatedAt);
@@ -820,7 +1029,7 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
   const nameSource = !localPrism.nameUpdatedAt && !cloudPrism.nameUpdatedAt ? basePrism
     : getTimestampMs(localPrism.nameUpdatedAt) >= getTimestampMs(cloudPrism.nameUpdatedAt) ? localPrism : cloudPrism;
 
-  return withStaleProxyMarks(repairMergedStructure({
+  return withStaleProxyMarks(repairMergedStructure(countBothCuts({
     ...basePrism,
     ...mergeMarks(localPrism, cloudPrism),
     ...mergeProxies(localPrism, cloudPrism),
@@ -845,7 +1054,7 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     updatedAt: getTimestampMs(localUpdatedAt) >= getTimestampMs(cloudUpdatedAt)
       ? localUpdatedAt
       : cloudUpdatedAt
-  }, [localPrism, cloudPrism]));
+  }, sides), sides));
 }
 
 // #549: proxy mark ticks from one side and a lowered proxy count from the other
@@ -976,6 +1185,16 @@ function coverOldSlotRepairs(cloudPrism, baseline) {
       && deck.stripePosition === repairSlot(others, deck, slot) && deckContent(deck) === content) {
       baseline.deletedDecks[id] = deck.updatedAt;
     }
+  }
+}
+
+// A Cartridge deleted here before another device's Base list save rewrote it stays
+// deleted, but the cloud's row is dated after the tombstone, and the cloud delete
+// goes by that date. So the tombstone covers the rewrite.
+function coverRewrittenDeletes(cloudPrism, merged, baseline) {
+  for (const { id, updatedAt } of cloudPrism.decks || []) {
+    const deletedAt = baseline.deletedDecks?.[id];
+    if (deletedAt && !merged.some(deck => deck.id === id)) baseline.deletedDecks[id] = laterTime(deletedAt, updatedAt);
   }
 }
 
@@ -1276,7 +1495,11 @@ async function saveDecksToSupabase(supabase, prism, cloudPrism, prismUpdatedAt) 
     Object.entries(getPrismBaseline(loadStorage(), prism.id).deletedDecks).filter(([id]) => !held.has(id))
   );
 
-  if (!rpcUnavailable) {
+  // Never the fallback for a Base list, here or in the cloud (#644): halfway
+  // through it a deck sits beside a Base list it was not built on, and another
+  // device would take the wrong cards for its own. The save waits for the function.
+  const needsRpc = [...(prism.splitGroups || []), ...(cloudPrism?.splitGroups || [])].some(baseRecord);
+  if (!rpcUnavailable || needsRpc) {
     const { error } = await supabase.rpc('save_prism_decks', {
       p_prism_id: prism.id,
       p_decks: decks.map(({ row, expected, cards }) => ({ ...row, expected_updated_at: expected, cards })),
@@ -1285,8 +1508,11 @@ async function saveDecksToSupabase(supabase, prism, cloudPrism, prismUpdatedAt) 
       p_deleted_decks: deletedDecks
     });
     if (!error) return true;
-    if (!isFunctionNotFoundError(error)) {
-      console.error('Error saving decks to Supabase:', error);
+    const missing = isFunctionNotFoundError(error);
+    if (!missing || needsRpc) {
+      console.error(missing
+        ? 'Nothing saved to Supabase: a PRISM with a Base list needs the save_prism_decks function. Run supabase-schema.sql in the Supabase SQL Editor.'
+        : 'Error saving decks to Supabase:', error);
       return false;
     }
     rpcUnavailable = true;
@@ -2075,7 +2301,9 @@ export function savePrism(prism, kind = 'edit') {
   const previousPrism = storage.prisms[prism.id] || null;
   const readAs = prism[READ_AS];
   const base = previousPrism && readAs && readAs.raw !== raw ? readAs.base() : null;
-  const nextPrism = base && !same(base, previousPrism) ? rebasePrism(base, prism, previousPrism) : prism;
+  const stale = base && !same(base, previousPrism);
+  noteBaseChanges(stale ? base : previousPrism, prism);
+  const nextPrism = stale ? rebasePrism(base, prism, previousPrism) : prism;
   recordLocalPrismChanges(storage, previousPrism, nextPrism);
   storage.prisms[prism.id] = nextPrism;
   pruneSyncState(storage);
@@ -2260,6 +2488,8 @@ export function importAllData(jsonString) {
       for (const group of prism?.splitGroups || []) {
         group.sideAColor = clampHex(group.sideAColor);
         group.sideAPosition = validSlot(group.sideAPosition);
+        if ('baseList' in group) group.baseList = cleanBaseList(group.baseList);
+        delete group.stoppedBaseList;
       }
     }
 

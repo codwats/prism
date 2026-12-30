@@ -156,6 +156,7 @@ export function exportToJSON(prism) {
         sideAColorName: getColorName(group.sideAColor),
         splitStyle: group.splitStyle || 'stripes',
         childDeckIds: group.childDeckIds,
+        ...(group.baseList ? { baseList: group.baseList } : {}),
         createdAt: group.createdAt,
         updatedAt: group.updatedAt
       })),

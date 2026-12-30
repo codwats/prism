@@ -6,8 +6,9 @@
 
 import { createPrism, createDeck, applyCommanderFallback, generateId } from './processor.js';
 import { clampHex, cleanRemovedCard, isObject, isRemovedCardRow, validSlot } from '../core/utils.js';
-import { cardRowKey } from './parser.js';
-import { restorePrintings, withPrinting } from './printings.js';
+import { cleanCards } from './parser.js';
+import { cleanBaseList } from './base-list.js';
+import { restorePrintings } from './printings.js';
 import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { HISTORY, cleanHistory } from './deck-history.js';
@@ -88,34 +89,9 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
     } } : {}),
   }));
 
-  // Untrusted file: one row per card per deck with a numeric quantity, else
-  // processCards double-stripes the card or derives a 0-copy batch (#425).
-  // Repeated rows sum, as repeated decklist lines do (#413); any row's
-  // commander flag or sleeve carries onto the merged row.
-  const normalizeCards = (cards) => {
-    const byName = new Map();
-    for (const row of Array.isArray(cards) ? cards : []) {
-      if (!row || typeof row.name !== 'string' || !row.name.trim()) continue;
-      const n = Number(row.quantity);
-      const quantity = Number.isInteger(n) && n > 0 ? n : 1;
-      // processCards' card identity; a Sideboard row (#29) stays its own row
-      const key = cardRowKey(row);
-      const existing = byName.get(key);
-      if (!existing) {
-        const { printing, ...fields } = row;
-        byName.set(key, { ...fields, quantity, ...withPrinting(printing) });
-        continue;
-      }
-      existing.quantity += quantity;
-      if (row.isCommander) existing.isCommander = true;
-      if (row.sleeve && !existing.sleeve) existing.sleeve = row.sleeve;
-    }
-    return [...byName.values()];
-  };
-
   newPrism[HISTORY] = {}; // savePrism stores it (#495)
   for (const deck of decks) {
-    const deckCards = normalizeCards(deck.cards);
+    const deckCards = cleanCards(deck.cards);
     const newDeck = createDeck({
       id: safeId(deck.id),
       name: deck.name,
@@ -162,6 +138,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
         ? explicit
         : newPrism.decks.filter(d => d.splitGroupId === groupId).map(d => d.id);
       if (childDeckIds.length === 0) return null;
+      const baseList = cleanBaseList(group.baseList);
       return {
         id: groupId,
         name: group.name,
@@ -169,6 +146,7 @@ export function buildPrismFromJson(jsonData, { preserveId = true } = {}) {
         sideAColor: clampHex(group.sideAColor),
         splitStyle: group.splitStyle || 'stripes',
         childDeckIds,
+        ...(baseList ? { baseList } : {}),
         createdAt: group.createdAt,
         updatedAt: group.updatedAt
       };

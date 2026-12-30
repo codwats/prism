@@ -6,6 +6,8 @@
  */
 
 import { normalizeCardName } from './parser.js';
+import { baseListGroupOf, baseListOf, fullCards, ownCards } from './base-list.js';
+import { isConstructedDeck } from './processor.js';
 import { deckSourceSite, resolveDeckSource } from './deck-source.js';
 
 export const SITE_NAMES = { moxfield: 'Moxfield', archidekt: 'Archidekt' };
@@ -53,14 +55,49 @@ function zoneDiff(prismCards, siteCards, zone) {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** `deck` as its own link holds it: a Cartridge (#644) without its Base list's cards, any other deck as it is. */
+export function cartridgeCopy(prism, deck) {
+  const baseCards = baseListOf(prism, deck)?.cards;
+  if (!baseCards) return deck;
+  return { ...deck, cards: ownCards(deck.cards, baseCards), baseCards, skipSideboard: !isConstructedDeck(deck) };
+}
+
+/** A group's Base list as its own link holds it. */
+export function baseListCopy(prism, group) {
+  const { cards, sourceUrl } = group.baseList;
+  const skipSideboard = prism.decks.some(d => d.splitGroupId === group.id && !isConstructedDeck(d));
+  return { name: `${group.name} Base list`, cards, sourceUrl, skipSideboard };
+}
+
 /**
- * @param {Object} deck - PRISM deck
+ * What to copy to the sites after a Swap changed `deckId`: the Base list when
+ * it changed, and the deck itself unless only the Base list did.
+ */
+export function changedCopies(before, after, deckId) {
+  const copies = (prism) => {
+    const deck = prism.decks.find(d => d.id === deckId);
+    const group = baseListGroupOf(prism, deck);
+    return { own: cartridgeCopy(prism, deck), base: group && baseListCopy(prism, group) };
+  };
+  const was = copies(before);
+  const { own, base } = copies(after);
+  const changed = (list, old) => ['commander', 'deck', 'sideboard'].some(zone => zoneDiff(list.cards, old.cards, zone).length);
+  if (!base || !changed(base, was.base)) return [own];
+  return changed(own, was.own) ? [base, own] : [base];
+}
+
+/**
+ * @param {Object} deck - PRISM deck, or a list from cartridgeCopy or baseListCopy
  * @param {Array|null} siteCards - live site cards (mainboard, commander and, with no commander, sideboard zones), or null
  * @param {'moxfield'|'archidekt'} site
  * @returns {{ changes: {commander: Array, deck: Array, sideboard: Array}|null, fullList: string }}
  */
 export function deckExport(deck, siteCards, site) {
   const cards = deck.cards || [];
+  // A list with no commander arrives with its sideboard, which a Commander deck doesn't use.
+  if (deck.skipSideboard) siteCards = siteCards?.filter(c => !c.isSideboard);
+  // Read the site's list as a refresh would, so a base commander it repeats counts once.
+  if (siteCards && deck.baseCards) siteCards = ownCards(fullCards(deck.baseCards, siteCards), deck.baseCards);
   return {
     changes: siteCards
       ? Object.fromEntries(['commander', 'deck', 'sideboard'].map(zone => [zone, zoneDiff(cards, siteCards, zone)]))
