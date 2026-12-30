@@ -482,3 +482,30 @@ test('a deleted Side B variant frees its sleeve with its Side B stripe', () => {
 	assert.deepEqual(markShape(match.marksToClear), [['b', 48, 'stripe', 'X']]);
 	assert.deepEqual(markShape(match.marksToAdd), [['b', 47, 'stripe', 'Y']]);
 });
+
+// Steps of #632. Island|#b|A|2 and A|1 are the same sleeves; deck ids are fixed by name.
+test('outdated ticks for the same decks count once, at the largest copy count (#632)', () => {
+	const prism = createPrism('T');
+	prism.decks = [deck('A', 1, [card('Island', 3)]), deck('B', 2, [card('Island', 1)])];
+	const tickAll = () => {
+		const keys = processCards(prism)[0].batches.map((b) => b.key);
+		prism.markedCards = [...new Set([...(prism.markedCards || []), ...keys])];
+	};
+	tickAll();
+	setQuantity(prism, 'A', 'Island', 2);
+	tickAll();
+	setQuantity(prism, 'A', 'Island', 5);
+
+	const fresh = planSleeveReuse(prism).needsFreshSleeve.reduce((n, x) => n + x.copyCount, 0);
+	assert.equal(fresh, 2);
+});
+
+test('outdated ticks for different decks still add up (#632)', () => {
+	const prism = createPrism('T');
+	prism.decks = [deck('A', 1, [card('Island', 6)]), deck('B', 2, [card('Island', 1)])];
+	const [a, b] = prism.decks.map((d) => d.id);
+	prism.markedCards = [`Island|#b|${a}|2`, `Island|#b|${b}|1`];
+
+	const fresh = planSleeveReuse(prism).needsFreshSleeve.reduce((n, x) => n + x.copyCount, 0);
+	assert.equal(fresh, 3); // 6 copies, 3 in hand
+});

@@ -228,6 +228,159 @@ test('decks split on each device while offline get different variant slots', asy
 	}
 });
 
+// #596: B's Delta is in the cloud on slot 3, where A's Gamma is too. B has since
+// done `fn` offline when A syncs, and A's repair moves Delta to slot 4.
+async function repairWhileBIsOffline(fn, at = T(13)) {
+	const id = await seed();
+	await on('A', T(10), () => addDeck('Gamma', [card('Gamma Card')]));
+	await on('B', T(11), () => addDeck('Delta', [card('Delta Card')]));
+	await on('B', T(12), sync);
+	await on('B', at, fn);
+	await on('A', T(14), sync);
+	await on('A', T(14), () => assert.equal(deck(prism(), 'Delta').stripePosition, 4));
+	return id;
+}
+
+test('a deck deleted offline stays deleted when a slot repair moved it since (#596)', async () => {
+	const id = await repairWhileBIsOffline(() => deleteDeck('Delta'));
+	await on('B', T(15), sync);
+	await bothHold(id, ['Alpha', 'Beta', 'Gamma']);
+});
+
+test('clock skew: a deck deleted by a clock behind its last edit stays deleted when a slot repair moved it (#596)', async () => {
+	const id = await repairWhileBIsOffline(() => deleteDeck('Delta'), T(-47)); // B's clock went back an hour
+	await on('B', T(15), sync);
+	await bothHold(id, ['Alpha', 'Beta', 'Gamma']);
+});
+
+test('a deck edited or moved after its delete elsewhere is kept, slot repair or not (#596)', async () => {
+	const onA = {
+		edit: () => editCards('Delta', [card('Delta New')]),
+		move: () => S.savePrism(P.moveStripeToPosition(prism(), deck(prism(), 'Delta').id, 7).prism),
+	};
+	for (const [how, change] of Object.entries(onA)) {
+		const id = await repairWhileBIsOffline(() => deleteDeck('Delta'));
+		await on('A', T(15), change);
+		await on('A', T(16), sync);
+		await on('B', T(17), sync);
+		await bothHold(id, ['Alpha', 'Beta', 'Delta', 'Gamma']);
+		for (const name of ['A', 'B']) {
+			await on(name, T(31), () => {
+				assertStructure(prism());
+				const { stripePosition, cards } = deck(prism(), 'Delta');
+				assert.deepEqual([stripePosition, cards.map((c) => c.name)], how === 'edit' ? [4, ['Delta New']] : [7, ['Delta Card']], `${how} on ${name}`);
+			});
+		}
+	}
+});
+
+test('a deck edited offline on B while A repaired its slot keeps the edit, and both agree on the slot (#596)', async () => {
+	const id = await repairWhileBIsOffline(() => editCards('Delta', [card('Delta New')]));
+	await on('B', T(15), sync);
+	await bothHold(id, ['Alpha', 'Beta', 'Delta', 'Gamma']);
+	for (const name of ['A', 'B']) {
+		await on(name, T(31), () => {
+			assertStructure(prism());
+			assert.deepEqual([deck(prism(), 'Delta').stripePosition, cardNames(deck(prism(), 'Delta'))], [4, ['Delta New']], name);
+		});
+	}
+});
+
+// A page open since before #596 stamps the deck its repair moves with the clock.
+// Puts that stamp on A's repair and uploads it, as such a page would have.
+async function restampRepairAsOldPage() {
+	await on('A', T(14), async () => {
+		const data = JSON.parse(localStorage.getItem('prism_data'));
+		deck(data.prisms[data.currentPrismId], 'Delta').updatedAt = T(14);
+		localStorage.setItem('prism_data', JSON.stringify(data));
+		await sync();
+	});
+}
+
+test('a deck deleted offline stays deleted when a page from before #596 repaired its slot since', async () => {
+	for (const thenOnA of [() => {}, () => setMarked(['Sol Ring'], true)]) {
+		const id = await repairWhileBIsOffline(() => deleteDeck('Delta'));
+		await restampRepairAsOldPage();
+		await on('A', T(15), thenOnA);
+		await on('A', T(16), sync);
+		await on('B', T(17), sync);
+		await bothHold(id, ['Alpha', 'Beta', 'Gamma']);
+	}
+});
+
+test('a deleted deck\'s cards do not stay in storage once synced, or if it never was (#596)', async () => {
+	await seed();
+	const stored = () => localStorage.getItem('prism_data').includes('Leftover');
+	await on('B', T(10), () => { addDeck('Delta', [card('Leftover')]); });
+	await on('B', T(11), () => deleteDeck('Delta'));
+	await on('B', T(12), () => { S.savePrism({ ...prism(), removedCards: [] }); assert.equal(stored(), false, 'never synced'); });
+	await on('B', T(13), () => { addDeck('Delta', [card('Leftover')]); });
+	await on('B', T(14), sync);
+	await on('B', T(15), () => deleteDeck('Delta'));
+	await on('B', T(16), sync);
+	await on('B', T(17), () => { S.savePrism({ ...prism(), removedCards: [] }); assert.equal(stored(), false, 'synced'); });
+});
+
+test('a deck changed after its delete elsewhere is kept when a page from before #596 repaired its slot (#596)', async () => {
+	const onA = {
+		cards: () => editCards('Delta', [card('Delta Card'), card('Sol Ring')]),
+		bracket: () => S.savePrism(bracketUp(prism(), 'Delta')),
+		slot: () => S.savePrism(P.moveStripeToPosition(prism(), deck(prism(), 'Delta').id, 7).prism),
+	};
+	for (const [how, change] of Object.entries(onA)) {
+		const id = await repairWhileBIsOffline(() => deleteDeck('Delta'));
+		await restampRepairAsOldPage();
+		await on('A', T(15), change);
+		await on('A', T(16), sync);
+		await on('B', T(17), sync);
+		await bothHold(id, ['Alpha', 'Beta', 'Delta', 'Gamma']);
+		await on('B', T(31), () => assert.equal(deck(prism(), 'Delta').stripePosition, how === 'slot' ? 7 : 4, how));
+	}
+});
+
+// Leaves what a repair would: Delta on the next free slot, an older deck on its own.
+test('a deck a player swaps with another after its delete elsewhere is kept (#596)', async () => {
+	const id = await seed();
+	await on('A', T(10), () => { addDeck('Gamma', [card('Gamma Card')]); });
+	await on('A', T(11), () => { addDeck('Delta', [card('Delta Card')]); });
+	await on('A', T(12), sync);
+	await on('B', T(13), load);
+	await on('B', T(14), () => deleteDeck('Delta'));
+	await on('A', T(15), () => S.savePrism(P.moveStripeToPosition(prism(), deck(prism(), 'Delta').id, 3).prism));
+	await on('A', T(16), sync);
+	await on('B', T(17), sync);
+	await bothHold(id, ['Alpha', 'Beta', 'Delta', 'Gamma']);
+	for (const name of ['A', 'B']) await on(name, T(31), () => assert.deepEqual([deck(prism(), 'Delta').stripePosition, deck(prism(), 'Gamma').stripePosition], [3, 4], name));
+});
+
+// Overlapping saves leave Gamma and Delta both on slot 3 in the cloud. B also
+// added Epsilon offline, so the devices pick different free slots for Delta,
+// each from the same version of it.
+test('two devices that repair the same shared slot at once end on the same slots (#596)', async () => {
+	const id = await seed();
+	await on('A', T(10), () => addDeck('Gamma', [card('Gamma Card')]));
+	afterPrismsRead.fn = async () => {
+		await on('B', T(11), () => addDeck('Delta', [card('Delta Card')]));
+		await on('B', T(12), sync);
+		await on('B', T(13), () => addDeck('Epsilon', [card('Epsilon Card')]));
+		await on('A', T(12), () => {});
+	};
+	await on('A', T(12), sync);
+	assert.deepEqual(cloudRow(id).decks.map((d) => d.stripe_position).sort(), [1, 2, 3, 3], 'the cloud does not hold the shared slot');
+
+	afterPrismsRead.fn = async () => { // B has read the shared slot when A repairs it
+		await on('A', T(14), load);
+		await on('B', T(14), () => {});
+	};
+	await on('B', T(14), load);
+	await bothHold(id, ['Alpha', 'Beta', 'Delta', 'Epsilon', 'Gamma'], ['A', 'B', 'A', 'B', 'A', 'B']);
+	const slots = (name) => on(name, T(31), () => {
+		assertStructure(prism());
+		return Object.fromEntries(prism().decks.map((d) => [d.name, d.stripePosition]));
+	});
+	assert.deepEqual(await slots('A'), await slots('B'));
+});
+
 test('a PRISM rename on one device survives a later mark on the other', async () => {
 	await seed();
 	await on('A', T(10), () => rename('Renamed on A'));

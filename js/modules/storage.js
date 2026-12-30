@@ -172,6 +172,7 @@ function getPrismBaseline(storage, prismId) {
   baseline.deletedSplitGroups = baseline.deletedSplitGroups || {};
   baseline.plannedSwapUpdatedAts = baseline.plannedSwapUpdatedAts || {};
   baseline.deletedPlannedSwaps = baseline.deletedPlannedSwaps || {};
+  baseline.deletedDeckCopies = baseline.deletedDeckCopies || {};
 
   return baseline;
 }
@@ -185,6 +186,13 @@ function getTimestampMs(value) {
 function stampAfter(time, floor) {
   const floorMs = getTimestampMs(floor);
   return getTimestampMs(time) > floorMs ? time : new Date(floorMs + 1).toISOString();
+}
+
+// What the slot repair stamps a deck or group it moves (#596): just after the version
+// it moved, not the clock, so a delete made after that version still wins. Plus the
+// slot, so two devices that pick different slots never stamp alike and end on one.
+function slotMoveStamp(updatedAt, slot) {
+  return new Date(getTimestampMs(updatedAt) + slot).toISOString();
 }
 
 function getEntityUpdatedAt(entity, fallback = null) {
@@ -435,20 +443,26 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   const previousDecks = new Map((previousPrism?.decks || []).map(deck => [deck.id, deck]));
   const previousGroups = new Map((previousPrism?.splitGroups || []).map(group => [group.id, group]));
   const deletedAt = nextPrism.updatedAt || new Date().toISOString();
+  // Past any stamp a slot repair of that version gets elsewhere, whatever this clock says (#596).
+  const stampDelete = item => stampAfter(deletedAt, slotMoveStamp(item.updatedAt, 48));
 
   for (const deckId of previousDeckIds) {
     if (!nextDeckIds.has(deckId)) {
-      baseline.deletedDecks[deckId] = stampAfter(deletedAt, previousDecks.get(deckId).updatedAt);
+      const deck = previousDecks.get(deckId);
+      baseline.deletedDecks[deckId] = stampDelete(deck);
+      // Only a deck the cloud has had can be repaired by another device's old page.
+      if (baseline.deckUpdatedAts[deckId]) baseline.deletedDeckCopies[deckId] = { slot: deck.stripePosition, content: deckContent(deck) };
     }
   }
 
   for (const deckId of nextDeckIds) {
     delete baseline.deletedDecks[deckId];
+    delete baseline.deletedDeckCopies[deckId];
   }
 
   for (const groupId of previousGroupIds) {
     if (!nextGroupIds.has(groupId)) {
-      baseline.deletedSplitGroups[groupId] = stampAfter(deletedAt, previousGroups.get(groupId).updatedAt);
+      baseline.deletedSplitGroups[groupId] = stampDelete(previousGroups.get(groupId));
     }
   }
 
@@ -527,6 +541,11 @@ function recordPrismBaseline(storage, prism) {
     [baseline.deletedPlannedSwaps, held?.plannedSwaps]
   ]) {
     for (const { id } of items || []) delete tombstones[id];
+  }
+  // The cloud no longer has a deck this upload left out, so no page can repair it there.
+  const uploaded = new Set((prism.decks || []).map(deck => deck.id));
+  for (const id of Object.keys(baseline.deletedDeckCopies)) {
+    if (!uploaded.has(id) || !baseline.deletedDecks[id]) delete baseline.deletedDeckCopies[id];
   }
 }
 
@@ -736,6 +755,7 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     deletedDecks: {},
     deletedSplitGroups: {}
   };
+  coverOldSlotRepairs(cloudPrism, baseline);
   const localUpdatedAt = localPrism.updatedAt || localPrism.createdAt || null;
   const cloudUpdatedAt = cloudPrism.updatedAt || cloudPrism.createdAt || null;
   const basePrism = getTimestampMs(localUpdatedAt) >= getTimestampMs(cloudUpdatedAt)
@@ -903,6 +923,38 @@ function withOwnRemovalRows(prism) {
   return { ...prism, removedCards: prism.removedCards.map(row => ({ ...row })) };
 }
 
+// Where the repair below moves a deck or group from a slot another holds.
+function repairSlot(prism, item, slot) {
+  return item.splitGroupId ? getNextVariantPosition(prism) : getNextStripePosition(prism, slot > 24 ? 'b' : 'a');
+}
+
+// What a player can edit on a deck, bar its slot, the same from here or from the cloud.
+function deckContent({ name, color, bracket, splitGroupId, sourceUrl, cards = [] }) {
+  return stable([name, color, bracket, splitGroupId || null, sourceUrl || null, cards.map(card => stable([
+    card.name, card.quantity || 1, !!card.isCommander, !!card.isBasicLand, card.sleeve || null, !!card.isSideboard
+  ])).sort()]);
+}
+
+// A page open since before #596 stamps a deck its slot repair moves with the clock,
+// so it reads as edited after a delete made here. The repair, not a player, moved it
+// when the cloud has the deck as deleted here but on the slot the repair picks, and its
+// old slot is held by one there since before the move (a player's Move swaps the two).
+// The tombstone then covers that stamp, for the merge and the cloud delete alike.
+// shortcut: for the rollout only; remove with deletedDeckCopies once no such page can be open.
+function coverOldSlotRepairs(cloudPrism, baseline) {
+  for (const [id, { slot, content }] of Object.entries(baseline.deletedDeckCopies || {})) {
+    const deck = cloudPrism.decks?.find(d => d.id === id);
+    const deletedAt = baseline.deletedDecks?.[id]; // such a page in this browser clears it and leaves the copy
+    if (!deck || !deletedAt || getTimestampMs(deck.updatedAt) <= getTimestampMs(deletedAt)) continue;
+    const others = { ...cloudPrism, decks: cloudPrism.decks.filter(d => d !== deck) };
+    const holder = others.decks.find(d => d.stripePosition === slot) || cloudPrism.splitGroups?.find(g => g.sideAPosition === slot);
+    if (holder && getTimestampMs(holder.updatedAt) < getTimestampMs(deck.updatedAt)
+      && deck.stripePosition === repairSlot(others, deck, slot) && deckContent(deck) === content) {
+      baseline.deletedDecks[id] = deck.updatedAt;
+    }
+  }
+}
+
 // #505: two devices that each took the next free slot offline merge both
 // occupants onto it. The one that took it first (a variant took it when its
 // group split) keeps it, the other moves to the next free slot on its side.
@@ -919,9 +971,9 @@ function separateSharedSlots(prism) {
   const held = new Set();
   for (const { item, slot, isGroup } of occupants) {
     if (!held.has(slot)) { held.add(slot); continue; }
-    const to = item.splitGroupId ? getNextVariantPosition(next) : getNextStripePosition(next, slot > 24 ? 'b' : 'a');
+    const to = repairSlot(next, item, slot);
     if (to === null) continue; // all 48 slots taken: nowhere to move it
-    const moved = { ...item, updatedAt: stampAfter(new Date().toISOString(), item.updatedAt) };
+    const moved = { ...item, updatedAt: slotMoveStamp(getEntityUpdatedAt(item, next.updatedAt), to) };
     next = isGroup
       ? { ...next, splitGroups: next.splitGroups.map(group => group.id === item.id ? { ...moved, sideAPosition: to } : group) }
       : { ...next, decks: next.decks.map(deck => deck.id === item.id ? { ...moved, stripePosition: to } : deck) };

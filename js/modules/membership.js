@@ -1,5 +1,5 @@
 import { escapeHtml } from '../core/utils.js';
-import { getCurrentUser, onAuthChange, canPaintAuthState, ensureAuthReady, startAuth } from './auth.js';
+import { getCurrentUser, onAuthChange, canPaintAuthState, openAuthDialog, startAuth } from './auth.js';
 import { getCurrentPrism } from './storage.js';
 import { isEntitled, isMembershipDrawerAvailable, startCheckout } from './billing.js';
 
@@ -194,10 +194,7 @@ export async function initExtraGate(onTool, keepTool) {
   const [tool, pitch, loading] = ['tool', 'pitch', 'loading']
     .map(part => document.querySelector(`[data-extra-${part}]`));
   const signIn = pitch.querySelector('[data-extra-signin]');
-  signIn.addEventListener('click', () => {
-    ensureAuthReady();
-    document.getElementById('auth-dialog')?.setAttribute('open', '');
-  });
+  signIn.addEventListener('click', openAuthDialog);
 
   const read = latestRead();
   const render = async () => {
@@ -254,8 +251,7 @@ export async function openMembershipDrawer({ createdId = null } = {}) {
 
 function openSignIn() {
   drawer.removeAttribute('open');
-  ensureAuthReady();
-  document.getElementById('auth-dialog')?.setAttribute('open', '');
+  openAuthDialog();
 }
 
 function wireCheckout() {

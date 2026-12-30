@@ -22,7 +22,7 @@
  */
 
 import { initLayout } from './layout.js';
-import { getCurrentUser, onAuthChange, ensureAuthReady } from './modules/auth.js';
+import { getCurrentUser, onAuthChange, openAuthDialog } from './modules/auth.js';
 import { getSupabase, hasStoredSession, SUPABASE_URL, SUPABASE_ANON_KEY } from './modules/supabase-client.js';
 import { showSuccess, showError, showToast } from './core/notifications.js';
 import { wireCardAutocomplete as wireCardAutocompleteInput } from './modules/card-autocomplete.js';
@@ -274,7 +274,7 @@ async function toggleLike(artwork) {
   const user = getCurrentUser();
   if (!user) {
     showToast('Sign in to like artwork', 'brand', 'heart');
-    promptSignIn();
+    openAuthDialog();
     return;
   }
   if (usingDemo) {
@@ -404,11 +404,6 @@ function loadingHtml() {
       <wa-skeleton effect="pulse" style="width: 60%;"></wa-skeleton>
       <wa-skeleton effect="pulse" style="width: 100%; height: 8rem;"></wa-skeleton>
     </div>`;
-}
-
-function promptSignIn() {
-  ensureAuthReady();
-  document.getElementById('auth-dialog')?.setAttribute('open', '');
 }
 
 /** Wire like buttons inside the root after any render. */
@@ -584,7 +579,7 @@ function renderGrid(root) {
   wireLikeButtons(root);
   root.querySelector('#gallery-load-more')?.addEventListener('click', loadGridPage);
   root.querySelector('#gallery-retry')?.addEventListener('click', loadGridPage);
-  root.querySelector('#gallery-signin-link')?.addEventListener('click', e => { e.preventDefault(); promptSignIn(); });
+  root.querySelector('#gallery-signin-link')?.addEventListener('click', e => { e.preventDefault(); openAuthDialog(); });
   root.querySelector('#gallery-clear-filters')?.addEventListener('click', () => {
     filters.type = 'all'; filters.artist = 'all'; filters.q = ''; filters.sort = 'liked';
     render();
@@ -692,7 +687,7 @@ async function renderDetail(root, id) {
     getSupabase()?.rpc('increment_gallery_download', { p_artwork_id: artwork.id });
     window.open(artwork.imageUrl, '_blank', 'noopener');
   });
-  root.querySelector('#detail-download-gated')?.addEventListener('click', promptSignIn);
+  root.querySelector('#detail-download-gated')?.addEventListener('click', openAuthDialog);
   root.querySelector('#detail-delete')?.addEventListener('click', async () => {
     if (!await confirmDeleteArtwork(artwork)) return;
     await refreshArtworks(); // drops it from the grid and the artist page
@@ -773,7 +768,7 @@ function renderCommissionForm(section, artist, works) {
     section.innerHTML = `${heading}
       <p style="color: var(--wa-color-neutral-text); margin-top: 0;">Sign in to send ${escapeHtml(artist.name)} a commission request. Their reply comes straight to your email.</p>
       <wa-button size="s" variant="brand" id="btn-commission-signin"><wa-icon slot="start" name="right-to-bracket"></wa-icon>Sign in</wa-button>`;
-    section.querySelector('#btn-commission-signin').addEventListener('click', promptSignIn);
+    section.querySelector('#btn-commission-signin').addEventListener('click', openAuthDialog);
     return;
   }
   const refId = new URLSearchParams(window.location.search).get('art');
@@ -863,7 +858,7 @@ async function renderClaimSlot(slot, artist) {
     const me = getCurrentUser();
     if (!me) {
       showToast('Sign in to claim this artist page', 'brand', 'user-check');
-      promptSignIn();
+      openAuthDialog();
       return;
     }
     if (usingDemo) {
@@ -1038,7 +1033,7 @@ function renderUpload(root) {
         <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle); max-width: 40ch;">Community uploads need a free account. Uploads are reviewed before going public.</p>
         <wa-button variant="brand" id="upload-signin"><wa-icon slot="start" name="right-to-bracket"></wa-icon>Sign in</wa-button>
       </div>`;
-    root.querySelector('#upload-signin')?.addEventListener('click', promptSignIn);
+    root.querySelector('#upload-signin')?.addEventListener('click', openAuthDialog);
     return;
   }
 
@@ -1161,7 +1156,7 @@ async function renderEditArtwork(root, id) {
         <h2 class="wa-heading-m">Sign in to edit artwork</h2>
         <wa-button variant="brand" id="edit-signin"><wa-icon slot="start" name="right-to-bracket"></wa-icon>Sign in</wa-button>
       </div>`;
-    root.querySelector('#edit-signin')?.addEventListener('click', promptSignIn);
+    root.querySelector('#edit-signin')?.addEventListener('click', openAuthDialog);
     return;
   }
   if (usingDemo) {
@@ -1583,7 +1578,7 @@ async function renderMyUploads(root) {
         <h2 class="wa-heading-m">Sign in to see your uploads</h2>
         <wa-button variant="brand" id="uploads-signin"><wa-icon slot="start" name="right-to-bracket"></wa-icon>Sign in</wa-button>
       </div>`;
-    root.querySelector('#uploads-signin')?.addEventListener('click', promptSignIn);
+    root.querySelector('#uploads-signin')?.addEventListener('click', openAuthDialog);
     return;
   }
 
