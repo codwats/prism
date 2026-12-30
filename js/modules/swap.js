@@ -202,7 +202,7 @@ export function getRemovalStripePosition(prism, deck) {
 const isChildMark = (s, deckId) => s.side === 'b' && s.deckId === deckId && s.markType !== 'membership';
 
 // Copies of a card that carry a split variant's child mark (Side B stripe or dot).
-function childMarkCopies(card, deckId) {
+export function childMarkCopies(card, deckId) {
   return (card?.batches || [])
     .filter((b) => b.stripes.some((s) => isChildMark(s, deckId)))
     .reduce((n, b) => n + b.copyCount, 0);
@@ -724,13 +724,24 @@ function swappedCards(prism, { outgoing, incoming, deckIds, copies }) {
 
 /**
  * The Base lists a Swap changes (#644), each with its group's name and deck
- * count, and the names of the decks that already run the incoming card.
+ * count, and the names of the decks it leaves with more than one copy of the
+ * incoming card (`doubled`), or a card `short` or `over`: a commander counts
+ * once, so a Cartridge whose own commander is the incoming card gains none,
+ * and one whose own commander is the outgoing card keeps it.
  */
 export function changedBaseLists(prism, swap) {
-  const { bases } = swappedCards(prism, swap);
+  const { decks: changed, bases } = swappedCards(prism, swap);
+  const size = (cards) => cards.reduce((n, c) => n + (c.quantity || 1), 0);
   return (prism.splitGroups || []).filter((g) => bases.has(g.id)).map((g) => {
     const decks = prism.decks.filter((d) => d.splitGroupId === g.id);
-    return { name: g.name, decks: decks.length, doubled: decks.filter((d) => copiesOf(d.cards, swap.incoming)).map((d) => d.name) };
+    const names = (test) => decks.filter((d) => test(d.cards, changed.get(d.id))).map((d) => d.name);
+    return {
+      name: g.name,
+      decks: decks.length,
+      doubled: names((was, now) => copiesOf(was, swap.incoming) && copiesOf(now, swap.incoming) > copiesOf(was, swap.incoming)),
+      short: names((was, now) => size(now) < size(was)),
+      over: names((was, now) => size(now) > size(was)),
+    };
   });
 }
 
@@ -807,7 +818,7 @@ function diffMarks(before, after) {
  *
  * @returns {{ prism: Object, summary: { sleeveSwap: boolean, marksToAdd: number,
  *   staleMarks: number, copiesToBuy: number, unmarkedKeys: string[], carriedKey: string|null,
- *   deckIds: string[], baseLists: { name: string, decks: number, doubled: string[] }[] } }}
+ *   deckIds: string[], baseLists: { name: string, decks: number, doubled: string[], short: string[], over: string[] }[] } }}
  *   summary.deckIds: every deck it changed. summary.baseLists: changedBaseLists.
  *   summary.unmarkedKeys: the keys it un-marked (savePrism records them for sync, #500).
  */

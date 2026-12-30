@@ -85,7 +85,7 @@ test("a card in both lists: the cartridge's own copies leave first, then the Bas
 	const three = swap('Opt', 3);
 	assert.deepEqual(list(base(three.prism)), ['1 Ruka', '1 Shock', '2 Bolt', '2 Opt']);
 	assert.deepEqual(own(three.prism), [['1 Bolt', '1 Shock SB'], []]);
-	assert.deepEqual(three.summary.baseLists, [{ name: 'Ruka', decks: 2, doubled: [] }]);
+	assert.deepEqual(three.summary.baseLists, [{ name: 'Ruka', decks: 2, doubled: [], short: [], over: [] }]);
 });
 
 test("a Swap of a cartridge's own card changes only that deck", () => {
@@ -122,7 +122,14 @@ test('a cartridge that already runs the incoming card has two after a base Swap,
 	const { prism: next, summary } = applySwap(prism, { outgoing: 'Shock', incoming: 'Bolt', deckIds: [prism.decks[0].id], now: NOW });
 	assert.deepEqual(own(next), [[], ['1 Bolt'], ['1 Shock']]);
 	assert.deepEqual(list(next.decks[1].cards), ['1 Ruka', '2 Bolt', '4 Opt']);
-	assert.deepEqual(summary.baseLists, [{ name: 'Ruka', decks: 3, doubled: [prism.decks[1].name] }]);
+	assert.deepEqual(summary.baseLists, [{ name: 'Ruka', decks: 3, doubled: [prism.decks[1].name], short: [], over: [prism.decks[2].name] }]);
+});
+
+test("a base Swap for a card that is a cartridge's own commander leaves that deck one card short, not with two copies", () => {
+	const prism = cartridges([[], [card('Bolt', 1, { isCommander: true })]]);
+	const { prism: next, summary } = applySwap(prism, { outgoing: 'Shock', incoming: 'Bolt', deckIds: [prism.decks[0].id], now: NOW });
+	assert.deepEqual(next.decks.map((d) => list(d.cards)), [['1 Bolt', '1 Ruka', '4 Opt'], ['1 Bolt', '1 Ruka', '4 Opt']]);
+	assert.deepEqual(summary.baseLists, [{ name: 'Ruka', decks: 2, doubled: [], short: [prism.decks[1].name], over: [] }]);
 });
 
 test('Swap Queue: a base card goes in as a Sleeve swap of the whole group', () => {
@@ -130,7 +137,7 @@ test('Swap Queue: a base card goes in as a Sleeve swap of the whole group', () =
 	prism = queueSwap(prism, { incoming: 'Bolt', deckId: prism.decks[0].id, outgoing: 'Shock' });
 	const { prism: next, steps, pullList, summary } = applyDeck(prism, [{ id: prism.plannedSwaps[0].id, sleeve: true }], NOW);
 	assert.deepEqual([steps[0].sleeve, steps[0].sleeveSwap, summary.marksToAdd], ['available', true, 0]);
-	assert.deepEqual(steps[0].baseLists, [{ name: 'Ruka', decks: 2, doubled: [] }]);
+	assert.deepEqual(steps[0].baseLists, [{ name: 'Ruka', decks: 2, doubled: [], short: [], over: [] }]);
 	assert.deepEqual(list(base(next)), ['1 Bolt', '1 Ruka', '4 Opt']);
 	assert.deepEqual(pullList, ['Shock']);
 });

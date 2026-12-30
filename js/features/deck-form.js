@@ -138,7 +138,7 @@ export function formKeepsSideboard(cards) {
   const base = formBaseList().cards;
   const others = part === "cartridge" ? base : state.currentPrism.decks
     .filter((d) => d.splitGroupId === state.baseToEdit).flatMap((d) => ownCards(d.cards, base));
-  return ![...cards, ...others].some((c) => c.isCommander) && !(part === "base" && getInputValue(state.elements.deckCommander));
+  return ![...cards, ...others].some((c) => c.isCommander);
 }
 
 /** Start a session in `mode` ('add' | 'edit' with a deck id | 'base' with a group id) and relabel the form. */

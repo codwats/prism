@@ -317,6 +317,8 @@ export async function handleDeckUrlImport(urlOrId = state.elements.deckUrl?.valu
       state.editSourceUrl = deckData.sourceUrl || null;
       state.editImported = true;
     } else state.addSourceUrl = deckData.sourceUrl || null;
+    // Else the old Base list's commander would go back into a list that has none (#644)
+    if (part === 'base' && state.elements.deckCommander) state.elements.deckCommander.value = '';
     // Commander fields auto-fill from the text's Commander section (#147)
     syncCommanderFieldsFromText(commanderRefs());
     // A deck with no commander is Constructed (#29); its importer kept the Sideboard

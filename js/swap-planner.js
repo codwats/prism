@@ -265,8 +265,12 @@ async function fillCosts(prism, incoming, version) {
 
 const listFormat = new Intl.ListFormat('en', { type: 'conjunction' });
 // What a Swap that changes a Base list (#644) says about the group's other decks.
-const baseListNote = (baseLists) => baseLists.map(({ name, decks, doubled }) => ` This changes the Base list of ${name}, so all ${decks} of its decks change.${doubled.length
-  ? ` ${listFormat.format(doubled)} already ran the new card and will have more than one copy.` : ''}`).join('');
+const baseListNote = (baseLists) => baseLists.map(({ name, decks, doubled, short, over }) => [
+  ` This changes the Base list of ${name}, so all ${decks} of its decks change.`,
+  doubled.length && `${listFormat.format(doubled)} already ran the new card and will have more than one copy.`,
+  short.length && `${listFormat.format(short)} already had the new card as commander and will be one card short.`,
+  over.length && `${listFormat.format(over)} had the old card as commander, so will keep it and be one card over.`,
+].filter(Boolean).join(' ')).join('');
 const copiesText = (n) => `${n} ${n === 1 ? 'copy' : 'copies'}`;
 let dialogState = null;
 

@@ -26,6 +26,7 @@ import {
   applyCommanderFallback,
 } from "../modules/processor.js";
 import {
+  childMarkCopies,
   trackRemovedCard,
   markTallies,
   unmarkCardsWithNewStripes as unmarkCardsWithNewStripesIn,
@@ -538,17 +539,20 @@ function saveLists(lists, { now, kind, plansBefore, slotMove }) {
   let removedCount = 0;
   for (const { deck, cards } of lists) {
     for (const removedCard of calculateRemovedCards(deck.cards, cards)) {
-      // Copies cut from every variant at once leave a deck's own mark where it was,
-      // on the copies it runs more of; trackStaleMarks counts what does change.
-      if (lists.length > 1 && removedCard.newQuantity > 0) continue;
-      const mark = removalMark(state.currentPrism, beforeCards, deck, removedCard.name, removedCard.previousQuantity, removedCard.newQuantity);
+      // Copies cut from every variant at once: only those with a deck's own mark (copies
+      // it alone runs more of, or in a Separate sleeve) leave it behind.
+      const previousQuantity = lists.length > 1
+        ? Math.min(removedCard.previousQuantity, childMarkCopies(beforeCards.find((c) => c.normalizedName === removedCard.normalizedName), deck.id))
+        : removedCard.previousQuantity;
+      if (removedCard.newQuantity >= previousQuantity) continue;
+      const mark = removalMark(state.currentPrism, beforeCards, deck, removedCard.name, previousQuantity, removedCard.newQuantity);
       if (!mark) continue;
       const isNew = trackRemovedCard(state.currentPrism, {
         cardName: removedCard.name,
         deckId: deck.id,
         ...mark,
         removedAt: now,
-        previousQuantity: removedCard.previousQuantity,
+        previousQuantity,
         isCommander: removedCard.isCommander,
         newQuantity: removedCard.newQuantity,
       }, beforeCards);

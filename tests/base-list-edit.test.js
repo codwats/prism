@@ -119,6 +119,20 @@ test('fewer copies in the Base list: the cartridge keeps its own copies and thei
 	assert.deepEqual(done(), ['Opt', 'Ponder', 'Ruka', 'Shock']);
 });
 
+test('fewer copies in the Base list, one cartridge\'s in a Separate sleeve: every copy that left has its own mark to clear too', async () => {
+	await start('2 Forest', '1 Ponder');
+	deck(0).cards.find((c) => c.name === 'Forest').sleeve = 's1';
+	S.savePrism(state.currentPrism);
+	tickAll();
+	await editBase(BASE.replace('12 Forest', '10 Forest'));
+	// 14 sleeves in one deck and 12 in the other, each with the group's stripe and the deck's own.
+	assert.deepEqual(toClear(), ['2 Forest @47', '2 Forest @48', '4 Forest @1']);
+	await editBase(BASE);
+	assert.deepEqual(toClear(), []);
+	await editBase(BASE.replace('12 Forest\n', ''));
+	assert.deepEqual(toClear(), ['12 Forest @47', '12 Forest @48', '24 Forest @1']);
+});
+
 test('more copies in the Base list: the card needs marks again', async () => {
 	await start();
 	await editBase(BASE.replace('12 Forest', '13 Forest'));
@@ -241,6 +255,23 @@ test('a cartridge and the Base list each import from their own link, without a s
 		assert.deepEqual([own(0), own(1)], [['1 Duress'], ['1 Ponder']]);
 		const history = prismHistory(state.currentPrism.id);
 		for (const i of [0, 1]) assert.deepEqual([history[deck(i).id][0].kind, history[deck(i).id][0].changes.toSorted()], ['import', ['+1 Island', '-1 Opt']]);
+	} finally {
+		globalThis.fetch = fetch;
+	}
+});
+
+test('a Base list imported from a link with no commander has none, and keeps its Sideboard like any deck without one', async () => {
+	await start();
+	const { fetch } = globalThis;
+	try {
+		moxfield('base', { mainboard: [['Forest', 12]], sideboard: [['Opt', 1]] });
+		D.handleEditBaseClick(group().id);
+		assert.equal(state.elements.deckCommander.value, 'Ruka');
+		await handleDeckUrlImport(link('base'));
+		assert.equal(state.elements.deckCommander.value, '');
+		await D.handleBaseEditConfirm();
+		assert.deepEqual(list(group().baseList.cards), ['1 Opt SB', '12 Forest']);
+		assert.deepEqual([own(0), own(1)], [['1 Shock', '2 Forest'], ['1 Ponder']]);
 	} finally {
 		globalThis.fetch = fetch;
 	}
