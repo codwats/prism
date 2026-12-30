@@ -254,3 +254,9 @@ test('more copies than the player said were painted need paint again', () => {
 	N.setCopies(g, 3);
 	assert.equal(g.painted, false);
 });
+
+test('lands are offered in WUBRG order, Snow-Covered after plain, Wastes last', () => {
+	const names = ['wastes', 'forest', 'snow-covered swamp', 'mountain', 'swamp', 'island', 'plains'];
+	assert.deepEqual(names.sort(N.byLandColor),
+		['plains', 'island', 'swamp', 'snow-covered swamp', 'mountain', 'forest', 'wastes']);
+});

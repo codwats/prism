@@ -116,7 +116,7 @@ function ring(marks) {
 function landsOf(prism) {
   return (prism?.decks?.length ? processCards(prism) : [])
     .filter((c) => isBasicLand(c.normalizedName))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => N.byLandColor(a.normalizedName, b.normalizedName));
 }
 
 // Redraws the page, then puts focus back on the control that had it.

@@ -303,3 +303,8 @@ export function saveDraft(prism, name, draft) {
   // The same split as suggested is no plan. Going through the plan first keeps "already painted".
   if (suggested) useSuggestedSplit(prism, name);
 }
+
+// WUBRG, each Snow-Covered land after its plain one, then Wastes
+const LAND_COLORS = ['plains', 'island', 'swamp', 'mountain', 'forest', 'wastes'];
+const landRank = (name) => LAND_COLORS.indexOf(name.split(' ').pop()) * 2 + name.startsWith('snow');
+export const byLandColor = (a, b) => landRank(a) - landRank(b);
