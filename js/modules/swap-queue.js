@@ -9,7 +9,7 @@
 
 import { normalizeCardName } from "./parser.js";
 import { processCards } from "./processor.js";
-import { applySwap, canSleeveSwap } from "./swap.js";
+import { applySwap, canSleeveSwap, fillsBatch } from "./swap.js";
 
 const sameName = (a, b) => normalizeCardName(a) === normalizeCardName(b);
 
@@ -72,14 +72,15 @@ export function queueByDeck(prism, now = new Date().toISOString()) {
 }
 
 // Whether a Planned swap can go in as a Sleeve swap on this PRISM: 'available'
-// when the outgoing card has a batch of exactly this deck and these copies,
-// 'other-decks' when its batch also spans decks not being applied, else null.
+// when the outgoing card has a batch of exactly the copies it takes (this deck's,
+// or the whole group's from a Base list, #644), 'other-decks' when its batch
+// also spans decks not being applied, else null.
 function sleeveOption(prism, { outgoing, incoming, deckId, copies }) {
   const card = processCards(prism).find((c) => sameName(c.name, outgoing));
   const batches = (card?.batches || []).filter(
     (b) => b.participantIds.includes(deckId) && b.copyCount === copies && canSleeveSwap(prism, b, { outgoing, incoming }),
   );
-  if (batches.some((b) => b.participantIds.length === 1)) return 'available';
+  if (batches.some((b) => fillsBatch(prism, b, { outgoing, incoming, deckIds: [deckId], copies }))) return 'available';
   return batches.length ? 'other-decks' : null;
 }
 
@@ -91,7 +92,7 @@ function sleeveOption(prism, { outgoing, incoming, deckId, copies }) {
  * outgoing card.
  *
  * @returns {{ prism, summary: { marksToAdd, staleMarks, copiesToBuy },
- *   steps: { swap, sleeve: 'available'|'other-decks'|null, sleeveSwap: boolean }[], pullList: string[] }}
+ *   steps: { swap, sleeve: 'available'|'other-decks'|null, sleeveSwap: boolean, baseLists }[], pullList: string[] }}
  *   The applied swaps are gone from prism.plannedSwaps.
  */
 export function applyDeck(prism, ticked, now = new Date().toISOString()) {
@@ -115,7 +116,7 @@ export function applyDeck(prism, ticked, now = new Date().toISOString()) {
     summary.staleMarks += result.summary.staleMarks;
     summary.copiesToBuy += result.summary.copiesToBuy;
     summary.changedPlans.push(...result.summary.changedPlans);
-    steps.push({ swap, sleeve, sleeveSwap: result.summary.sleeveSwap });
+    steps.push({ swap, sleeve, sleeveSwap: result.summary.sleeveSwap, baseLists: result.summary.baseLists });
   }
 
   const applied = new Set(swaps.map((s) => s.id));
