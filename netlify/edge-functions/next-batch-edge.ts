@@ -19,7 +19,7 @@ import { verifyTurnstile } from './lib/turnstile.js';
 const { getCorsHeaders, jsonResponse } = corsHelpers({ allowMethods: 'POST, OPTIONS', allowHeaders: 'Content-Type' });
 
 // Stored with each signup. index.html shows the same words beside the checkbox.
-export const CONSENT_TEXT = 'Email me news about the next Spirit Guide batch. DefCat Productions, 8611 Concord Mills Blvd #252, Concord, NC 28027, USA (prismmtg@gmail.com) sends it, and I can ask to be removed at any time.';
+export const CONSENT_TEXT = 'Email me news about the next Spirit Guide batch. DefCat Productions sends it, and I can ask to be removed at any time. Its address and contact details are in the Privacy Policy.';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const FAILED = 'You couldn’t be signed up. Try again later.';

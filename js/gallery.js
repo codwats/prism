@@ -1195,7 +1195,7 @@ async function renderEditArtwork(root, id) {
   // Only a pending upload has a Withdraw button; approved work is removed by an admin.
   const replaceHint = {
     pending: 'withdraw this upload and submit a new one to replace it.',
-    approved: 'to replace it, email <a href="mailto:prismmtg@gmail.com">prismmtg@gmail.com</a> to have it removed, then submit a new one.',
+    approved: 'to replace it, email <a href="mailto:hello@prismcardco.com">hello@prismcardco.com</a> to have it removed, then submit a new one.',
     rejected: 'submit a new upload instead.'
   }[artwork.status];
 

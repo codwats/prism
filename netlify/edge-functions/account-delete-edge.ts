@@ -100,7 +100,7 @@ export default async function handler(request: Request): Promise<Response> {
     return jsonResponse(request, 405, { error: 'Method not allowed' });
   }
 
-  const failed = 'Your account could not be deleted. Try again, or email prismmtg@gmail.com.';
+  const failed = 'Your account could not be deleted. Try again, or email hello@prismcardco.com.';
   const missing = missingEnv(['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'], (name: string) => Deno.env.get(name));
   if (missing.length > 0) {
     console.error(`Account delete: missing env vars: ${missing.join(', ')}`);
@@ -123,7 +123,7 @@ export default async function handler(request: Request): Promise<Response> {
     const team = await rest(`team_members?user_id=eq.${userId}&select=user_id`);
     const tasks = await rest(`ops_items?owner=eq.${userId}&kind=eq.task&select=id&limit=1`);
     if (team.length || tasks.length) {
-      return jsonResponse(request, 409, { error: 'Team accounts are deleted by hand. Email prismmtg@gmail.com.' });
+      return jsonResponse(request, 409, { error: 'Team accounts are deleted by hand. Email hello@prismcardco.com.' });
     }
 
     const stopBilling = async () => {
