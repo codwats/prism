@@ -145,6 +145,20 @@ const isTokenImageName = (name) => name.startsWith('token:');
 // A card row with a printing (#624): `print:<set>/<number>|<name>` (rowImageName).
 const isPrintingImageName = (name) => name.startsWith('print:');
 
+// Finds the card a name stands for among Scryfall's answers: by its front face,
+// else by a later face alone ("Ice" is Fire // Ice, #598). A later face never
+// takes the name of a real card: Lightning Bolt is also one's second half.
+function cardFinder(cards, fold = (name) => name.toLowerCase().trim()) {
+  const fronts = new Map();
+  const others = new Map();
+  for (const card of cards) {
+    const [front, ...later] = card.name.split(' // ').map(fold);
+    fronts.set(front, card);
+    for (const face of later) if (!others.has(face)) others.set(face, card);
+  }
+  return (name) => fronts.get(fold(name.split(' // ')[0])) || others.get(fold(name));
+}
+
 const hasFrontFace = (card, name) => foldText(card.name.split(' // ')[0]) === foldText(name);
 
 // The named printing, or the card's default art when Scryfall has no such
@@ -271,7 +285,7 @@ export async function prefetchCards(cardNames) {
 
 // Canonicalize card names via Scryfall's /cards/collection endpoint.
 // Corrects spelling/capitalization and normalizes multi-face names to the
-// Oracle name ("fire" → "Fire // Ice").
+// Oracle name ("fire" and "ice" → "Fire // Ice").
 // Mutates the cards array in place, setting each card's name to the Oracle name.
 export const COLLECTION_BATCH_SIZE = 75; // Scryfall's max per request
 
@@ -334,28 +348,13 @@ export async function canonicalizeCards(cards) {
         continue;
       }
 
-      const data = await response.json();
-
-      // Build a lookup from the response: input name → Oracle name
-      // Scryfall returns results in data.data (found) and data.not_found (misses)
-      const oracleMap = new Map();
-      for (const card of (data.data || [])) {
-        // Map the card's full name and front face name to the Oracle name
-        const oracleName = card.name; // Scryfall always returns the Oracle name
-        oracleMap.set(card.name.toLowerCase().trim(), oracleName);
-
-        // Also map front face only for DFCs
-        if (card.name.includes(' // ')) {
-          const frontFace = card.name.split(' // ')[0].toLowerCase().trim();
-          oracleMap.set(frontFace, oracleName);
-        }
-      }
+      const findCard = cardFinder((await response.json()).data || []);
 
       // Apply Oracle names to the chunk and update cache
       for (let j = 0; j < chunk.length; j++) {
         const originalKey = chunk[j].name.toLowerCase().trim();
         const frontKey = chunk[j].name.split(' // ')[0].toLowerCase().trim();
-        const oracleName = oracleMap.get(originalKey) || oracleMap.get(frontKey);
+        const oracleName = findCard(chunk[j].name)?.name;
 
         if (oracleName) {
           const globalIndex = uncachedIndices[batch + j];
@@ -426,7 +425,7 @@ const cardFacts = (card) => ({
  * /cards/collection (75 per request, on the shared rate chain). Multi-face
  * names are sent as their front face.
  * @param {string[]} names
- * @returns {Promise<Map<string, {colorIdentity: string[], typeLine: string, manaCost: string, cmc: number, oracleId: string, usd: number|null, tokens: Array<{id: string, name: string}>}|null>>}
+ * @returns {Promise<Map<string, {colorIdentity: string[], typeLine: string, manaCost: string, cmc: number, oracleId: string, usd: number|null, tokens: Array<{id: string, name: string}>, fullName?: string}|null>>}
  *   keyed by the input name; null = Scryfall couldn't match it
  * @throws when a request fails (network, 429, 5xx), so a failure never reads as a miss
  */
@@ -442,9 +441,12 @@ export async function getCardAttributes(names) {
   try {
     for (let i = 0; i < uncached.length; i += COLLECTION_BATCH_SIZE) {
       const chunk = uncached.slice(i, i + COLLECTION_BATCH_SIZE);
-      const found = new Map();
-      for (const card of await fetchCollection(chunk.map((k) => ({ name: asWritten.get(k).split(' // ')[0].trim() })))) {
-        const attrs = {
+      const findCard = cardFinder(await fetchCollection(chunk.map((k) => ({ name: asWritten.get(k).split(' // ')[0].trim() }))));
+      for (const k of chunk) {
+        const card = findCard(k);
+        if (!card) continue;
+        const front = attributeKey(card.name.split(' // ')[0]);
+        cache[k] = {
           ...cardFacts(card),
           oracleId: card.oracle_id,
           // Default printing's price, for the Saved stat; null when Scryfall has none.
@@ -455,13 +457,9 @@ export async function getCardAttributes(names) {
           tokens: (card.all_parts || [])
             .filter((p) => p.component === 'token' && p.type_line?.startsWith('Token'))
             .map((p) => ({ id: p.id, name: p.name })),
+          // Only on a name that is a later face alone (#598): what card it is.
+          ...(attributeKey(k.split(' // ')[0]) !== front && { fullName: card.name }),
         };
-        found.set(attributeKey(card.name), attrs);
-        found.set(attributeKey(card.name.split(' // ')[0]), attrs);
-      }
-      for (const k of chunk) {
-        const attrs = found.get(k) || found.get(attributeKey(k.split(' // ')[0]));
-        if (attrs) cache[k] = attrs;
       }
     }
   } finally {
@@ -487,19 +485,12 @@ export const cachedCardAttributes = (names) => attributesFrom(loadScryfallCache(
  */
 export async function getCardDetails(names) {
   // Scryfall matches a name typed without its accents, so the way back does too.
-  const found = new Map();
-  for (const card of await fetchCollection(names.map((name) => ({ name })))) {
-    const details = {
-      name: card.name,
-      text: (card.card_faces || [card]).map((face) => face.oracle_text || '').join('\n'),
-      ...cardFacts(card),
-    };
-    // It also matches a back face alone, which never displaces a card of that name.
-    card.name.split(' // ').forEach((face, i) => {
-      if (i === 0 || !found.has(foldText(face))) found.set(foldText(face), details);
-    });
-  }
-  return new Map(names.map((name) => [name, found.get(foldText(name))]).filter(([, details]) => details));
+  const findCard = cardFinder(await fetchCollection(names.map((name) => ({ name }))), foldText);
+  return new Map(names.map((name) => [name, findCard(name)]).filter(([, card]) => card).map(([name, card]) => [name, {
+    name: card.name,
+    text: (card.card_faces || [card]).map((face) => face.oracle_text || '').join('\n'),
+    ...cardFacts(card),
+  }]));
 }
 
 // Token types (#412): one identity per Scryfall oracle_id. Cached forever like
