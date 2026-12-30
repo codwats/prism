@@ -870,16 +870,18 @@ export function renderResults({ preserveRows = false } = {}) {
     const tally = batchTally(card, markedSetForRows);
     const allDone = tally.done === tally.total;
     const isExpanded = expandedCards.has(card.name);
+    // With a Land plan printing on every copy, the deck's own shows nowhere (#625)
+    const planned = batches.every(allPlanned);
     const parentRow = `
       <tr class="${allDone ? 'marked-row' : ''} batch-parent${band}">
         <td style="text-align: center;">
           <span class="batch-tally"><span aria-hidden="true">${tally.done}/${tally.total}</span><span class="visually-hidden">${escapeHtml(card.name)}: ${tally.done} of ${tally.total} batches done</span></span>
         </td>
-        <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(rowImageName(card))}">
+        <td class="${nameClass} card-name-cell" data-preview="hover" data-card-name="${escapeHtml(rowImageName(planned ? withBatchPrints(card, batches[0]) : card))}">
           <button type="button" class="batch-toggle" data-card-name="${escapeHtml(card.name)}" aria-expanded="${isExpanded}" title="${isExpanded ? 'Collapse' : 'Expand'} batches">
             <wa-icon name="${isExpanded ? 'chevron-down' : 'chevron-right'}"></wa-icon>
           </button>
-          ${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${printingTag(card)}${typeCaption(card)}
+          ${escapeHtml(card.name)}${basicTag}${copiesTag(card.totalQuantity)}${planned ? '' : printingTag(card)}${typeCaption(card)}
         </td>
         ${typeCell(card)}
         ${proxyCell(card)}
