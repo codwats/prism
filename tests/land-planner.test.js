@@ -260,3 +260,21 @@ test('lands are offered in WUBRG order, Snow-Covered after plain, Wastes last', 
 	assert.deepEqual(names.sort(N.byLandColor),
 		['plains', 'island', 'swamp', 'snow-covered swamp', 'mountain', 'forest', 'wastes']);
 });
+
+test('choosing more copies of a printing already chosen adds to it', () => {
+	const g = group(4, ['A'], { prints: [{ key: 'c21/263', copies: 3 }] });
+	N.choosePrint(g, 'c21/263', 1);
+	assert.deepEqual(g.prints, [{ key: 'c21/263', copies: 4 }]);
+});
+
+test('the confirm window lists what the save leaves to mark when a claim overlaps a tick', () => {
+	const prism = prismOf(deck('A', 1, '#FF0000', 3), deck('B', 2, '#0000FF', 1));
+	L.saveLandPlan(prism, 'Island', [group(1, ['A', 'B']), group(2, ['A'])]);
+	prism.markedCards = [island(prism).batches.find((b) => b.participantIds.join() === 'A').key];
+	const next = [group(1, ['A'], { painted: true }), group(2, ['A']), group(1, ['B'])];
+	const listed = N.saveRows(prism, 'island', next).filter((r) => r.marks.map((m) => m.name).join() === 'A' || r.add.length);
+	L.saveLandPlan(prism, 'Island', next);
+	const a = island(prism).batches.find((b) => b.participantIds.join() === 'A');
+	assert.equal(prism.markedCards.includes(a.key), false);
+	assert.ok(listed.length, 'a batch saved as To mark is listed');
+});

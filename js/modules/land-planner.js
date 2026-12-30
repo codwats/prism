@@ -95,7 +95,9 @@ export function setCopies(g, copies) {
 export function choosePrint(g, key, copies) {
   const n = Math.max(1, Math.min(copies || 1, g.copies));
   const others = (g.prints || []).filter((p) => p.key !== key);
-  g.prints = tidyPrints([...trim(others, g.copies - n), { key, copies: n }]);
+  const had = (g.prints || []).find((p) => p.key === key)?.copies || 0;
+  const total = Math.min(had + n, g.copies);
+  g.prints = tidyPrints([...trim(others, g.copies - total), { key, copies: total }]);
 }
 
 /** Replaces `copies` of the group's printing `i` with `key`. */
@@ -244,7 +246,8 @@ export function saveRows(prism, name, groups) {
         if (n) old.push({ ...e, n, hasPool });
       }
     }
-    if (e.now > e.was) gaps.push({ ...e, n: e.now - e.was, done: Math.min(e.now - e.was, e.said) });
+    if (e.now > e.was) gaps.push({ ...e, n: e.now - e.was, // A claim can cover sleeves already ticked: count it as saveLandPlan does
+    done: Math.min(e.now - e.was, Math.max(0, e.said - e.was)) });
   }
 
   const rows = [];

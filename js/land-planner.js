@@ -9,7 +9,7 @@ import { getCurrentPrism, savePrism } from './modules/storage.js';
 import { fetchCard } from './modules/scryfall.js';
 import { processCards } from './modules/processor.js';
 import { isBasicLand } from './modules/parser.js';
-import { useSuggestedSplit, deckQuantities } from './modules/land-plan.js';
+import { useSuggestedSplit, deckQuantities, paintedBatches } from './modules/land-plan.js';
 import * as N from './modules/land-planner.js';
 import { printingLabel } from './modules/printings.js';
 import { showPrintingDialog, setupPrintingPicker } from './modules/printing-picker.js';
@@ -57,8 +57,7 @@ function withIds(groups) {
 function draftFor(prism, name, card) {
   const stored = JSON.stringify([prism.landPlans?.[name] ?? null, card.batches.map((b) => b.key)]);
   if (drafts.get(name)?.stored !== stored) {
-    // The confirm window describes the old data
-    if (drafts.has(name)) $('lp-save-dialog').removeAttribute('open');
+    if (drafts.has(name)) $('printing-dialog').removeAttribute('open');
     const draft = N.loadDraft(prism, name);
     withIds(draft.groups);
     drafts.set(name, { stored, draft });
@@ -287,6 +286,7 @@ function pickPrinting(g, i = null) {
   showPrintingDialog(view.card.name, {
     current: old?.key,
     onPick: (key) => {
+      if (!view?.draft.groups.includes(g)) return; // the data changed under the picker
       if (old) N.changePrint(g, i, key, Number(copies.value));
       else N.choosePrint(g, key, Number(copies.value));
       render(null);
@@ -333,7 +333,7 @@ function confirmSave(kind) {
        <ul class="lp-save-list">${rows.map(saveRow).join('')}</ul>
        <p class="wa-caption-m">${rows.some((r) => r.kind === 'repaint') ? 'You can use new sleeves instead of repainting. ' : ''}This list is only shown now, so copy it if you'll paint later.</p>
        <div><wa-button size="s" appearance="outlined" data-act="copy"><wa-icon slot="start" name="copy"></wa-icon>Copy list</wa-button></div>`
-    : '<p>Your painted sleeves already match this plan.</p>');
+    : `<p>${paintedBatches(card, prism.markedCards).stripes.length ? 'Your painted sleeves already match this plan.' : 'This adds nothing to paint. Sleeves still to mark are on Mark sleeves.'}</p>`);
   dialog.dataset.copy = N.listText(card.name, rows);
   loadArt($('lp-save-body'));
   dialog.setAttribute('open', '');
@@ -342,6 +342,8 @@ function confirmSave(kind) {
 function commit() {
   const prism = getCurrentPrism();
   const { card, draft } = view;
+  // Membership can end while the window is open
+  if (readOnly && saving !== 'suggested') return $('lp-save-dialog').removeAttribute('open');
   try {
     if (saving === 'suggested') useSuggestedSplit(prism, land);
     else N.saveDraft(prism, land, draft);
@@ -462,7 +464,11 @@ function wire() {
     }
   });
   // A sync in this tab, or a save in another: a draft made from older data must not be saved over it
-  const refresh = () => { if (!main.hidden) render(); };
+  const refresh = () => {
+    // The confirm window describes the old data: its land, its marks, its rows
+    $('lp-save-dialog').removeAttribute('open');
+    if (!main.hidden) render();
+  };
   window.addEventListener('prism:saved', refresh);
   window.addEventListener('storage', refresh);
 }
