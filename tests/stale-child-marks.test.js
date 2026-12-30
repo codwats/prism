@@ -3,6 +3,7 @@
 // a variant that painted no child mark lists nothing when the card leaves it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 const store = new Map();
 globalThis.localStorage = {

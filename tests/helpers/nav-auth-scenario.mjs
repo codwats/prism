@@ -14,6 +14,7 @@
  */
 
 import { writeSync } from 'node:fs';
+import { mock } from 'node:test';
 
 // process.exit() can truncate a pending async stdout write to a pipe, which is
 // exactly how this runner is invoked. Write the one result line synchronously.
@@ -218,6 +219,7 @@ if (process.argv[2] === '--list') {
 }
 
 async function main() {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   // App-level console chatter would drown the one line the test parses.
   console.log = () => {};
 
@@ -244,6 +246,10 @@ async function main() {
   if (preloaded) globalThis.window.supabase = makeSdk(sdkOpts);
 
   const auth = await import('../../js/modules/auth.js');
+
+  // The clock runs in 10 ms steps as fast as the event loop turns, so the 11 s
+  // retry budget costs no real time. Started after the import, which takes real time.
+  (function runClock() { mock.timers.tick(10); setImmediate(runClock); })();
 
   // Drives the real boot sequence rather than a copy of it: startAuth() is what
   // every page calls, so the test cannot drift away from production.

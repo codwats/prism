@@ -3,6 +3,7 @@
 // that turns core lists its stale Pool mark under Marks to Clear.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 const store = new Map();
 globalThis.localStorage = {

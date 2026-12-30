@@ -4,6 +4,7 @@
 // Skipped tests reproduce open bugs; the skip names the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 const store = new Map();
 globalThis.localStorage = {
