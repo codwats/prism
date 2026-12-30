@@ -85,7 +85,9 @@ function trim(prints, max) {
 
 /** The group now holds `copies`; printings past that are dropped, last first. */
 export function setCopies(g, copies) {
-  g.copies = Math.max(1, Math.floor(copies) || 1);
+  const next = Math.max(1, Math.floor(copies) || 1);
+  if (next > g.copies) g.painted = false;
+  g.copies = next;
   g.prints = trim([...(g.prints || [])].reverse(), g.copies).reverse();
 }
 

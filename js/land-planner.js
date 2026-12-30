@@ -9,15 +9,17 @@ import { getCurrentPrism, savePrism } from './modules/storage.js';
 import { fetchCard } from './modules/scryfall.js';
 import { processCards } from './modules/processor.js';
 import { isBasicLand } from './modules/parser.js';
-import { useSuggestedSplit } from './modules/land-plan.js';
+import { useSuggestedSplit, deckQuantities } from './modules/land-plan.js';
 import * as N from './modules/land-planner.js';
 import { printingLabel } from './modules/printings.js';
-import { openPrintingPicker, setupPrintingPicker } from './modules/printing-picker.js';
+import { showPrintingDialog, setupPrintingPicker } from './modules/printing-picker.js';
 import { clampHex, escapeHtml as esc, rowImageName } from './core/utils.js';
 import { showError, showSuccess } from './core/notifications.js';
 
 const $ = (id) => document.getElementById(id);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// Escaped, for innerHTML: a deck list can put markup after " // " in a land's name
+const lands = (n, name) => esc(plural(n, name, name.endsWith('s') ? name : `${name}s`));
 
 let readOnly = true;
 let land = new URLSearchParams(location.search).get('land')?.toLowerCase() || '';
@@ -55,6 +57,8 @@ function withIds(groups) {
 function draftFor(prism, name, card) {
   const stored = JSON.stringify([prism.landPlans?.[name] ?? null, card.batches.map((b) => b.key)]);
   if (drafts.get(name)?.stored !== stored) {
+    // The confirm window describes the old data
+    if (drafts.has(name)) $('lp-save-dialog').removeAttribute('open');
     const draft = N.loadDraft(prism, name);
     withIds(draft.groups);
     drafts.set(name, { stored, draft });
@@ -98,7 +102,7 @@ function arts(name, prints, copies, own) {
 
 // --- Marks ---
 
-const swatch = (m) => `<span class="lp-swatch"${m.dot ? ' data-dot' : ''} style="background:${clampHex(m.color)}"></span>`;
+const swatch = (m) => `<span class="stripe-detail-swatch${m.dot ? ' stripe-detail-swatch-dot' : ''}" style="background:${clampHex(m.color)}"></span>`;
 const chips = (marks) => marks.map((m) => `<span class="lp-chip">${swatch(m)}${esc(m.name)}</span>`).join(' ');
 
 function ring(marks) {
@@ -123,7 +127,7 @@ function render(focus = document.activeElement?.dataset?.k) {
   note.hidden = !!lands.length && !readOnly;
   note.textContent = !lands.length
     ? 'No deck in this PRISM runs a basic land yet. Add decks on the My PRISM page first.'
-    : 'Your Membership has ended, so your plans are read-only. They still decide how your lands are marked.';
+    : 'Your plans are read-only without a Membership. They still decide how your lands are marked.';
   $('lp-land').hidden = !lands.length;
   if (!lands.length) {
     view = null;
@@ -168,7 +172,7 @@ function renderSummary() {
   const difference = diff > 0 ? `${diff} more than suggested` : diff < 0 ? `${-diff} fewer than suggested` : 'same as suggested';
   const decks = new Map(prism.decks.map((d) => [d.id, d]));
   const counts = N.deckCounts(prism, land, draft);
-  const outside = N.loadDraft({ ...prism, landPlans: {} }, land).planned.filter((id) => !draft.planned.includes(id));
+  const outside = [...deckQuantities(prism, land).keys()].filter((id) => !draft.planned.includes(id));
   const ready = N.canSave(prism, land, draft);
 
   const actions = readOnly
@@ -188,18 +192,22 @@ function renderSummary() {
     return `<wa-callout variant="warning">
       <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
       <div class="wa-stack wa-gap-s">
-        <span><strong>${esc(deck.name)}</strong> is not in your plan. PRISM splits its ${plural(need, card.name)} the suggested way, outside the plan.</span>
+        <span><strong>${esc(deck.name)}</strong> is new. Its ${lands(need, card.name)} are not in your plan, so PRISM counts them as extra copies.</span>
         <div class="wa-cluster wa-gap-s">
-          ${cost ? `<wa-button class="lp-share" size="s" variant="brand" data-act="share" data-deck="${esc(id)}" data-need="${need}" data-k="share-${esc(id)}">Share ${plural(cost, 'copy', 'copies')} (adds a mark to ${plural(cost, 'sleeve')})</wa-button>` : ''}
+          ${cost ? `<wa-button class="lp-share" size="s" variant="warning" data-act="share" data-deck="${esc(id)}" data-need="${need}" data-k="share-${esc(id)}">Share ${plural(cost, 'copy', 'copies')} (adds a mark to ${plural(cost, 'sleeve')})</wa-button>` : ''}
           <wa-button size="s" appearance="outlined" data-act="hand" data-deck="${esc(id)}" data-k="hand-${esc(id)}">Place by hand</wa-button>
         </div>
       </div>
     </wa-callout>`;
   }).join('');
 
+  // Copies a planned deck gained have no tile yet, but Mark sleeves shows them
+  const loose = readOnly ? 0 : counts.reduce((n, c) => Math.max(n, c.need - c.placed), 0);
+  const unplaced = loose ? `<p class="wa-caption-m">Copies still to place are split the suggested way on Mark sleeves until you save them in the plan.</p>` : '';
+
   $('lp-summary').innerHTML = `
     <div class="wa-split wa-gap-m">
-      <p class="wa-heading-l">${plural(total, card.name)}<span class="wa-body-m wa-color-text-quiet">, ${difference}</span></p>
+      <p class="wa-heading-l">${lands(total, card.name)}<span class="wa-body-m wa-color-text-quiet">, ${difference}</span></p>
       <div class="wa-cluster wa-gap-s">${actions}</div>
     </div>
     ${unknown}${warnings}
@@ -208,7 +216,8 @@ function renderSummary() {
     return `<span class="lp-need wa-cluster wa-gap-xs" ${gap ? 'data-off' : ''}>${swatch(decks.get(id))}${esc(decks.get(id).name)} <strong>${placed} of ${need}</strong>${gap
       ? (gap > 0 ? `${gap} to place` : `${-gap} too many`)
       : '<wa-icon name="check" label="all placed"></wa-icon>'}</span>`;
-  }).join('')}</div>`;
+  }).join('')}</div>
+    ${unplaced}`;
 }
 
 function renderTiles() {
@@ -275,7 +284,7 @@ function pickPrinting(g, i = null) {
   copies.setAttribute('value', old ? old.copies : (g.copies - chosen) || g.copies);
   copies.value = copies.getAttribute('value');
   const back = old ? `change-${g.id}-${i}` : `choose-${g.id}`;
-  openPrintingPicker(view.card.name, {
+  showPrintingDialog(view.card.name, {
     current: old?.key,
     onPick: (key) => {
       if (old) N.changePrint(g, i, key, Number(copies.value));
@@ -391,7 +400,7 @@ const clicks = {
   suggested() {
     if (readOnly) return confirmSave('suggested');
     const { prism, draft } = view;
-    draft.planned = N.loadDraft({ ...prism, landPlans: {} }, land).planned;
+    draft.planned = [...deckQuantities(prism, land).keys()];
     draft.groups = withIds(N.suggestedGroups(prism, land));
     open = null;
   },
@@ -424,8 +433,9 @@ function wire() {
     if (!el || el.disabled || !clicks[el.dataset.act] || !view) return;
     const act = el.dataset.act;
     clicks[act](el);
-    // A new tile takes focus; a removed one leaves it on Add copies
-    const key = act === 'split' ? `tile-${open}` : el.dataset.k ?? 'add';
+    // A new tile takes focus. A control that goes leaves it in the editor, or on Add copies.
+    const key = act === 'split' || act === 'add' ? `tile-${open}`
+      : el.dataset.k ?? (open ? `copies-${open}` : 'add');
     // The picker and the confirm window keep the page as it is
     if (!['choose-print', 'change-print', 'save'].includes(act) && !(readOnly && act === 'suggested')) render(key);
   });
@@ -451,6 +461,8 @@ function wire() {
       showError("The list couldn't be copied. Select the text instead.");
     }
   });
-  // Another tab saved
-  window.addEventListener('storage', () => { if (view) render(); });
+  // A sync in this tab, or a save in another: a draft made from older data must not be saved over it
+  const refresh = () => { if (!main.hidden) render(); };
+  window.addEventListener('prism:saved', refresh);
+  window.addEventListener('storage', refresh);
 }

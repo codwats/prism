@@ -6,7 +6,7 @@ import { state } from '../core/state.js';
 import { showSuccess } from '../core/notifications.js';
 import { setPrinting } from '../modules/printings.js';
 import { getPrism, savePrism } from '../modules/storage.js';
-import { openPrintingPicker as openPicker } from '../modules/printing-picker.js';
+import { showPrintingDialog } from '../modules/printing-picker.js';
 import { renderResults } from './results.js';
 
 export { isPrintingPickerOpen, setupPrintingPicker } from '../modules/printing-picker.js';
@@ -16,7 +16,7 @@ export { isPrintingPickerOpen, setupPrintingPicker } from '../modules/printing-p
  * @param {{ onPick?: (key: string) => void, onClosed?: () => void }} [options]
  */
 export function openPrintingPicker(name, { onPick, onClosed } = {}) {
-  openPicker(name, {
+  showPrintingDialog(name, {
     current: state.processedCards?.find((c) => c.name === name)?.printingKey,
     onClosed,
     onPick: (key) => {

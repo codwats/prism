@@ -246,3 +246,11 @@ test('a batch with its own printings shows them, then the deck\'s', async () => 
 	assert.equal(allPlanned(batch), false);
 	assert.equal(allPlanned({ copyCount: 2, prints: batch.prints }), true);
 });
+
+test('more copies than the player said were painted need paint again', () => {
+	const g = group(2, ['A'], { painted: true });
+	N.setCopies(g, 1);
+	assert.equal(g.painted, true);
+	N.setCopies(g, 3);
+	assert.equal(g.painted, false);
+});

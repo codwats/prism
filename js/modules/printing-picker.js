@@ -69,7 +69,7 @@ async function load(session) {
  * @param {string} name - card name
  * @param {{ current?: string, onPick: (key: string) => void, onClosed?: () => void }} options
  */
-export function openPrintingPicker(name, { current, onPick, onClosed }) {
+export function showPrintingDialog(name, { current, onPick, onClosed }) {
   open = { name, current, onPick, onClosed, printings: [], phase: 'loading' };
   $('printing-dialog').setAttribute('label', `Choose printing: ${name}`);
   $('printing-filter').value = '';

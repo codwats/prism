@@ -3175,19 +3175,6 @@ html:has(wa-page[view='mobile']) {
   max-width: 70ch;
 }
 
-.lp-swatch {
-  display: inline-block;
-  flex: none;
-  inline-size: 1em;
-  block-size: 1em;
-  border-radius: var(--wa-border-radius-s);
-  border: var(--wa-border-width-s) solid var(--wa-color-neutral-border-loud);
-}
-
-.lp-swatch[data-dot] {
-  border-radius: var(--wa-border-radius-circle);
-}
-
 /* The cost is in the label, so it wraps rather than clips on a phone */
 .lp-share {
   max-inline-size: 100%;
