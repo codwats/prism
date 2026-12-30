@@ -255,7 +255,7 @@ A request from a signed-in visitor to an Artist who has commissions open. PRISM 
 _Avoid_: contact request, inquiry, order
 
 **Service email**:
-An email an account needs in order to work, sent because of something its holder or the service did: password reset, backer claim code, Commission relay. It needs no Marketing consent and never promotes anything.
+An email needed to do what someone asked, sent because of something they or the service did: password reset, backer claim code, Commission relay, the link that confirms a next batch signup (no account). It needs no Marketing consent and never promotes anything.
 _Avoid_: notification, system email
 
 **Marketing consent**:
