@@ -31,6 +31,7 @@ New domain facts go in the matching `docs/agents/*.md`, not here.
 `js/core/` shared helpers, `js/features/` build.html modules, `js/modules/` business logic shared across pages, `netlify/edge-functions/` Deno proxies + Stripe/gallery/Discord endpoints, `netlify/functions/` scheduled functions (ops digest). Non-obvious pages:
 
 - `mpc-stripes.html`, `swap-planner.html`, `compare-prisms.html` (#446) — paid Extras, Members-only via `initExtraGate()` in membership.js (soft gate, ADR 0003). Swap Planner's `initExtraGate(onTool)` starts Scryfall/tag fetches for Members only.
+- `land-planner.html` (#625) — the fourth Extra, same gate, except that a former Member with a Land plan keeps it read-only (`initExtraGate`'s second argument). `land-planner.js` is the page, `modules/land-planner.js` its logic, `features/land-planner-entry.js` the Mark sleeves button.
 - `swap-planner.js`: search → `rankComparables` → rows; "Other swaps" costs fill in after render (`applySwap` per deck); confirm dialog previews and applies through same `applySwap` call, then `savePrism`. `oracle-tags.js` builds the pinned Tagger jobs (`JOBS`) + land families from Oracle Tags bulk file, IndexedDB, daily.
 - `card-preview.js`: `wireCardPreview(root, stripesFor, imageNameFor)` wires hover tooltip / mobile tap-to-open on any page.
 - `surplus.html` (#514) — Surplus list, and a search over every card the player owns. Free, works signed out. `js/surplus.js` is the page, `js/modules/surplus.js` the list.
@@ -57,6 +58,7 @@ Feature modules import circularly (`deck-form ↔ deck-list`, `deck-list → ini
 
 ```
 Prism: { id, name, decks[], splitGroups[], markedCards[], markTimes{}, removedCards[], plannedSwaps[], tokenChoices[],
+         landPlans{}, landPlanTimes{},   (#625: see docs/agents/marking.md)
          useDedicatedCommanderCopies, useDedicatedCommanderCopiesUpdatedAt, useProxies, useProxiesUpdatedAt,
          usePoolMarks, usePoolMarksUpdatedAt, useProxyMarks, useProxyMarksUpdatedAt, proxies{}, proxyTimes{},
          nameUpdatedAt, createdAt, updatedAt }   (proxies #547, Pool marks #548, proxy mark #549: see docs/agents/sync.md)

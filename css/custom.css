@@ -3188,6 +3188,21 @@ html:has(wa-page[view='mobile']) {
   border-radius: var(--wa-border-radius-circle);
 }
 
+/* The cost is in the label, so it wraps rather than clips on a phone */
+.lp-share {
+  max-inline-size: 100%;
+}
+
+.lp-share::part(button) {
+  block-size: auto;
+  min-block-size: var(--wa-form-control-height);
+  padding-block: var(--wa-space-2xs);
+}
+
+.lp-share::part(label) {
+  white-space: normal;
+}
+
 .lp-need {
   padding: var(--wa-space-2xs) var(--wa-space-s);
   border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
@@ -3345,6 +3360,10 @@ span.lp-img {
 .lp-print > .lp-print-x {
   grid-column: 3;
   grid-row: 1;
+}
+
+.lp-code {
+  display: block;
 }
 
 .lp-save-dialog {

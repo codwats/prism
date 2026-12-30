@@ -65,13 +65,13 @@ function draftFor(prism, name, card) {
 
 // --- Art ---
 
-const images = new Map(); // image name -> url
+const images = new Map(); // image name -> { url, set: the set's name }
 const imageName = (name, key) => rowImageName({ name, printingKey: key });
 
 function art(name, key) {
   const wanted = imageName(name, key);
   const label = key ? `${name}, ${printingLabel(key)}` : name;
-  const url = images.get(wanted);
+  const url = images.get(wanted)?.url;
   return url ? `<img class="lp-img" src="${esc(url)}" alt="${esc(label)}">`
     : `<span class="lp-img" data-art="${esc(wanted)}" data-label="${esc(label)}">${esc(label)}</span>`;
 }
@@ -81,7 +81,8 @@ function loadArt(root) {
     const wanted = el.dataset.art;
     fetchCard(wanted).then((card) => {
       if (!card.image_uri) return;
-      images.set(wanted, card.image_uri);
+      images.set(wanted, { url: card.image_uri, set: card.set_name });
+      for (const name of root.querySelectorAll(`[data-set="${CSS.escape(wanted)}"]`)) name.textContent = card.set_name || '';
       const img = Object.assign(new Image(), { className: 'lp-img', src: card.image_uri, alt: el.dataset.label });
       el.replaceWith(img);
     }).catch((err) => console.warn('Card art did not load:', err.message)); // the name stays
@@ -189,7 +190,7 @@ function renderSummary() {
       <div class="wa-stack wa-gap-s">
         <span><strong>${esc(deck.name)}</strong> is not in your plan. PRISM splits its ${plural(need, card.name)} the suggested way, outside the plan.</span>
         <div class="wa-cluster wa-gap-s">
-          ${cost ? `<wa-button size="s" variant="brand" data-act="share" data-deck="${esc(id)}" data-need="${need}" data-k="share-${esc(id)}">Share ${plural(cost, 'copy', 'copies')} (adds a mark to ${plural(cost, 'sleeve')})</wa-button>` : ''}
+          ${cost ? `<wa-button class="lp-share" size="s" variant="brand" data-act="share" data-deck="${esc(id)}" data-need="${need}" data-k="share-${esc(id)}">Share ${plural(cost, 'copy', 'copies')} (adds a mark to ${plural(cost, 'sleeve')})</wa-button>` : ''}
           <wa-button size="s" appearance="outlined" data-act="hand" data-deck="${esc(id)}" data-k="hand-${esc(id)}">Place by hand</wa-button>
         </div>
       </div>
@@ -235,7 +236,7 @@ function editor(g, done) {
   const decks = draft.planned.map((id) => prism.decks.find((d) => d.id === id));
   const rows = prints.map((p, i) => `<li class="lp-print">
       ${art(card.name, p.key)}
-      <span>${esc(printingLabel(p.key))}</span>
+      <span><span data-set="${esc(imageName(card.name, p.key))}">${esc(images.get(imageName(card.name, p.key))?.set || '')}</span><span class="wa-caption-s lp-code">${esc(printingLabel(p.key))}</span></span>
       <wa-number-input class="lp-number lp-print-copies" size="s" min="0" max="${p.copies + free}" value="${p.copies}" data-act="print-copies" data-g="${g.id}" data-i="${i}" data-k="print-${g.id}-${i}" aria-label="Copies of ${esc(printingLabel(p.key))}"></wa-number-input>
       <wa-button class="lp-change" size="s" appearance="outlined" data-act="change-print" data-g="${g.id}" data-i="${i}" data-k="change-${g.id}-${i}"><wa-icon slot="start" name="image"></wa-icon>Change<span class="visually-hidden"> ${esc(printingLabel(p.key))}</span></wa-button>
       <wa-button class="lp-print-x" size="s" appearance="plain" data-act="remove-print" data-g="${g.id}" data-i="${i}"><wa-icon name="xmark" label="Remove ${esc(printingLabel(p.key))}"></wa-icon></wa-button>
@@ -314,6 +315,7 @@ function confirmSave(kind) {
   const dialog = $('lp-save-dialog');
   dialog.setAttribute('label', kind === 'suggested' ? `Use the suggested ${card.name} split?` : `Save your ${card.name} plan?`);
   $('lp-confirm').textContent = kind === 'suggested' ? 'Use suggested split' : 'Save plan';
+  $('lp-cancel').textContent = readOnly ? 'Cancel' : 'Keep editing';
   const lost = draft.unknown
     ? `<p><strong>This removes ${plural(draft.unknown, 'deck')} that ${draft.unknown === 1 ? "isn't" : "aren't"} on this device from the plan.</strong> To keep ${draft.unknown === 1 ? 'it' : 'them'}, close this and sync first.</p>`
     : '';
