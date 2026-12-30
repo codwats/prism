@@ -6,7 +6,9 @@ function fakePage() {
   let click;
   const button = { hidden: false, addEventListener: (type, fn) => { click = fn; }, setAttribute() {}, removeAttribute() {} };
   const status = { textContent: '', focus() {} };
-  return { button, status, querySelector: s => (s === '#confirm-button' ? button : status), press: () => click() };
+  const intro = { hidden: false };
+  const parts = { '#confirm-button': button, '#confirm-status': status, '#confirm-intro': intro };
+  return { button, status, intro, querySelector: s => parts[s], press: () => click() };
 }
 
 test('opening the page records nothing; the button confirms', async t => {
@@ -29,6 +31,7 @@ test('opening the page records nothing; the button confirms', async t => {
   assert.deepEqual(sent[1], ['/api/next-batch', { token: 'the-token' }]);
   assert.equal(page.button.hidden, true);
   assert.match(page.status.textContent, /confirmed/);
+  assert.equal(page.intro.hidden, true, 'no more asking to press Confirm');
 });
 
 test('a link with no token says it did not work', () => {

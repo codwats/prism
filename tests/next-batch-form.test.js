@@ -82,7 +82,7 @@ test('a stored signup hides the form and says so', async t => {
   await new Promise(setImmediate);
   await form.fire('submit');
   assert.equal(form.hidden, true);
-  assert.match(form.status.textContent, /on the list/);
+  assert.match(form.status.textContent, /^Check your email to confirm/);
 });
 
 test('a widget failure shows after mounting and clears when the check recovers', async t => {
