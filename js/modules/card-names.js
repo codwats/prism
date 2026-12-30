@@ -136,6 +136,8 @@ function renameCard(prism, keys, full, now) {
     deck.renamed = { from: again ? deck.renamed.from : last, at };
     deck.updatedAt = at;
   }
+  // A Base list is taken from its decks by name (#644), so it follows them.
+  for (const c of (prism.splitGroups || []).flatMap((g) => g.baseList?.cards || [])) if (isHalf(c.name)) c.name = full;
   for (const row of rowsToRename(prism)) if (isHalf(row.cardName)) renameRemoval(prism, row, full);
   const front = normalizeCardName(full);
   renameProxies(prism, [...keys], front, new Set(named.map((c) => c.normalizedName)));

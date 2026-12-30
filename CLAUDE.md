@@ -64,7 +64,8 @@ Prism: { id, name, decks[], splitGroups[], markedCards[], markTimes{}, removedCa
          nameUpdatedAt, createdAt, updatedAt }   (proxies #547, Pool marks #548, proxy mark #549: see docs/agents/sync.md)
 TokenChoice: { kind ('added'|'paired'|'hidden'), oracleId, updatedAt, deckId+name+included | pairedWith | hidden }  (#412, one per kind+oracleId+deckId)
 Deck:  { id, name, bracket (1-5), color (hex), stripePosition (1-48), cards[], splitGroupId?, sourceUrl?, cardsUpdatedAt? }
-SplitGroup: { id, name, sideAPosition, sideAColor, childDeckIds[], splitStyle ('stripes'|'dots'), createdAt?, updatedAt? }
+SplitGroup: { id, name, sideAPosition, sideAColor, childDeckIds[], splitStyle ('stripes'|'dots'), createdAt?, updatedAt?,
+              baseList? { cards[], sourceUrl?, updatedAt } }   (#644: decks still hold the full list, see docs/agents/marking.md)
 Card:  { name, quantity, isCommander, isBasicLand, sleeve?, isSideboard?, printing? { key, updatedAt, imported?, importedAt? } }  (#624)
 Preferences: { colorScheme, defaultColors, stripeStartCorner ('top-right'|'top-left'|'bottom-right'|'bottom-left') }
 ```

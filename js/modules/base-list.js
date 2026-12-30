@@ -1,0 +1,117 @@
+/**
+ * Base list (#644): the cards every Cartridge of a split group shares, kept on
+ * the group as `baseList: { cards, sourceUrl?, updatedAt }`. A Cartridge's deck
+ * holds the full deck (ADR 0008); this module is the only place that takes the
+ * Base list away from it or adds the two together.
+ * Base rows hold no printing and no Separate sleeve: those stay on the decks.
+ */
+import { cardRowKey, cleanCards } from './parser.js';
+
+/** The Base list `deck` is a Cartridge of, or undefined. */
+export const baseListOf = (prism, deck) =>
+  (prism.splitGroups || []).find((g) => g.id === deck.splitGroupId)?.baseList;
+
+/** A group's `baseList`, from card rows and the link they came from. */
+export function makeBaseList(cards, sourceUrl, updatedAt = new Date().toISOString()) {
+  return {
+    cards: cards.map(({ name, quantity, isCommander, isBasicLand, isSideboard }) => ({
+      name, quantity, isCommander: !!isCommander, isBasicLand: !!isBasicLand, ...(isSideboard ? { isSideboard: true } : {}),
+    })),
+    ...(sourceUrl ? { sourceUrl } : {}),
+    updatedAt,
+  };
+}
+
+/** A `baseList` from an untrusted file, or undefined when it holds no card. */
+export function cleanBaseList(value) {
+  const cards = cleanCards(value?.cards);
+  if (!cards.length) return undefined;
+  const { sourceUrl, updatedAt } = value;
+  return makeBaseList(cards, typeof sourceUrl === 'string' ? sourceUrl : null, typeof updatedAt === 'string' && Date.parse(updatedAt) ? updatedAt : undefined);
+}
+
+const byRow = (cards) => new Map(cards.map((c) => [cardRowKey(c), c]));
+
+/**
+ * The cards a Cartridge adds: its full deck less the Base list. Rows keep the
+ * deck's fields. A commander fullCards could not get back from the Base list
+ * alone stays whole, since it counts once there.
+ */
+export function ownCards(deckCards, baseCards) {
+  const base = byRow(baseCards);
+  return deckCards.flatMap((card) => {
+    const shared = base.get(cardRowKey(card));
+    const copies = card.quantity || 1;
+    const left = copies - (shared?.quantity || 0);
+    const quantity = card.isCommander && !(shared?.isCommander && left <= 0) ? copies : left;
+    return quantity > 0 ? [{ ...card, quantity }] : [];
+  });
+}
+
+/**
+ * A Cartridge's full deck: a card in both lists adds up, except a commander,
+ * which counts once. Base rows hold no printing or Separate sleeve, so pass the
+ * deck being rebuilt (or a sibling) as `keepFrom` to keep its. A list save does
+ * not: keepPrintings and keepSeparateSleeves do it there.
+ */
+export function fullCards(baseCards, own, keepFrom = []) {
+  const rows = byRow(baseCards.map((c) => ({ ...c })));
+  for (const card of own) {
+    const key = cardRowKey(card);
+    const row = rows.get(key);
+    const isCommander = !!(row?.isCommander || card.isCommander);
+    rows.set(key, row ? {
+      ...card,
+      ...row,
+      quantity: isCommander ? Math.max(row.quantity, card.quantity) : row.quantity + card.quantity,
+      isCommander,
+    } : { ...card });
+  }
+  const kept = byRow(keepFrom);
+  return [...rows].map(([key, card]) => {
+    const { sleeve, printing } = kept.get(key) || {};
+    return { ...(sleeve ? { sleeve } : {}), ...(printing ? { printing } : {}), ...card };
+  });
+}
+
+// Every card all the decks run, at the lowest count, a commander only when it is in each.
+function sharedCards(decks) {
+  const [first, ...others] = decks.map((d) => byRow(d.cards));
+  return [...first].flatMap(([key, card]) => {
+    const rows = [card, ...others.map((o) => o.get(key))];
+    if (!rows.every(Boolean)) return [];
+    return [{ ...card, quantity: Math.min(...rows.map((r) => r.quantity || 1)), isCommander: rows.every((r) => r.isCommander) }];
+  });
+}
+
+// The group with `baseList` set, or without one when undefined. Its variants
+// lose their links either way: a refresh from a link that holds the other kind
+// of list would replace a full deck with a partial one, or the reverse.
+function withBaseList(prism, groupId, baseList, now) {
+  return {
+    ...prism,
+    splitGroups: prism.splitGroups.map((g) => {
+      if (g.id !== groupId) return g;
+      const group = { ...g, baseList, updatedAt: now };
+      if (!baseList) delete group.baseList;
+      return group;
+    }),
+    decks: prism.decks.map((d) => (d.splitGroupId === groupId && d.sourceUrl ? { ...d, sourceUrl: null, updatedAt: now } : d)),
+    updatedAt: now,
+  };
+}
+
+/**
+ * Gives a stripes group a Base list of the cards all its variants share. Decks'
+ * cards, slots and ticks stay. Throws when they share none.
+ * @param {string} [sourceUrl] - the Base list's own link
+ */
+export function useBaseList(prism, groupId, sourceUrl) {
+  const cards = sharedCards(prism.decks.filter((d) => d.splitGroupId === groupId));
+  if (!cards.length) throw new Error('These variants share no cards, so there is nothing to put in a Base list.');
+  const now = new Date().toISOString();
+  return withBaseList(prism, groupId, makeBaseList(cards, sourceUrl, now), now);
+}
+
+/** Makes the group's Cartridges ordinary variants, each with its full deck. */
+export const stopBaseList = (prism, groupId) => withBaseList(prism, groupId, undefined, new Date().toISOString());

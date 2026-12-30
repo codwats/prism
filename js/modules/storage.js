@@ -4,6 +4,7 @@
  */
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
+import { cleanBaseList } from './base-list.js';
 import { removalKey, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
 import { renamedAs, shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
@@ -2260,6 +2261,7 @@ export function importAllData(jsonString) {
       for (const group of prism?.splitGroups || []) {
         group.sideAColor = clampHex(group.sideAColor);
         group.sideAPosition = validSlot(group.sideAPosition);
+        if ('baseList' in group) group.baseList = cleanBaseList(group.baseList);
       }
     }
 

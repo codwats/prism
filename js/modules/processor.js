@@ -6,6 +6,7 @@
 import { normalizeCardName, markingCards, isBasicLand } from "./parser.js";
 import { newestPrintings } from "./printings.js";
 import { fitPlan } from "./land-plan.js";
+import { fullCards, useBaseList } from "./base-list.js";
 
 /**
  * Default color palette - paint pen colors
@@ -1156,7 +1157,23 @@ export function splitDeck(prism, deckId, splitCount, splitStyle = 'stripes') {
 }
 
 /**
- * Add a new split to an existing split group
+ * Split a standalone deck into a Base list and Cartridges (#644): the deck and
+ * its link become the Base list, and every Cartridge starts with nothing added.
+ * @param {Object} prism - The PRISM object
+ * @param {string} deckId - The ID of the deck to split
+ * @param {number} count - Number of Cartridges (2-8)
+ * @returns {Object} Updated PRISM
+ */
+export function splitIntoCartridges(prism, deckId, count) {
+	const next = splitDeck(prism, deckId, count);
+	if (next === prism) return prism;
+	const { splitGroupId } = next.decks.find((d) => d.id === deckId);
+	return useBaseList(next, splitGroupId, prism.decks.find((d) => d.id === deckId).sourceUrl);
+}
+
+/**
+ * Add a new split to an existing split group. In a group with a Base list it
+ * is a Cartridge that adds nothing yet; else a copy of the first variant.
  * @param {Object} prism - The PRISM object
  * @param {string} groupId - The split group ID
  * @returns {Object} Updated PRISM with the new split child added
@@ -1200,7 +1217,9 @@ export function addSplitToGroup(prism, groupId) {
 		color: childColor,
 		stripePosition: childPosition,
 		splitGroupId: group.id,
-		cards: templateDeck.cards.map((c) => ({ ...c })),
+		cards: group.baseList
+			? fullCards(group.baseList.cards, [], templateDeck.cards)
+			: templateDeck.cards.map((c) => ({ ...c })),
 	});
 
 	const updatedGroups = prism.splitGroups.map((g) => {
@@ -1245,6 +1264,8 @@ export function unsplitGroup(prism, groupId, now = new Date().toISOString()) {
 				stripePosition: group.sideAPosition,
 				color: group.sideAColor,
 				splitGroupId: null,
+				// A cartridge's link holds only its own cards: a refresh would lose the rest (#644).
+				...(group.baseList ? { sourceUrl: null } : {}),
 				updatedAt: now,
 			};
 		});

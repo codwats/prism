@@ -14,6 +14,7 @@ import {
   getColorName,
   calculateRemovedCards,
   splitDeck,
+  splitIntoCartridges,
   addSplitToGroup,
   removeSplitChild,
   formatSlotLabel,
@@ -42,6 +43,7 @@ import {
   clearRemoval,
   removalKey,
 } from "../modules/swap.js";
+import { baseListOf, ownCards, stopBaseList, useBaseList } from "../modules/base-list.js";
 import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
 import { keepPrintings } from "../modules/printings.js";
 import { startListEdit, listBeforeEdit, finishListEdit } from "../modules/list-edits.js";
@@ -551,7 +553,9 @@ export function handleSplitConfirm() {
   }
   let updatedPrism;
   try {
-    updatedPrism = splitDeck(state.currentPrism, deckId, count, splitStyle);
+    updatedPrism = splitStyle === 'base'
+      ? splitIntoCartridges(state.currentPrism, deckId, count)
+      : splitDeck(state.currentPrism, deckId, count, splitStyle);
   } catch (err) {
     showError(err.message);
     return;
@@ -561,10 +565,11 @@ export function handleSplitConfirm() {
 
   state.elements.splitDialog.removeAttribute('open');
   renderAll();
-  showSuccess(`Split into ${count} variants.`);
+  showSuccess(splitStyle === 'base' ? `Split into a Base list and ${count} cartridges.` : `Split into ${count} variants.`);
 }
 
 export function handleAddSplit(groupId) {
+  const beforeTallies = getMarkTallies();
   let updatedPrism;
   try {
     updatedPrism = addSplitToGroup(state.currentPrism, groupId);
@@ -573,6 +578,8 @@ export function handleAddSplit(groupId) {
     return;
   }
   state.currentPrism = updatedPrism;
+  // A card every other variant runs and this one lacks now needs their child marks.
+  unmarkCardsWithNewStripes(beforeTallies);
   savePrism(state.currentPrism);
   renderAll();
 
@@ -593,6 +600,33 @@ export function handleUnsplit(groupId) {
   savePrism(state.currentPrism);
   renderAll();
   showSuccess(`Merged "${groupName}" back into a single deck.${planChangeNote(changedPlans)}`);
+}
+
+const sourceLinks = (groupId) => state.currentPrism.decks.filter((d) => d.splitGroupId === groupId && d.sourceUrl).length;
+
+/** Turn a stripes group into a Base list and cartridges: no deck, tick or slot changes. */
+export function handleUseBaseList(groupId) {
+  const linked = sourceLinks(groupId);
+  try {
+    state.currentPrism = useBaseList(state.currentPrism, groupId);
+  } catch (err) {
+    showError(err.message);
+    return;
+  }
+  savePrism(state.currentPrism);
+  renderAll();
+  const group = state.currentPrism.splitGroups.find((g) => g.id === groupId);
+  showSuccess(`"${group.name}" now has a Base list of ${getDeckCardCount(group.baseList).count} cards.${linked ? " Its variants' source links were cleared, because they hold full decks." : ""}`);
+}
+
+export function handleStopBaseList(groupId) {
+  const group = state.currentPrism.splitGroups.find((g) => g.id === groupId);
+  if (!group?.baseList) return;
+  const linked = group.baseList.sourceUrl || sourceLinks(groupId);
+  state.currentPrism = stopBaseList(state.currentPrism, groupId);
+  savePrism(state.currentPrism);
+  renderAll();
+  showSuccess(`"${group.name}" no longer uses a Base list. Each variant keeps its full deck.${linked ? " The source links were cleared, because they hold partial lists." : ""}`);
 }
 
 export function handleEditGroupClick(groupId) {
@@ -816,6 +850,24 @@ function withCommanderArt(deck, html) {
   return `<wa-ambiance ${host}><img class="deck-art" crossorigin="anonymous" alt="" data-commander="${escapeHtml(commander)}"${src}>${html}</wa-ambiance>`;
 }
 
+// The Base list's own row, above the cartridges it goes into (#644)
+function baseListRowHtml(group) {
+  const { baseList } = group;
+  return withCommanderArt(baseList, `
+    <div class="deck-card-inner split-child-card" style="--deck-color: ${group.sideAColor};">
+      ${deckRowHtml({
+        color: group.sideAColor,
+        nameTag: "h4",
+        nameClass: "wa-heading-s",
+        name: "Base list",
+        tags: `<wa-tag size="s" class="deck-tag" variant="neutral">${getDeckCardCount(baseList).count} cards</wa-tag>`,
+        meta: escapeHtml([commanderNames(baseList).join(' / '), "In every cartridge"].filter(Boolean).join(' • ')),
+        actions: "",
+      })}
+    </div>
+  `);
+}
+
 export function renderDeckCard(deck, showActions = true, processedCards = null) {
   const isInGroup = !!deck.splitGroupId;
   const isDot = isDotVariant(deck, state.currentPrism);
@@ -824,8 +876,12 @@ export function renderDeckCard(deck, showActions = true, processedCards = null) 
     : `<wa-tag size="s" class="deck-tag" variant="${isInGroup ? "brand" : "neutral"}">${formatSlotLabel(deck.stripePosition)}</wa-tag>`;
 
   const { count, target, warn } = getDeckCardCount(deck);
+  const baseList = baseListOf(state.currentPrism, deck);
+  const countText = baseList
+    ? `${count} cards, ${getDeckCardCount({ cards: ownCards(deck.cards, baseList.cards) }).count} in cartridge`
+    : `${count}${target ? `/${target}` : ""} cards`;
   // A short deck keeps its warning tag, not the art's accent (so no deck-tag class)
-  const countTag = `<wa-tag size="s" ${warn ? 'variant="warning"' : 'class="deck-tag" variant="neutral"'}>${count}${target ? `/${target}` : ""} cards</wa-tag>`;
+  const countTag = `<wa-tag size="s" ${warn ? 'variant="warning"' : 'class="deck-tag" variant="neutral"'}>${countText}</wa-tag>`;
 
   return withCommanderArt(deck, `
     <div class="deck-card-inner ${isInGroup ? "split-child-card" : ""}" data-deck-id="${deck.id}"${isInGroup ? ` style="--deck-color: ${deck.color};"` : ""}>
@@ -923,7 +979,7 @@ export function renderDecksList() {
             tags: `<wa-tag size="s" class="deck-tag" variant="neutral">${formatSlotLabel(group.sideAPosition, "a")}</wa-tag>
                   <wa-tag size="s" variant="brand" appearance="outlined">
                     <wa-icon name="code-branch" style="font-size: 0.8em;"></wa-icon>
-                    ${children.length} variants
+                    ${children.length} ${group.baseList ? "cartridges" : "variants"}
                   </wa-tag>
                   <wa-tag size="s" variant="${(group.splitStyle || 'stripes') === 'dots' ? 'success' : 'neutral'}" appearance="outlined">
                     <wa-icon name="${(group.splitStyle || 'stripes') === 'dots' ? 'ellipsis' : 'grip-lines'}" style="font-size: 0.8em;"></wa-icon>
@@ -935,11 +991,15 @@ export function renderDecksList() {
               <wa-dropdown class="deck-actions-kebab" placement="bottom-end">
                 ${kebabTrigger(escapeHtml(group.name))}
                 ${(group.splitStyle || 'stripes') === 'dots' && group.childDeckIds.length >= 2 ? "" : kebabItem(group.id, "data-group-id", "btn-add-split", "plus", "Add another variant")}
+                ${(group.splitStyle || 'stripes') === 'dots' ? "" : group.baseList
+                  ? kebabItem(group.id, "data-group-id", "btn-stop-base-list", "link-slash", "Stop using a base list")
+                  : kebabItem(group.id, "data-group-id", "btn-use-base-list", "layer-group", "Use a base list")}
                 ${kebabItem(group.id, "data-group-id", "btn-unsplit", "code-merge", "Merge back into one deck")}
               </wa-dropdown>`,
           })}
         </div>`)}
         <div class="split-children">
+          ${group.baseList ? baseListRowHtml(group) : ""}
           ${children.map((child) => renderDeckCard(child, true, processed)).join("")}
         </div>
       </div>
@@ -993,6 +1053,12 @@ export function renderDecksList() {
     });
   state.elements.decksList.querySelectorAll(".btn-add-split").forEach((btn) => {
     btn.addEventListener("click", () => handleAddSplit(btn.dataset.groupId));
+  });
+  state.elements.decksList.querySelectorAll(".btn-use-base-list").forEach((btn) => {
+    btn.addEventListener("click", () => handleUseBaseList(btn.dataset.groupId));
+  });
+  state.elements.decksList.querySelectorAll(".btn-stop-base-list").forEach((btn) => {
+    btn.addEventListener("click", () => handleStopBaseList(btn.dataset.groupId));
   });
   state.elements.decksList.querySelectorAll(".btn-unsplit").forEach((btn) => {
     btn.addEventListener("click", () => handleUnsplit(btn.dataset.groupId));
