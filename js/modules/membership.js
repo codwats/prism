@@ -45,6 +45,8 @@ export function membershipContent({ entitled, signedIn, createdName = null, peri
         <p>Find the cards a new card could replace across your decks, and what each Swap costs in marks.</p>
         <a href="compare-prisms.html">Compare PRISMs</a>
         <p>See what to add, remove and re-mark to turn the sleeves of one PRISM into another.</p>
+        <a href="land-planner.html">Land Planner</a>
+        <p>Choose which decks share each basic land, and which printing goes in each sleeve.</p>
       </section>
     </div>`;
   }
@@ -79,6 +81,8 @@ export function membershipContent({ entitled, signedIn, createdName = null, peri
       <p>Add your stripe marks to MPC Autofill images before you order. Included with Membership. Needs a finished MPC Autofill order and Chrome.</p>
       <p><strong>Swap Planner</strong></p>
       <p>Find the cards a new card could replace across your decks, and what each Swap costs in marks. Included with Membership.</p>
+      <p><strong>Land Planner</strong></p>
+      <p>Choose which decks share each basic land, and which printing goes in each sleeve. Included with Membership.</p>
     </section>
   </div>`;
 }
@@ -183,9 +187,10 @@ async function updateAvailability() {
  * Re-renders on every auth change (sign-out does not reload the page); a
  * render superseded by a later one, or by a user change, is discarded.
  * onTool runs each time the tool is revealed, so a page starts its
- * Members-only fetches only for Members.
+ * Members-only fetches only for Members. keepTool() is asked for anyone else:
+ * true shows the tool under the pitch (Land Planner's read-only view, #625).
  */
-export async function initExtraGate(onTool) {
+export async function initExtraGate(onTool, keepTool) {
   const [tool, pitch, loading] = ['tool', 'pitch', 'loading']
     .map(part => document.querySelector(`[data-extra-${part}]`));
   const signIn = pitch.querySelector('[data-extra-signin]');
@@ -200,7 +205,7 @@ export async function initExtraGate(onTool) {
     if (!result) return;
     const { user, value: entitled } = result;
     loading.remove();
-    tool.hidden = !entitled;
+    tool.hidden = !entitled && !keepTool?.();
     pitch.hidden = entitled;
     signIn.hidden = !!user;
     if (entitled) onTool?.();

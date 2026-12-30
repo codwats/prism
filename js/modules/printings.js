@@ -143,6 +143,23 @@ export function printingLabel(key) {
   return `${set.toUpperCase()} ${number}${finish ? `, ${FINISHES[finish].toLowerCase()}` : ''}`;
 }
 
+/** A Land plan batch's own printings (#625): "2 × C21 263, 1 in the deck's printing". */
+export function batchPrintsLabel({ prints, copyCount }) {
+  const own = copyCount - prints.reduce((n, p) => n + p.copies, 0);
+  return [...prints.map((p) => `${p.copies} × ${printingLabel(p.key)}`), ...(own > 0 ? [`${own} in the deck's printing`] : [])].join(', ');
+}
+
+/** Whether every copy of a batch has a printing from its Land plan, so the deck's own shows on none. */
+export const allPlanned = (batch) => !!batch?.prints && batch.prints.reduce((n, p) => n + p.copies, 0) >= batch.copyCount;
+
+/**
+ * A row or screen for one batch, showing its Land plan printing (the first) in
+ * place of the deck's, with `prints` and `copyCount` for the label.
+ */
+export const withBatchPrints = (row, batch) => (batch?.prints
+  ? { ...row, printingKey: batch.prints[0].key, prints: batch.prints, copyCount: batch.copyCount }
+  : row);
+
 /**
  * Merged `decks` with each card's newest printing, and newest import, from any
  * of the `sides`.

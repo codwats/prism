@@ -230,6 +230,7 @@ function extractCardData(data) {
 
   return {
     name: data.name,
+    set_name: data.set_name,
     image_uri: imageUri,
     scryfall_uri: data.scryfall_uri,
     type_line: data.type_line,

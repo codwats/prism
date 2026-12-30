@@ -73,8 +73,8 @@ export function fitPlan(groups, need) {
   return tidy(list);
 }
 
-// Deck id -> copies of one card, main and Sideboard (#29).
-function quantities(prism, name) {
+/** Deck id -> copies of one card, main and Sideboard (#29). */
+export function deckQuantities(prism, name) {
   const need = new Map();
   for (const deck of prism.decks) {
     const card = markingCards(deck.cards).find((c) => normalizeCardName(c.name) === name);
@@ -98,7 +98,7 @@ export const setPlan = (prism, name, groups) => {
 export function fitLandPlans(prism, before = prism.landPlans) {
   const same = (a = [], b = []) => JSON.stringify(tidy(a)) === JSON.stringify(tidy(b));
   for (const [name, groups] of Object.entries(prism.landPlans || {})) {
-    const fitted = fitPlan(groups, quantities(prism, name));
+    const fitted = fitPlan(groups, deckQuantities(prism, name));
     if (!same(fitted, groups)) setPlan(prism, name, fitted);
   }
   return Object.keys({ ...before, ...prism.landPlans })
@@ -142,7 +142,7 @@ export function cleanLandPlans(value, deckIds, mapId = (id) => id) {
 export function saveLandPlan(prism, landName, groups) {
   const name = normalizeCardName(landName);
   if (!isBasicLand(name)) throw new Error(`${landName} is not a basic land.`);
-  const need = quantities(prism, name);
+  const need = deckQuantities(prism, name);
   for (const g of groups) {
     if (!Number.isInteger(g.copies) || g.copies < 1 || !g.decks.length) throw new Error('Each group needs copies and a deck.');
     if (g.decks.some((id) => !need.has(id))) throw new Error(`A deck in this plan doesn't run ${landName}.`);
@@ -164,6 +164,19 @@ export function useSuggestedSplit(prism, landName) {
   replacePlan(prism, normalizeCardName(landName), [], new Map());
 }
 
+/**
+ * A processed card's painted batches: `stripes`, those with their marks
+ * painted, and `pool`, those with a painted Pool mark.
+ */
+export function paintedBatches(card, markedCards) {
+  const marked = new Set(markedCards || []);
+  const allDone = isCardDone(card, marked);
+  return {
+    stripes: card.batches.filter((b) => allDone || (card.batches.length > 1 && marked.has(b.key))),
+    pool: card.batches.filter((b) => b.isPool && marked.has(poolMarkKey(card, b))),
+  };
+}
+
 // Sets the plan and re-ticks the land from scratch: a batch is Done only when at
 // least as many copies were painted for the same decks, so no older tick can
 // make a new group read Done (#619). Pool mark ticks (#548) the same way.
@@ -171,16 +184,12 @@ function replacePlan(prism, name, groups, said) {
   const find = () => processCards(prism).find((c) => c.normalizedName === name);
   const before = find();
   if (!before) throw new Error('No deck runs that land.');
-  const marked = new Set(prism.markedCards || []);
-  const allDone = isCardDone(before, marked);
+  const done = paintedBatches(before, prism.markedCards);
   const painted = new Map(said);
   const pooled = new Map();
   const add = (map, ids, copies) => map.set(ids, Math.max(copies, map.get(ids) || 0));
-  for (const b of before.batches) {
-    const ids = b.participantIds.join();
-    if (allDone || (before.batches.length > 1 && marked.has(b.key))) add(painted, ids, b.copyCount);
-    if (b.isPool && marked.has(poolMarkKey(before, b))) add(pooled, ids, b.copyCount);
-  }
+  for (const b of done.stripes) add(painted, b.participantIds.join(), b.copyCount);
+  for (const b of done.pool) add(pooled, b.participantIds.join(), b.copyCount);
 
   setPlan(prism, name, groups);
   const after = find();

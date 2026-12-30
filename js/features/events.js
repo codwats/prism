@@ -31,6 +31,7 @@ import { renderResults, syncMarkingPrereq, chooseSort } from './results.js';
 import { dismissMarkingPrereq } from '../core/marking-prereq.js';
 import { openScryMode } from './scry-mode.js';
 import { renderOverlapMatrix } from './analysis.js';
+import { withBatchPrints } from '../modules/printings.js';
 import { debounce, clickItemsOnKeyboardSelect, rowImageName } from '../core/utils.js';
 import { updatePreferences, getCurrentPrism, savePrism } from '../modules/storage.js';
 import { renderAll } from './init.js';
@@ -403,7 +404,9 @@ export function setupEventListeners() {
     // A batch sub-row previews only its batch's marks, never the card's union
     wireCardPreview(state.elements.resultsTbody, (name, cell) => {
       // Cells carry rowImageName: a card's name, a token row's token:<oracleId> (#412)
-      const card = [...(state.processedCards || []), ...(state.tokenRows || [])].find(c => rowImageName(c) === name);
+      const card = [...(state.processedCards || []), ...(state.tokenRows || [])].find(c => rowImageName(c) === name
+        // A Land plan printing (#625) names the cell instead of the deck's
+        || c.batches?.some(b => rowImageName(withBatchPrints(c, b)) === name));
       const batchKey = cell.dataset.batchKey || cell.closest('tr.batch-subrow')?.dataset.cardKey;
       const row = (batchKey && card?.batches?.find(b => b.key === batchKey)) || card;
       // A pool batch shows its Pool mark (#548); any row of a proxied card its proxy mark (#549)

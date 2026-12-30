@@ -18,6 +18,7 @@ import { setupTokenPack } from './token-pack.js';
 import { setupPrintingPicker } from './printing-picker.js';
 import { setupMarkingLayout } from './marking-layout.js';
 import { renderResults, updateRemovedFilterBadge } from './results.js';
+import { syncLandPlannerButton } from './land-planner-entry.js';
 import { renderExport } from './export-view.js';
 import { setupEventListeners } from './events.js';
 import { initMembershipDrawer } from '../modules/membership.js';
@@ -467,6 +468,7 @@ function setupSyncStatus() {
   };
   applyVisibility(getCurrentUser());
   onAuthChange(applyVisibility);
+  onAuthChange(syncLandPlannerButton);
 
   let lastSyncedAt = null;
   let statusInterval = null;
