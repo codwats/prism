@@ -24,6 +24,7 @@ export function initConfirm(root, hash) {
       });
       if (res.ok) {
         button.hidden = true;
+        root.querySelector('#confirm-intro').hidden = true;
         status.textContent = 'Your address is confirmed. We’ll email you when there is news about the next batch.';
         status.focus();
         return;

@@ -67,7 +67,7 @@ export function initNextBatch(form) {
       });
       if (res.ok) {
         form.hidden = true;
-        say('You’re on the list. If your address still needs confirming, check your email for a link.');
+        say('Check your email to confirm your address. If you’ve already confirmed it, you’re on the list.');
         status.focus();
         trackEvent('next_batch_signup');
         return;
