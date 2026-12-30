@@ -59,6 +59,14 @@ A quantity of one card needed by the same set of decks. Tier boundaries occur wh
 **Split group**:
 A logical deck composed of child variants that share one physical card pool and a parent deck mark. Child marks distinguish copies needed by only some variants.
 
+**Base list**:
+The cards every Cartridge of a split group shares, commander included, kept as one decklist of their own. Changing it changes every deck in the group. A split group has one only when the player splits it that way.
+_Avoid_: core (Core is a copy used by one logical deck), parent list, console
+
+**Cartridge**:
+A variant whose own decklist holds only the cards it adds to the Base list. Its deck is the two added together, a card in both counting twice, except a commander, which counts once. Everywhere but its own list it is that full deck.
+_Avoid_: module, package, partial deck
+
 **Pool**:
 A physical copy in a marking batch used by two or more logical decks. Always capitalized — a term of art, not the ordinary word.
 _Avoid_: shared card, POOL, pool
