@@ -67,7 +67,7 @@ export function initNextBatch(form) {
       });
       if (res.ok) {
         form.hidden = true;
-        say('You’re on the list. We’ll email you when there is news about the next batch.');
+        say('You’re on the list. If your address still needs confirming, check your email for a link.');
         status.focus();
         trackEvent('next_batch_signup');
         return;

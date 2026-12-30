@@ -3089,3 +3089,88 @@ BEGIN;
   REVOKE EXECUTE ON FUNCTION add_next_batch_signup(TEXT, TEXT) FROM authenticated;
   GRANT EXECUTE ON FUNCTION add_next_batch_signup(TEXT, TEXT) TO service_role;
 COMMIT;
+
+-- ============================================
+-- MIGRATION: Confirm next batch signups (#638)
+-- ============================================
+-- A signup is emailed a link; only rows with confirmed_at go to Shopify.
+-- confirm_token is the link's secret. send_count and last_sent_at are the send
+-- claims: 3 per address, 24 hours apart, 100 a day in all. Sends to one address
+-- are 24 hours apart, so rows sent in the last 24 hours are the day's sends.
+-- Run before deploying the function. Safe to re-run.
+-- Tests: tests/next-batch.sql.
+BEGIN;
+  ALTER TABLE next_batch_signups
+    ADD COLUMN IF NOT EXISTS confirm_token UUID NOT NULL DEFAULT gen_random_uuid(),
+    ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS send_count INT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS last_sent_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS prev_sent_at TIMESTAMPTZ;
+  CREATE UNIQUE INDEX IF NOT EXISTS next_batch_signups_token_key
+    ON next_batch_signups (confirm_token);
+
+  -- Claim before sending: {token, email}, or NULL when nothing may be sent.
+  CREATE OR REPLACE FUNCTION claim_next_batch_confirmation(p_email TEXT)
+    RETURNS jsonb
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  DECLARE
+    v_claim JSONB;
+  BEGIN
+    -- One claim at a time, so two cannot both take the day's last send.
+    PERFORM pg_advisory_xact_lock(hashtextextended('next_batch_confirmation', 0));
+    IF (SELECT count(*) FROM next_batch_signups WHERE last_sent_at > now() - interval '24 hours') >= 100 THEN
+      RETURN NULL;
+    END IF;
+    UPDATE next_batch_signups
+      SET send_count = send_count + 1, prev_sent_at = last_sent_at, last_sent_at = now()
+      WHERE lower(email) = lower(p_email)
+        AND confirmed_at IS NULL
+        AND send_count < 3
+        AND (last_sent_at IS NULL OR last_sent_at <= now() - interval '24 hours')
+      RETURNING jsonb_build_object('token', confirm_token, 'email', email) INTO v_claim;
+    RETURN v_claim;
+  END;
+  $$;
+
+  -- The send failed: give the claim back.
+  CREATE OR REPLACE FUNCTION release_next_batch_confirmation(p_token UUID)
+    RETURNS boolean
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    UPDATE next_batch_signups
+      SET send_count = greatest(send_count - 1, 0), last_sent_at = prev_sent_at
+      WHERE confirm_token = p_token;
+    RETURN FOUND;
+  END;
+  $$;
+
+  -- The first press records the time; later ones keep it.
+  CREATE OR REPLACE FUNCTION confirm_next_batch_signup(p_token UUID)
+    RETURNS boolean
+    LANGUAGE plpgsql
+    SET search_path = public, pg_temp
+  AS $$
+  BEGIN
+    UPDATE next_batch_signups SET confirmed_at = coalesce(confirmed_at, now())
+      WHERE confirm_token = p_token;
+    RETURN FOUND;
+  END;
+  $$;
+
+  REVOKE EXECUTE ON FUNCTION claim_next_batch_confirmation(TEXT) FROM public;
+  REVOKE EXECUTE ON FUNCTION claim_next_batch_confirmation(TEXT) FROM anon;
+  REVOKE EXECUTE ON FUNCTION claim_next_batch_confirmation(TEXT) FROM authenticated;
+  GRANT EXECUTE ON FUNCTION claim_next_batch_confirmation(TEXT) TO service_role;
+  REVOKE EXECUTE ON FUNCTION release_next_batch_confirmation(UUID) FROM public;
+  REVOKE EXECUTE ON FUNCTION release_next_batch_confirmation(UUID) FROM anon;
+  REVOKE EXECUTE ON FUNCTION release_next_batch_confirmation(UUID) FROM authenticated;
+  GRANT EXECUTE ON FUNCTION release_next_batch_confirmation(UUID) TO service_role;
+  REVOKE EXECUTE ON FUNCTION confirm_next_batch_signup(UUID) FROM public;
+  REVOKE EXECUTE ON FUNCTION confirm_next_batch_signup(UUID) FROM anon;
+  REVOKE EXECUTE ON FUNCTION confirm_next_batch_signup(UUID) FROM authenticated;
+  GRANT EXECUTE ON FUNCTION confirm_next_batch_signup(UUID) TO service_role;
+COMMIT;

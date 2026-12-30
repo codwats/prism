@@ -496,6 +496,7 @@
 /* Home page site-wide savings counter. Tabular numerals keep the width still while it counts. */
 #site-savings[hidden],
 #next-batch-form[hidden],
+#confirm-button[hidden],
 #stat-saved-wrap[hidden],
 #tokens-toolbar[hidden],
 #artist-page-section[hidden],
