@@ -13,6 +13,7 @@ import { rankComparables, mainType } from './modules/comparables.js';
 import { applySwap } from './modules/swap.js';
 import { planChangeNote } from './modules/land-plan.js';
 import { queueSwap, queueByDeck, applyDeck, removeSwap } from './modules/swap-queue.js';
+import { changedCopies } from './modules/deck-export.js';
 import { renderDeckExport } from './modules/deck-export-panel.js';
 import { processCards, formatSlotLabel } from './modules/processor.js';
 import { planSleeveReuse, completeReuse } from './modules/sleeve-reuse.js';
@@ -638,7 +639,14 @@ function confirmQueue() {
 
   const deck = result.prism.decks.find((d) => d.id === queueState.deckId);
   $('queue-result-summary').textContent = `Applied ${plural(result.steps.length, 'Planned swap')} to ${deck.name}. PRISM only changes its own decklist, so copy the changes to Moxfield or Archidekt too.${planChangeNote(result.summary.changedPlans)}`;
-  renderDeckExport($('queue-export'), deck);
+  $('queue-export').replaceChildren(...changedCopies(prism, result.prism, deck.id).map((list) => {
+    const section = document.createElement('div');
+    section.className = 'wa-stack wa-gap-xs';
+    // A Base list or a cartridge has a link of its own (#644): say which one this is for.
+    section.innerHTML = `${list === deck ? '' : `<h3 class="wa-heading-m">${escapeHtml(list.name)}</h3>`}<div></div>`;
+    renderDeckExport(section.lastElementChild, list);
+    return section;
+  }));
   $('queue-pull').innerHTML = result.pullList.map((n) => `<li>${escapeHtml(n)}</li>`).join('');
   $('queue-pull-empty').hidden = result.pullList.length > 0;
   $('queue-preview').hidden = true;

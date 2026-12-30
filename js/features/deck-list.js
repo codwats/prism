@@ -50,6 +50,7 @@ import { startListEdit, listBeforeEdit, finishListEdit } from "../modules/list-e
 import { fitLandPlans, planChangeNote } from "../modules/land-plan.js";
 import { trackEvent } from "../modules/supabase-client.js";
 import { openMembershipDrawer } from "../modules/membership.js";
+import { baseListCopy, cartridgeCopy } from "../modules/deck-export.js";
 import { openDeckExportDialog } from "../modules/deck-export-panel.js";
 import { openDeckHistoryDialog } from "./deck-history-dialog.js";
 import { deckSourceSite } from "../modules/deck-source.js";
@@ -782,8 +783,15 @@ function kebabTrigger(name) {
   `;
 }
 
-// A deck imported by URL copies in its site's format; one with no source gets
-// one item per site (#377).
+// A list with a link copies in its site's format; one with no source gets one
+// item per site (#377).
+function copyItems(id, idAttr, cls, sourceUrl) {
+  return deckSourceSite(sourceUrl)
+    ? kebabItem(id, idAttr, cls, "file-export", "Copy for Moxfield or Archidekt")
+    : `${kebabItem(id, idAttr, cls, "file-export", "Copy for Moxfield", "moxfield")}
+       ${kebabItem(id, idAttr, cls, "file-export", "Copy for Archidekt", "archidekt")}`;
+}
+
 function getDeckActionsKebabHtml(deck, isInGroup) {
   const id = deck.id;
   const item = (cls, icon, label, site, variant) => kebabItem(id, "data-deck-id", cls, icon, label, site, variant);
@@ -792,10 +800,7 @@ function getDeckActionsKebabHtml(deck, isInGroup) {
       ${kebabTrigger(escapeHtml(deck.name))}
       ${state.currentPrism.decks.length >= 2 ? item("btn-what-if", "flask", "What if I remove this deck?") : ""}
       ${!isInGroup ? item("btn-split-deck", "code-branch", "Split into variants") : ""}
-      ${deckSourceSite(deck.sourceUrl)
-        ? item("btn-export-deck", "file-export", "Copy for Moxfield or Archidekt")
-        : `${item("btn-export-deck", "file-export", "Copy for Moxfield", "moxfield")}
-           ${item("btn-export-deck", "file-export", "Copy for Archidekt", "archidekt")}`}
+      ${copyItems(id, "data-deck-id", "btn-export-deck", deck.sourceUrl)}
       ${item("btn-deck-history", "clock-rotate-left", "Deck history")}
       <wa-divider></wa-divider>
       ${item("btn-delete-deck", "trash", "Delete deck", null, "danger")}
@@ -862,7 +867,10 @@ function baseListRowHtml(group) {
         name: "Base list",
         tags: `<wa-tag size="s" class="deck-tag" variant="neutral">${getDeckCardCount(baseList).count} cards</wa-tag>`,
         meta: escapeHtml([commanderNames(baseList).join(' / '), "In every cartridge"].filter(Boolean).join(' • ')),
-        actions: "",
+        actions: `<wa-dropdown class="deck-actions-kebab" placement="bottom-end">
+            ${kebabTrigger(`${escapeHtml(group.name)} Base list`)}
+            ${copyItems(group.id, "data-group-id", "btn-export-base", baseList.sourceUrl)}
+          </wa-dropdown>`,
       })}
     </div>
   `);
@@ -1022,7 +1030,13 @@ export function renderDecksList() {
   state.elements.decksList.querySelectorAll(".btn-export-deck").forEach((btn) => {
     btn.addEventListener("click", () => {
       const deck = state.currentPrism.decks.find((d) => d.id === btn.dataset.deckId);
-      if (deck) openDeckExportDialog(deck, btn.dataset.site);
+      if (deck) openDeckExportDialog(cartridgeCopy(state.currentPrism, deck), btn.dataset.site);
+    });
+  });
+  state.elements.decksList.querySelectorAll(".btn-export-base").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const group = state.currentPrism.splitGroups.find((g) => g.id === btn.dataset.groupId);
+      if (group?.baseList) openDeckExportDialog(baseListCopy(state.currentPrism, group), btn.dataset.site);
     });
   });
   state.elements.decksList.querySelectorAll(".btn-deck-history").forEach((btn) => {
