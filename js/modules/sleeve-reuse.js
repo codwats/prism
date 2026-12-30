@@ -265,9 +265,15 @@ export function planSleeveReuse(prism) {
       const plain = markedSet.has(card.name);
       // A plain mark with no batch key predates them and never said how many
       // copies it covered: every copy is in a sleeve.
-      let sleeved = plain && !keys.length ? Infinity : keys
-        .filter(([key]) => !currentKeys.has(key))
-        .reduce((n, [, copies]) => n + copies, 0);
+      // Outdated ticks for the same decks are the same sleeves at other counts:
+      // only the largest counts (#632, as in dropOverclaimed).
+      const outdated = new Map(); // key without its count -> copies
+      for (const [key, copies] of keys) {
+        if (currentKeys.has(key)) continue;
+        const decks = key.slice(0, key.lastIndexOf('|'));
+        outdated.set(decks, Math.max(copies, outdated.get(decks) || 0));
+      }
+      let sleeved = plain && !keys.length ? Infinity : [...outdated.values()].reduce((n, copies) => n + copies, 0);
       // A single-batch Done whose batch key went stale: the card gained copies.
       const gained = plain && keys.length > 0 && card.batches.length === 1 && !markedSet.has(card.batches[0].key);
       return card.batches
