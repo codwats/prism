@@ -6,7 +6,7 @@
 import { normalizeCardName, markingCards, isBasicLand } from "./parser.js";
 import { newestPrintings } from "./printings.js";
 import { fitPlan } from "./land-plan.js";
-import { fullCards, useBaseList } from "./base-list.js";
+import { MAX_CARTRIDGES, TOO_MANY_CARTRIDGES, fullCards, useBaseList } from "./base-list.js";
 
 /**
  * Default color palette - paint pen colors
@@ -1173,7 +1173,7 @@ export function splitIntoCartridges(prism, deckId, count) {
 
 /** Whether a split group takes no more variants: 2 with dots, 8 with a Base list (#644). */
 export const isGroupFull = (group) =>
-	group.childDeckIds.length >= (group.splitStyle === 'dots' ? 2 : group.baseList ? 8 : Infinity);
+	group.childDeckIds.length >= (group.splitStyle === 'dots' ? 2 : group.baseList ? MAX_CARTRIDGES : Infinity);
 
 /**
  * Add a new split to an existing split group. In a group with a Base list it
@@ -1189,7 +1189,7 @@ export function addSplitToGroup(prism, groupId) {
 	if (isGroupFull(group)) {
 		throw new Error(group.splitStyle === 'dots'
 			? 'Dot groups support a maximum of 2 variants (one dot hole per card).'
-			: 'A Base list supports a maximum of 8 cartridges.');
+			: TOO_MANY_CARTRIDGES);
 	}
 
 	// Find an existing child to copy from (use the first one)

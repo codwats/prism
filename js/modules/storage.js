@@ -4,7 +4,7 @@
  */
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
-import { cleanBaseList, likelyBase, moveToBase, ownCards, runsWholeBase } from './base-list.js';
+import { cleanBaseList, fullCards, likelyBase, moveToBase, ownCards, runsWholeBase } from './base-list.js';
 import { copiesOf, removalKey, removalOpenCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
 import { renamedAs, shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
@@ -359,7 +359,7 @@ function rewriteOf(record, deck) {
 }
 
 // Before a save: records what it did to a Base list, for the merges to come.
-// Rewrites the caller's groups, as recordLocalPrismChanges does.
+// Rewrites the caller's groups and decks, as recordLocalPrismChanges does.
 function noteBaseChanges(previousPrism, nextPrism) {
   const before = previousPrism && renamedAs(previousPrism, nextPrism);
   for (const group of nextPrism.splitGroups || []) {
@@ -381,14 +381,25 @@ function noteBaseChanges(previousPrism, nextPrism) {
     } else {
       group.stoppedBaseList = { ...was, stoppedAt: stampAfter(group.updatedAt, was.updatedAt), rewrites: { ...was.rewrites } };
     }
-    // What the player set on the deck itself. Starting or stopping changes no
-    // list, and clears the decks' links.
-    const setByPlayer = (deck, base) => deckContent(from && to ? { ...deck, cards: ownCards(deck.cards, base) } : { ...deck, sourceUrl: null }) + deck.stripePosition;
+    // Only a rewrite: the prior deck rebuilt on the new Base list, whatever sleeve
+    // a base card is in. Starting or stopping changes no list, and clears the decks' links.
+    const content = deck => deckContent(from && to ? { ...deck, cards: ownCards(deck.cards, to) } : { ...deck, sourceUrl: null }) + deck.stripePosition;
+    const onlyRewritten = (deck, prior) => (from && to
+      ? runsWholeBase(deck.cards, to) && content(deck) === content({ ...prior, cards: fullCards(to, ownCards(prior.cards, from)) })
+      : content(deck) === content(prior));
     for (const deck of nextPrism.decks) {
       const prior = deck.splitGroupId === group.id && before.decks.find(d => d.id === deck.id);
-      if (!prior || deck.updatedAt === prior.updatedAt || setByPlayer(deck, to) !== setByPlayer(prior, from)) continue;
+      if (!prior || deck.updatedAt === prior.updatedAt || !onlyRewritten(deck, prior)) continue;
       baseRecord(group).rewrites[deck.id] = { from: rewriteOf(was, prior)?.from || getEditedAt(prior, previousPrism.updatedAt), at: deck.updatedAt };
     }
+  }
+  // A player's change on a clock just behind the rewrite's would read as part of it
+  // (rewriteOf). Moved from its own date, so two devices' changes keep their order.
+  for (const deck of nextPrism.decks || []) {
+    const prior = previousPrism?.decks?.find(d => d.id === deck.id);
+    if (!prior || [prior.updatedAt, deck.renamed?.at].includes(deck.updatedAt)) continue;
+    const rewrite = rewriteOf(baseRecord(nextPrism.splitGroups?.find(g => g.id === deck.splitGroupId)), deck);
+    if (rewrite && rewrite.at !== deck.updatedAt) deck.updatedAt = stampPlayer(deck.updatedAt, deck.updatedAt);
   }
 }
 
@@ -424,7 +435,7 @@ function mergeBaseLists(decks, splitGroups, sides, cameFrom) {
     const last = held.filter(baseRecord).reduce((a, b) => (getTimestampMs(toggledAt(b)) > getTimestampMs(toggledAt(a)) ? b : a));
 
     const editedAt = version => rewriteOf(version.record, version.deck)?.from || getEntityUpdatedAt(version.deck, version.side.updatedAt);
-    // Read with its save half uploaded: the deck is still on the Base list before.
+    // Read with its save half uploaded, by a page from before #597: the deck is still on the Base list before.
     // Not one dated as the Base list is: that save wrote both.
     const notUpYet = ({ deck, record: builtBy }) => getTimestampMs(deck.updatedAt) < getTimestampMs(builtBy?.rewrites?.[deck.id]?.at)
       && getTimestampMs(deck.updatedAt) !== getTimestampMs(builtBy.updatedAt);
@@ -1278,11 +1289,6 @@ async function saveDecksFallback(supabase, prism, cloudPrism, decks, deletedDeck
   const { data: entitled } = await supabase.rpc('is_entitled');
   if (!entitled) return false;
 
-  // Before the decks: a deck older than its Base list's rewrite of it is known to
-  // be on the one before (#644). A newer deck on an older Base list would not be.
-  if (!(await write('saving split groups', supabase.from('prisms')
-    .update({ split_groups: prism.splitGroups || [] }).eq('id', prism.id)))) return false;
-
   // A new deck's row goes up at the epoch, and every row gets its real
   // updated_at once its cards are saved: a device pulling in between must not
   // record the new timestamp with the old cards (#503).
@@ -1297,6 +1303,9 @@ async function saveDecksFallback(supabase, prism, cloudPrism, decks, deletedDeck
     else saved.push(deck.row);
   }
   if (saved.length > 0 && !(await write('stamping saved decks', supabase.from('decks').upsert(saved, { onConflict: 'id' })))) return false;
+
+  if (!(await write('saving split groups', supabase.from('prisms')
+    .update({ split_groups: prism.splitGroups || [] }).eq('id', prism.id)))) return false;
 
   for (const { id } of cloudPrism?.decks || []) {
     if (deletedDecks[id] && !(await write('deleting a removed deck', supabase.from('decks')
@@ -1486,7 +1495,11 @@ async function saveDecksToSupabase(supabase, prism, cloudPrism, prismUpdatedAt) 
     Object.entries(getPrismBaseline(loadStorage(), prism.id).deletedDecks).filter(([id]) => !held.has(id))
   );
 
-  if (!rpcUnavailable) {
+  // Never the fallback for a Base list, here or in the cloud (#644): halfway
+  // through it a deck sits beside a Base list it was not built on, and another
+  // device would take the wrong cards for its own. The save waits for the function.
+  const needsRpc = [...(prism.splitGroups || []), ...(cloudPrism?.splitGroups || [])].some(baseRecord);
+  if (!rpcUnavailable || needsRpc) {
     const { error } = await supabase.rpc('save_prism_decks', {
       p_prism_id: prism.id,
       p_decks: decks.map(({ row, expected, cards }) => ({ ...row, expected_updated_at: expected, cards })),
@@ -1495,8 +1508,11 @@ async function saveDecksToSupabase(supabase, prism, cloudPrism, prismUpdatedAt) 
       p_deleted_decks: deletedDecks
     });
     if (!error) return true;
-    if (!isFunctionNotFoundError(error)) {
-      console.error('Error saving decks to Supabase:', error);
+    const missing = isFunctionNotFoundError(error);
+    if (!missing || needsRpc) {
+      console.error(missing
+        ? 'Nothing saved to Supabase: a PRISM with a Base list needs the save_prism_decks function. Run supabase-schema.sql in the Supabase SQL Editor.'
+        : 'Error saving decks to Supabase:', error);
       return false;
     }
     rpcUnavailable = true;

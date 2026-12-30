@@ -2,7 +2,7 @@
 // paths over the in-memory cloud, as sync-two-device.test.js does.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { on, reset, beforeRequest, cloudRow, missingRpcs } from './helpers/two-devices.mjs';
+import { on, reset, cloudRow, missingRpcs } from './helpers/two-devices.mjs';
 
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
@@ -439,27 +439,20 @@ test('restoring a full backup drops the copy of a stopped Base list, which nothi
 	});
 });
 
-// The fallback writes the groups, then the decks. Once taken it holds for the
-// rest of the process, so these two run last.
-const HALF = 3; // requests: the read, the groups, then the first deck
-function atHalfUpload(fn) {
-	missingRpcs.add('save_prism_decks');
-	beforeRequest.n = HALF;
-	beforeRequest.fn = async () => {
-		const row = cloudRow(prism().id);
-		assert.ok(!row.split_groups[0].baseList.cards.some((c) => c.name === 'Shock'));
-		assert.ok(row.decks.every((d) => d.deck_cards.some((c) => c.card_name === 'Shock')));
-		await fn();
-	};
+// A page from before #597 writes the groups, then each deck: the cloud halfway through such a save.
+async function groupsUpOnly() {
+	const p = prism();
+	await window.supabase.createClient().from('prisms').update({ split_groups: p.splitGroups }).eq('id', p.id);
+	const row = cloudRow(p.id);
+	assert.ok(!row.split_groups[0].baseList.cards.some((c) => c.name === 'Shock'));
+	assert.ok(row.decks.every((d) => d.deck_cards.some((c) => c.card_name === 'Shock')));
 }
 
-test('a Base list save cut off between its groups and its decks reaches B whole, beside B\'s cartridge edit', async (t) => {
-	t.mock.method(console, 'error', () => {});
+test('a Base list save cut off between its groups and its decks reaches B whole, beside B\'s cartridge edit', async () => {
 	await seed();
 	await on('B', T(9), () => editCartridge(1, [card('New 1')]));
 	await on('A', T(10), () => editBase(NEW_BASE));
-	atHalfUpload(() => { throw new Error('page closed'); });
-	await on('A', T(10), sync);
+	await on('A', T(10), groupsUpOnly);
 	await on('B', T(12), load);
 	for (const device of ['B', 'A']) {
 		await on(device, T(13), load);
@@ -473,15 +466,124 @@ test('a Base list save cut off between its groups and its decks reaches B whole,
 test('B loading between the groups and the decks of a Base list save reads every deck right, then and after', async () => {
 	await seed();
 	await on('A', T(10), () => editBase(NEW_BASE));
-	let pulled;
-	atHalfUpload(async () => {
-		await on('B', T(11), async () => { await load(); pulled = [1, 2, 3].map((n) => own(n)); });
-		await on('A', T(11), () => {});
-	});
-	await on('A', T(10), sync);
-	await on('B', T(12), load);
+	await on('A', T(10), groupsUpOnly);
+	const pulled = await on('B', T(11), async () => { await load(); return [1, 2, 3].map((n) => own(n)); });
 	assert.deepEqual(pulled, [['1 Own 1'], ['1 Own 2'], ['1 Own 3']]);
+	await on('A', T(11), sync);
+	await on('B', T(12), load);
 	const p = await on('B', T(14), prism);
 	assert.deepEqual([1, 2, 3].map((n) => own(n, p)), pulled);
 	await assertSettled();
+});
+
+eachOrder('a cartridge edit dated just after a Base list save is the player\'s, not part of it', async (first) => {
+	await seed();
+	const p = await bothSync([
+		[10, 'A', () => editBase([...BASE, card('First')])],
+		[10 + 100 / 60000, 'A', () => editCartridge(1, [card('New 1')])],
+		[11, 'B', () => editBase(NEW_BASE)],
+	], first);
+	assert.deepEqual(list(group(p).baseList.cards), list(NEW_BASE));
+	assert.deepEqual([1, 2, 3].map((n) => own(n, p)), [['1 New 1'], ['1 Own 2'], ['1 Own 3']]);
+});
+
+eachOrder('two devices\' edits of a cartridge, both just after the same Base list save, end on the later', async (first) => {
+	await seed();
+	await on('A', T(9), () => editBase([...BASE, card('First')]));
+	await on('A', T(9), sync);
+	await on('B', T(9), load);
+	const p = await bothSync([
+		[9 + 60 / 60000, 'A', () => editCartridge(1, [card('Older')])],
+		[9 + 90 / 60000, 'B', () => editCartridge(1, [card('Later')])],
+	], first);
+	assert.deepEqual(own(1, p), ['1 Later']);
+});
+
+eachOrder('a rename after a Base list save is no edit of the cartridge: B\'s earlier edit stays', async (first) => {
+	await seed();
+	await on('A', T(5), () => editBase([...BASE, card('Fire')]));
+	await on('A', T(6), sync);
+	await on('B', T(7), load);
+	const p = await bothSync([
+		[10, 'B', () => editCartridge(1, [card('New 1')])],
+		[11, 'A', () => editBase([...NEW_BASE, card('Fire')])],
+		[12, 'A', () => { const q = prism(); renameCards(q, new Map([['fire', 'Fire // Ice']])); S.savePrism(q); }],
+	], first);
+	assert.deepEqual(list(group(p).baseList.cards), list([...NEW_BASE, card('Fire // Ice')]));
+	assert.deepEqual([1, 2, 3].map((n) => own(n, p)), [['1 New 1'], ['1 Own 2'], ['1 Own 3']]);
+});
+
+eachOrder('a base card made the commander, which cartridge 1 had as its own, is no edit of that cartridge', async (first) => {
+	await seed();
+	const plain = [card('Ruka'), ...BASE.slice(1)];
+	await on('A', T(5), () => { editBase(plain); editCartridge(1, [ruka, card('Own 1')]); });
+	await on('A', T(6), sync);
+	await on('B', T(7), load);
+	const p = await bothSync([
+		[10, 'B', () => editCartridge(1, [ruka, card('New 1')])],
+		[11, 'A', () => editBase(BASE)],
+	], first);
+	assert.deepEqual([1, 2, 3].map((n) => own(n, p)), [['1 New 1'], ['1 Own 2'], ['1 Own 3']]);
+	assert.deepEqual(list(deckOf(1, p).cards), list([...BASE, card('New 1')]));
+});
+
+eachOrder('a Swap that changes the Base list and a cartridge\'s own cards is an edit of that cartridge', async (first) => {
+	await seed();
+	const opts = [...withoutCard(BASE, 'Opt'), card('Opt', 4)];
+	await on('A', T(5), () => editBase(opts));
+	await on('A', T(6), () => editCartridge(1, [card('Opt')]));
+	await on('A', T(7), sync);
+	await on('B', T(8), load);
+	const p = await bothSync([
+		[10, 'B', () => editCartridge(1, [card('Older')])],
+		[11, 'A', () => { const q = prism(); S.savePrism(applySwap(q, { outgoing: 'Opt', incoming: 'Ponder', copies: 3, deckIds: [deckOf(1, q).id] }).prism); }],
+	], first);
+	assert.deepEqual([1, 2, 3].map((n) => own(n, p)), [['1 Ponder'], ['1 Own 2'], ['1 Own 3']]);
+});
+
+// The cloud's PRISM, bar deck history, which is only a log and goes up apart from the save.
+const listsUp = (id) => {
+	const row = structuredClone(cloudRow(id));
+	for (const d of row.decks) delete d.deck_history;
+	return row;
+};
+
+for (const [name, change] of [['in use', () => editBase(NEW_BASE)], ['stopped', stop]]) {
+	test(`without save_prism_decks, a PRISM with a Base list ${name} sends nothing and stays pending until it is back`, async (t) => {
+		const errors = t.mock.method(console, 'error', () => {}).mock;
+		await seed();
+		const id = await on('A', T(9), () => prism().id);
+		const before = listsUp(id);
+		const baseline = () => structuredClone(S.loadStorage().syncState.prismBaselines[id]);
+		const synced = await on('A', T(9), baseline);
+		const statuses = [];
+		const off = S.onSyncStatusChange((status) => statuses.push(status));
+		missingRpcs.add('save_prism_decks');
+		await on('A', T(10), change);
+		await on('A', T(11), sync);
+		off();
+		assert.deepEqual(statuses, ['syncing', 'failed']);
+		assert.equal(errors.callCount(), 1);
+		assert.match(errors.calls[0].arguments[0], /Base list/);
+		await on('A', T(12), load);
+		assert.deepEqual(listsUp(id), before);
+		assert.deepEqual(await on('A', T(13), baseline), synced);
+
+		missingRpcs.delete('save_prism_decks');
+		await on('A', T(14), sync);
+		await on('B', T(15), load);
+		await assertSettled();
+		assert.deepEqual(list(deckOf(2, await on('B', T(95), prism)).cards), list([...(name === 'stopped' ? BASE : NEW_BASE), card('Own 2')]));
+	});
+}
+
+test('without save_prism_decks, an Unsplit of a group the cloud still has a Base list for sends nothing', async (t) => {
+	t.mock.method(console, 'error', () => {});
+	await seed();
+	const id = await on('A', T(9), () => prism().id);
+	const before = listsUp(id);
+	missingRpcs.add('save_prism_decks');
+	await on('A', T(10), () => { const p = prism(); S.savePrism(unsplitWithRemovals(p, group(p).id)); });
+	await on('A', T(11), sync);
+	assert.deepEqual(listsUp(id), before);
 });

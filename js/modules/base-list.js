@@ -7,6 +7,10 @@
  */
 import { cardRowKey, cleanCards, isBasicLand } from './parser.js';
 
+/** The most Cartridges a Base list takes, and what an attempt at one more is told. */
+export const MAX_CARTRIDGES = 8;
+export const TOO_MANY_CARTRIDGES = `A Base list supports a maximum of ${MAX_CARTRIDGES} cartridges.`;
+
 /** The group whose Base list `deck` is a Cartridge of, or undefined. */
 export const baseListGroupOf = (prism, deck) =>
   (prism.splitGroups || []).find((g) => g.baseList && g.id === deck.splitGroupId);
@@ -60,7 +64,7 @@ export function ownCards(deckCards, baseCards) {
  */
 export function fullCards(baseCards, own, keepFrom = []) {
   const rows = byRow(baseCards);
-  for (const card of own) {
+  for (const card of cleanCards(own)) {
     const key = cardRowKey(card);
     const row = rows.get(key);
     const isCommander = !!(row?.isCommander || card.isCommander);
@@ -148,11 +152,13 @@ function withBaseList(prism, groupId, baseList, now) {
 
 /**
  * Gives a stripes group a Base list of the cards all its variants share. Decks'
- * cards, slots and ticks stay. Throws when they share none.
+ * cards, slots and ticks stay. Throws when they share none or are too many.
  * @param {string} [sourceUrl] - the Base list's own link
  */
 export function useBaseList(prism, groupId, sourceUrl) {
-  const cards = sharedCards(prism.decks.filter((d) => d.splitGroupId === groupId));
+  const decks = prism.decks.filter((d) => d.splitGroupId === groupId);
+  if (decks.length > MAX_CARTRIDGES) throw new Error(TOO_MANY_CARTRIDGES);
+  const cards = sharedCards(decks);
   if (!cards.length) throw new Error('These variants share no cards, so there is nothing to put in a Base list.');
   const now = new Date().toISOString();
   return withBaseList(prism, groupId, makeBaseList(cards, sourceUrl, now), now);

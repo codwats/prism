@@ -722,6 +722,15 @@ function swappedCards(prism, { outgoing, incoming, deckIds, copies }) {
   return { decks, bases };
 }
 
+/** Whether every deck of a Swap can still give up its copies. */
+export function canSwap(prism, swap) {
+  try {
+    return !!swappedCards(prism, swap);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The Base lists a Swap changes (#644), each with its group's name and deck
  * count, and the names of the decks it leaves with more than one copy of the

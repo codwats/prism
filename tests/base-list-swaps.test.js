@@ -6,7 +6,7 @@ import './helpers/two-devices.mjs';
 
 const P = await import('../js/modules/processor.js');
 const { fullCards, ownCards } = await import('../js/modules/base-list.js');
-const { applySwap, canSleeveSwap } = await import('../js/modules/swap.js');
+const { applySwap, canSleeveSwap, canSwap } = await import('../js/modules/swap.js');
 const { applyDeck, queueByDeck, queueSwap } = await import('../js/modules/swap-queue.js');
 const { isCardDone } = await import('../js/core/utils.js');
 
@@ -86,6 +86,17 @@ test("a card in both lists: the cartridge's own copies leave first, then the Bas
 	assert.deepEqual(list(base(three.prism)), ['1 Ruka', '1 Shock', '2 Bolt', '2 Opt']);
 	assert.deepEqual(own(three.prism), [['1 Bolt', '1 Shock SB'], []]);
 	assert.deepEqual(three.summary.baseLists, [{ name: 'Ruka', decks: 2, doubled: [], short: [], over: [] }]);
+});
+
+test('a deck another tab took the card out of, or deleted, can no longer Swap it; the others still can', () => {
+	const prism = cartridges([[card('Bear')], [card('Cat')]], [card('Shock')]);
+	const [a, , outside] = prism.decks;
+	const can = (...decks) => canSwap(prism, { outgoing: 'Shock', incoming: 'Bolt', deckIds: decks.map((d) => d.id), copies: 1 });
+	assert.deepEqual([can(a), can(outside), can(a, outside)], [true, true, true]);
+	outside.cards = [card('Bolt')];
+	assert.deepEqual([can(a), can(outside), can(a, outside)], [true, false, false]);
+	prism.decks.pop();
+	assert.deepEqual([can(a), can(outside)], [true, false]);
 });
 
 test("a Swap of a cartridge's own card changes only that deck", () => {

@@ -10,7 +10,7 @@ import { fetchCard, getCardAttributes } from './modules/scryfall.js';
 import { withFullNames } from './modules/card-names.js';
 import { loadJobIndex } from './modules/oracle-tags.js';
 import { rankComparables, mainType } from './modules/comparables.js';
-import { applySwap, changedBaseLists } from './modules/swap.js';
+import { applySwap, canSwap, changedBaseLists } from './modules/swap.js';
 import { planChangeNote } from './modules/land-plan.js';
 import { queueSwap, queueByDeck, applyDeck, removeSwap } from './modules/swap-queue.js';
 import { changedCopies } from './modules/deck-export.js';
@@ -326,7 +326,12 @@ function scopeLabel(prism, outgoing, { deckIds, copies }) {
 
 function openSwapDialog(outgoing, firstScope) {
   const prism = prismWithFullNames();
-  const scopes = scopesFor(outgoing);
+  // Another tab can have changed a deck since the search.
+  const scopes = scopesFor(outgoing).filter((s) => canSwap(prism, { outgoing, incoming: current.incoming.name, ...s }));
+  if (!scopes.some((s) => s.value === firstScope)) {
+    showError(`${outgoing} can't be swapped there any more: your decks changed since this search. Search again.`);
+    return;
+  }
   const decks = new Map(prism.decks.map((d) => [d.id, d]));
   dialogState = { outgoing, incoming: current.incoming.name, scopes, decks };
 

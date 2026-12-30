@@ -30,7 +30,7 @@ const { isCardDone } = await import('../js/core/utils.js');
 const S = await import('../js/modules/storage.js');
 const { state } = await import('../js/core/state.js');
 const D = await import('../js/features/deck-list.js');
-const { handleDeckUrlImport } = await import('../js/features/deck-import.js');
+const { handleDeckUrlImport, handleFileUpload } = await import('../js/features/deck-import.js');
 const { prismHistory } = await import('../js/modules/deck-history.js');
 state.elements = new Proxy({}, { get: (t, k) => (t[k] ??= fakeElement()) });
 
@@ -242,6 +242,22 @@ test('Add another variant stops at 8 cartridges; a group with no Base list goes 
 	assert.equal(state.currentPrism.decks.length, 9);
 });
 
+test('Use a Base list is refused for 9 variants, and changes nothing', async () => {
+	await start(null, null);
+	D.handleStopBaseList(group().id);
+	for (let i = 2; i < 9; i++) D.handleAddSplit(group().id);
+	deck(0).sourceUrl = 'https://moxfield.com/decks/full';
+	S.savePrism(state.currentPrism);
+	const was = localStorage.getItem('prism_data');
+	D.handleUseBaseList(group().id);
+	assert.match(toasts.at(-1), /maximum of 8 cartridges/);
+	assert.equal(localStorage.getItem('prism_data'), was);
+	assert.equal(deck(0).sourceUrl, 'https://moxfield.com/decks/full');
+	state.currentPrism = P.removeSplitChild(state.currentPrism, deck(8).id);
+	D.handleUseBaseList(group().id);
+	assert.ok(group().baseList);
+});
+
 test('Add another variant says how many cards it un-ticked, for cartridges and ordinary variants', async () => {
 	await start('1 Shock', null);
 	D.handleAddSplit(group().id);
@@ -313,6 +329,24 @@ test('a Base list imported from a link with no commander has none, and keeps its
 	} finally {
 		globalThis.fetch = fetch;
 	}
+});
+
+test('a file with no commander uploaded into the Base list form leaves none; into a whole deck it keeps the typed one', async () => {
+	globalThis.FileReader = class { readAsText(file) { this.onload({ target: { result: file.text } }); } };
+	const upload = (text) => handleFileUpload({ target: { files: [{ name: 'list.txt', text }], value: '' } });
+	await start();
+	D.handleEditBaseClick(group().id);
+	assert.equal(state.elements.deckCommander.value, 'Ruka');
+	upload('12 Forest\n1 Opt');
+	assert.equal(state.elements.deckCommander.value, '');
+	await D.handleBaseEditConfirm();
+	assert.deepEqual(list(group().baseList.cards), ['1 Opt', '12 Forest']);
+
+	D.handleStopBaseList(group().id);
+	D.handleEditClick(deck(0).id);
+	state.elements.deckCommander.value = 'Tuktuk';
+	upload('12 Forest\n1 Opt');
+	assert.equal(state.elements.deckCommander.value, 'Tuktuk');
 });
 
 test('with no commander in the full deck, a Sideboard stays', async () => {

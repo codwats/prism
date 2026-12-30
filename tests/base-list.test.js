@@ -70,6 +70,12 @@ test('a card on two rows, as one name and half a name saved together leave it, c
 	assert.deepEqual(prism.decks.map((d) => ownCards(d.cards, prism.splitGroups[0].baseList.cards)), [[], []]);
 });
 
+test('a commander on two rows of one cartridge, two names that became one, counts both before it meets the Base list', () => {
+	const own = [commander('Ruka'), commander('Ruka')];
+	assert.deepEqual(fullCards([card('Opt')], own).map((c) => [c.name, c.quantity]), [['Opt', 1], ['Ruka', 2]]);
+	assert.deepEqual(fullCards([commander('Ruka')], own).map((c) => [c.name, c.quantity]), [['Ruka', 2]]);
+});
+
 test('own cards keep the printing and Separate sleeve of the deck, and adding up keeps them', () => {
 	const printing = { key: 'c21/263' };
 	const deck = [card('Forest', 14, { sleeve: 's1', printing }), card('Shock')];
