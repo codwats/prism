@@ -7,14 +7,17 @@
  */
 import { cardRowKey, cleanCards, isBasicLand } from './parser.js';
 
+/** The group whose Base list `deck` is a Cartridge of, or undefined. */
+export const baseListGroupOf = (prism, deck) =>
+  (prism.splitGroups || []).find((g) => g.baseList && g.id === deck.splitGroupId);
+
 /** The Base list `deck` is a Cartridge of, or undefined. */
-export const baseListOf = (prism, deck) =>
-  (prism.splitGroups || []).find((g) => g.id === deck.splitGroupId)?.baseList;
+export const baseListOf = (prism, deck) => baseListGroupOf(prism, deck)?.baseList;
 
 /** A group's `baseList`, from card rows and the link they came from. */
 export function makeBaseList(cards, sourceUrl, updatedAt = new Date().toISOString()) {
   return {
-    cards: cards.map(({ name, quantity, isCommander, isBasicLand, isSideboard }) => ({
+    cards: cleanCards(cards).map(({ name, quantity, isCommander, isBasicLand, isSideboard }) => ({
       name, quantity, isCommander: !!isCommander, isBasicLand: !!isBasicLand, ...(isSideboard ? { isSideboard: true } : {}),
     })),
     ...(sourceUrl ? { sourceUrl } : {}),
@@ -24,13 +27,14 @@ export function makeBaseList(cards, sourceUrl, updatedAt = new Date().toISOStrin
 
 /** A `baseList` from an untrusted file, or undefined when it holds no card. */
 export function cleanBaseList(value) {
-  const cards = cleanCards(value?.cards);
-  if (!cards.length) return undefined;
-  const { sourceUrl, updatedAt } = value;
-  return makeBaseList(cards, typeof sourceUrl === 'string' ? sourceUrl : null, typeof updatedAt === 'string' && Date.parse(updatedAt) ? updatedAt : undefined);
+  const { cards, sourceUrl, updatedAt } = value || {};
+  const baseList = makeBaseList(cards, typeof sourceUrl === 'string' ? sourceUrl : null, typeof updatedAt === 'string' && Date.parse(updatedAt) ? updatedAt : undefined);
+  return baseList.cards.length ? baseList : undefined;
 }
 
-const byRow = (cards) => new Map(cards.map((c) => [cardRowKey(c), c]));
+// One row per card, copied. A saved list can hold a card on two rows, when its
+// two names ("Fire", "Fire // Ice") became one: their copies add up.
+const byRow = (cards) => new Map(cleanCards(cards).map((c) => [cardRowKey(c), c]));
 
 /**
  * The cards a Cartridge adds: its full deck less the Base list. Rows keep the
@@ -39,9 +43,9 @@ const byRow = (cards) => new Map(cards.map((c) => [cardRowKey(c), c]));
  */
 export function ownCards(deckCards, baseCards) {
   const base = byRow(baseCards);
-  return deckCards.flatMap((card) => {
+  return cleanCards(deckCards).flatMap((card) => {
     const shared = base.get(cardRowKey(card));
-    const copies = card.quantity || 1;
+    const copies = card.quantity;
     const left = copies - (shared?.quantity || 0);
     const quantity = card.isCommander && !(shared?.isCommander && left <= 0) ? copies : left;
     return quantity > 0 ? [{ ...card, quantity }] : [];
@@ -55,7 +59,7 @@ export function ownCards(deckCards, baseCards) {
  * not: keepPrintings and keepSeparateSleeves do it there.
  */
 export function fullCards(baseCards, own, keepFrom = []) {
-  const rows = byRow(baseCards.map((c) => ({ ...c })));
+  const rows = byRow(baseCards);
   for (const card of own) {
     const key = cardRowKey(card);
     const row = rows.get(key);
@@ -77,8 +81,8 @@ export function fullCards(baseCards, own, keepFrom = []) {
 // The rows of `cards` left once the copies in `taken` are gone.
 function without(cards, taken) {
   const gone = byRow(taken);
-  return cards.flatMap((card) => {
-    const quantity = (card.quantity || 1) - (gone.get(cardRowKey(card))?.quantity || 0);
+  return cleanCards(cards).flatMap((card) => {
+    const quantity = card.quantity - (gone.get(cardRowKey(card))?.quantity || 0);
     return quantity > 0 ? [{ ...card, quantity }] : [];
   });
 }

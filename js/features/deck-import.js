@@ -16,7 +16,7 @@ import {
   initColorSwatches,
   syncCommanderFieldsFromText,
   commanderRefs,
-  setDeckFormat,
+  showDeckFields,
   formPart,
   formKeepsSideboard,
 } from './deck-form.js';
@@ -320,7 +320,7 @@ export async function handleDeckUrlImport(urlOrId = state.elements.deckUrl?.valu
     // Commander fields auto-fill from the text's Commander section (#147)
     syncCommanderFieldsFromText(commanderRefs());
     // A deck with no commander is Constructed (#29); its importer kept the Sideboard
-    if (!part) setDeckFormat(isConstructedDeck(deckData) ? 'constructed' : 'commander');
+    if (!part) showDeckFields(isConstructedDeck(deckData) ? 'constructed' : 'commander');
 
     if (!editing) logToSupabase('info', 'url_import', { service: serviceName, name: deckData.name, cardCount: deckData.cards.length });
     showImportSuccess(editing

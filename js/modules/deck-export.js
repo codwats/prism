@@ -6,7 +6,7 @@
  */
 
 import { normalizeCardName } from './parser.js';
-import { baseListOf, fullCards, ownCards } from './base-list.js';
+import { baseListGroupOf, baseListOf, fullCards, ownCards } from './base-list.js';
 import { isConstructedDeck } from './processor.js';
 import { deckSourceSite, resolveDeckSource } from './deck-source.js';
 
@@ -76,7 +76,7 @@ export function baseListCopy(prism, group) {
 export function changedCopies(before, after, deckId) {
   const copies = (prism) => {
     const deck = prism.decks.find(d => d.id === deckId);
-    const group = (prism.splitGroups || []).find(g => g.baseList && g.id === deck.splitGroupId);
+    const group = baseListGroupOf(prism, deck);
     return { own: cartridgeCopy(prism, deck), base: group && baseListCopy(prism, group) };
   };
   const was = copies(before);

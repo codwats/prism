@@ -56,6 +56,20 @@ test('a commander in both lists counts once, whichever list flags it', () => {
 	assert.deepEqual(ownCards(fullCards(base, [commander('Ruka')]), base), []);
 });
 
+test('a card on two rows, as one name and half a name saved together leave it, counts all its copies', () => {
+	const twice = [card('Opt'), card('Opt', 2)];
+	assert.deepEqual(list(ownCards([commander('Ruka'), ...twice], [commander('Ruka')])), ['3 Opt']);
+	assert.deepEqual(list(ownCards([card('Opt', 5)], twice)), ['2 Opt']);
+	assert.deepEqual(list(ownCards(twice, [card('Opt', 2)])), ['1 Opt']);
+	assert.deepEqual(list(fullCards(twice, [card('Opt')])), ['4 Opt']);
+
+	let prism = P.createPrism('T');
+	prism.decks = [P.createDeck({ id: 'A', name: 'Ruka', bracket: 3, color: '#FF0000', stripePosition: 1, cards: [commander('Ruka'), ...twice] })];
+	prism = P.splitIntoCartridges(prism, 'A', 2);
+	assert.deepEqual(list(prism.splitGroups[0].baseList.cards), ['1 Ruka*', '3 Opt']);
+	assert.deepEqual(prism.decks.map((d) => ownCards(d.cards, prism.splitGroups[0].baseList.cards)), [[], []]);
+});
+
 test('own cards keep the printing and Separate sleeve of the deck, and adding up keeps them', () => {
 	const printing = { key: 'c21/263' };
 	const deck = [card('Forest', 14, { sleeve: 's1', printing }), card('Shock')];

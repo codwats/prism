@@ -429,7 +429,7 @@ export function syncCommanderFieldsFromText(refs) {
     .cards.filter((c) => c.isCommander)
     .map((c) => c.name);
   // A list with a commander is a Commander deck (#29)
-  if (names.length > 0 && isConstructedForm()) setDeckFormat("commander");
+  if (names.length > 0 && isConstructedForm()) showDeckFields("commander");
 
   const many = names.length > 2;
   if (names.length > 0) refs.field1.value = names[0];
@@ -491,8 +491,12 @@ function setRequired(field, required) {
   field.updateComplete?.then(() => field.updateValidity());
 }
 
-/** Pick a format; Constructed empties the commander fields and drops the text's Commander section. */
-export function setDeckFormat(format) {
+/**
+ * Set the format and show the fields it and formPart() take: a whole deck, a
+ * Cartridge or a Base list. Constructed also empties the commander fields and
+ * drops the text's Commander section.
+ */
+export function showDeckFields(format) {
   const els = state.elements;
   if (els.deckFormat) els.deckFormat.value = format;
   const constructed = format === "constructed";
@@ -542,10 +546,10 @@ export function handleFormatPick() {
   const cards = parseDecklist(refs.textarea?.value || "").cards;
   if (isConstructedForm()) {
     droppedCommanders = cards.filter((c) => c.isCommander).map((c) => c.name);
-    setDeckFormat("constructed");
+    showDeckFields("constructed");
     return;
   }
-  setDeckFormat("commander");
+  showDeckFields("commander");
   const inList = new Set(cards.map((c) => normalizeCardName(c.name)));
   const back = droppedCommanders.filter((name) => inList.has(normalizeCardName(name)));
   if (back.length === 0) return;
@@ -765,7 +769,7 @@ export function resetDeckForm() {
   }
   if (state.elements.deckBracket) state.elements.deckBracket.value = "2";
   if (state.elements.deckList) state.elements.deckList.value = "";
-  setDeckFormat("commander");
+  showDeckFields("commander");
   resetFileInput(state.elements.deckFileInput);
 
   const nextColor = getNextColor(state.currentPrism);

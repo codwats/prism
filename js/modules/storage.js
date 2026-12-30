@@ -4,9 +4,8 @@
  */
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
-import { normalizeCardName } from './parser.js';
 import { cleanBaseList, likelyBase, moveToBase, ownCards, runsWholeBase } from './base-list.js';
-import { removalKey, removalOpenCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
+import { copiesOf, removalKey, removalOpenCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
 import { renamedAs, shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
@@ -384,10 +383,10 @@ function noteBaseChanges(previousPrism, nextPrism) {
     }
     // What the player set on the deck itself. Starting or stopping changes no
     // list, and clears the decks' links.
-    const itself = (deck, base) => deckContent(from && to ? { ...deck, cards: ownCards(deck.cards, base) } : { ...deck, sourceUrl: null }) + deck.stripePosition;
+    const setByPlayer = (deck, base) => deckContent(from && to ? { ...deck, cards: ownCards(deck.cards, base) } : { ...deck, sourceUrl: null }) + deck.stripePosition;
     for (const deck of nextPrism.decks) {
       const prior = deck.splitGroupId === group.id && before.decks.find(d => d.id === deck.id);
-      if (!prior || deck.updatedAt === prior.updatedAt || itself(deck, to) !== itself(prior, from)) continue;
+      if (!prior || deck.updatedAt === prior.updatedAt || setByPlayer(deck, to) !== setByPlayer(prior, from)) continue;
       baseRecord(group).rewrites[deck.id] = { from: rewriteOf(was, prior)?.from || getEditedAt(prior, previousPrism.updatedAt), at: deck.updatedAt };
     }
   }
@@ -427,26 +426,26 @@ function mergeBaseLists(decks, splitGroups, sides, cameFrom) {
     const editedAt = version => rewriteOf(version.record, version.deck)?.from || getEntityUpdatedAt(version.deck, version.side.updatedAt);
     // Read with its save half uploaded: the deck is still on the Base list before.
     // Not one dated as the Base list is: that save wrote both.
-    const notUpYet = ({ deck, record: own }) => getTimestampMs(deck.updatedAt) < getTimestampMs(own?.rewrites?.[deck.id]?.at)
-      && getTimestampMs(deck.updatedAt) !== getTimestampMs(own.updatedAt);
-    const olderThan = own => records.find(r => r && madeAt(r) === madeAt(own) && getTimestampMs(r.updatedAt) < getTimestampMs(own.updatedAt));
+    const notUpYet = ({ deck, record: builtBy }) => getTimestampMs(deck.updatedAt) < getTimestampMs(builtBy?.rewrites?.[deck.id]?.at)
+      && getTimestampMs(deck.updatedAt) !== getTimestampMs(builtBy.updatedAt);
+    const olderThan = builtBy => records.find(r => r && madeAt(r) === madeAt(builtBy) && getTimestampMs(r.updatedAt) < getTimestampMs(builtBy.updatedAt));
     const builtOn = version => {
-      const { record: own } = version;
+      const { record: builtBy } = version;
       // From before this Base list was made, which changed no deck, or out of the group since (an Unsplit).
-      if (!own || madeAt(own) < madeAt(record)) return likelyBase(version.deck.cards, firstBase(record).cards, record.cards);
-      return (notUpYet(version) ? olderThan(own) || firstBase(own) : own).cards;
+      if (!builtBy || madeAt(builtBy) < madeAt(record)) return likelyBase(version.deck.cards, firstBase(record).cards, record.cards);
+      return (notUpYet(version) ? olderThan(builtBy) || firstBase(builtBy) : builtBy).cards;
     };
     const upToDate = version => same(builtOn(version), record.cards);
 
     const chosen = new Map();
     for (const deck of decks.filter(d => d.splitGroupId === id)) {
       const versions = sides.map((side, i) => {
-        const own = side.decks?.find(d => d.id === deck.id);
-        const inGroup = own?.splitGroupId === id;
+        const sideDeck = side.decks?.find(d => d.id === deck.id);
+        const inGroup = sideDeck?.splitGroupId === id;
         // Overlapping uploads can pair a deck with the other side's Base list: then the one that dated it.
-        const wrote = record => own && getTimestampMs(record?.rewrites?.[own.id]?.at) === getTimestampMs(own.updatedAt);
-        const builtBy = !inGroup ? undefined : rewriteOf(records[i], own) ? records[i] : records.find(wrote) || records[i];
-        return own && { side, deck: own, record: builtBy, inUse: inGroup && !!held[i]?.baseList };
+        const wrote = record => sideDeck && getTimestampMs(record?.rewrites?.[sideDeck.id]?.at) === getTimestampMs(sideDeck.updatedAt);
+        const builtBy = !inGroup ? undefined : rewriteOf(records[i], sideDeck) ? records[i] : records.find(wrote) || records[i];
+        return sideDeck && { side, deck: sideDeck, record: builtBy, inUse: inGroup && !!held[i]?.baseList };
       }).filter(Boolean);
       const winner = versions.find(({ side }) => side === cameFrom.get(deck.id)) || versions.at(-1);
       // The other side can hold the same change, already on the merged Base list.
@@ -510,8 +509,7 @@ function countBothCuts(prism, sides) {
     if (!decks.length) return row;
     const rows = sides.map(side => (side.removedCards || []).find(r => isRemovedCardRow(r) && removalKey(r) === removalKey(row)));
     if (!rows.every(r => r && removalOpenCopies(r) > 0) || rows[0].removedAt === rows[1].removedAt) return row;
-    const name = normalizeCardName(row.cardName);
-    const copies = Math.max(...decks.map(deck => deck.cards.reduce((n, card) => n + (normalizeCardName(card.name) === name ? card.quantity || 1 : 0), 0)));
+    const copies = Math.max(...decks.map(deck => copiesOf(deck.cards, row.cardName)));
     return copies < (row.newQuantity || 0) ? { ...row, newQuantity: copies, removedAt: stampAfter(null, row.removedAt) } : row;
   });
   return { ...prism, removedCards };

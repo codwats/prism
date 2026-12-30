@@ -161,6 +161,20 @@ test('a card in both lists adds up, and the message names it unless it is basic 
 	assert.doesNotMatch(toasts.at(-1), /add up/);
 });
 
+test('a Base list that names a card in full and by one half keeps both copies, and an unchanged save keeps them too', async () => {
+	await start();
+	const canonical = JSON.parse(localStorage.getItem('scryfall_canonical_cache'));
+	localStorage.setItem('scryfall_canonical_cache', JSON.stringify({ ...canonical, fire: 'Fire // Ice', 'fire // ice': 'Fire // Ice' }));
+	await editBase(`${BASE}\n1 Fire\n2 Fire // Ice`);
+	assert.deepEqual(list(group().baseList.cards), ['1 Opt', '1 Ruka*', '12 Forest', '3 Fire // Ice']);
+	assert.ok(lists().every((l) => l.includes('3 Fire // Ice')));
+	const saved = lists();
+	D.handleEditBaseClick(group().id);
+	await D.handleBaseEditConfirm();
+	assert.deepEqual(lists(), saved);
+	assert.deepEqual(toClear(), []);
+});
+
 test('a cartridge needs no commander, can add one, and can be empty', async () => {
 	await start(null, null);
 	await editCartridge(0, '1 Shock');

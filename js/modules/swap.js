@@ -671,7 +671,8 @@ export function unmarkCardsWithNewStripes(prism, before, stillPainted = []) {
   return unmarkedKeys;
 }
 
-const copiesOf = (cards, name) => cards.reduce((n, c) => n + (sameName(c.name, name) ? c.quantity || 1 : 0), 0);
+/** Copies of a card in a list, its main and Sideboard rows together. */
+export const copiesOf = (cards, name) => cards.reduce((n, c) => n + (sameName(c.name, name) ? c.quantity || 1 : 0), 0);
 
 // A card list with `copies` of `outgoing` gone and `incoming` where they were.
 // A card's main and Sideboard rows (#29) are one card with one mark: copies

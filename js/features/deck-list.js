@@ -68,7 +68,7 @@ import {
   updateColorSwatchSelection,
   checkColorWarning,
   showParseErrors,
-  setDeckFormat,
+  showDeckFields,
   isConstructedForm,
   formKeepsSideboard,
   rememberOpenedValues,
@@ -304,7 +304,7 @@ function openListForm(cards, format, ts) {
     // Printings stay out: one in the box is one the source gave (#624).
     state.elements.deckList.value = cardsToDecklistText(cards.map((c) => ({ ...c, printing: undefined })));
   }
-  setDeckFormat(format);
+  showDeckFields(format);
   syncCommanderFieldsFromText(commanderRefs());
 
   if (state.elements.deckListUpdated) {
@@ -364,8 +364,8 @@ export async function handleEditConfirm() {
   const slotMove = pendingSlotMove();
   const editKind = state.editImported ? 'import' : 'edit';
 
-  const fullNames = await fullNamesOf(parseResult.cards);
-  if (decklistText.trim() && !isListValid(parseResult)) return;
+  const fullNames = await canonicalizeForSave(parseResult.cards);
+  if (decklistText.trim() && !validateAndShowErrors(parseResult)) return;
 
   const baseList = baseListOf(state.currentPrism, deck);
   if (!!baseList !== isCartridge) { // changed during the wait: the form held the other kind of list
@@ -429,8 +429,8 @@ export async function handleBaseEditConfirm() {
   const { editSourceUrl } = state;
   const kind = state.editImported ? 'import' : 'edit';
 
-  const fullNames = await fullNamesOf(cards);
-  if (!isListValid(parseResult)) return;
+  const fullNames = await canonicalizeForSave(cards);
+  if (!validateAndShowErrors(parseResult)) return;
 
   const prism = state.currentPrism;
   const group = prism.splitGroups.find((g) => g.id === groupId);
@@ -483,8 +483,9 @@ function parseFormList(text) {
   return parseDecklist(text, { keepSideboard: formKeepsSideboard(parseDecklist(text).cards) });
 }
 
-// Gives `cards` their Scryfall names, and returns the renames for the PRISM's own (#598).
-async function fullNamesOf(cards) {
+// Rewrites `cards` to their Scryfall names, with the save button's spinner on, and
+// returns the renames for the cards the PRISM already holds (#598).
+async function canonicalizeForSave(cards) {
   // Spinner for the Scryfall round-trip — the only network-bound wait here.
   const saveBtn = state.elements.btnSubmitDeck;
   saveBtn?.setAttribute("loading", "");
@@ -499,7 +500,8 @@ async function fullNamesOf(cards) {
   }
 }
 
-function isListValid(parseResult) {
+// Shows the lines that couldn't be read and what is wrong; false when the list can't be saved.
+function validateAndShowErrors(parseResult) {
   const validation = validateDecklist(parseResult);
   if (parseResult.errors.length > 0) showParseErrors(parseResult.errors);
   if (!validation.isValid) showError(validation.messages.join(" "));
