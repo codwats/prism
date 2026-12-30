@@ -82,7 +82,7 @@ function installDom({ storedSession }) {
 
 const sdkTags = (head) => head.children.filter((c) => c.src.includes('supabase')).length;
 
-test('anonymous visitor: page load and opening the account menu never load the SDK; Log in does', async () => {
+test('anonymous visitor: page load and opening the account menu never load the SDK; Log in does', async (t) => {
   const head = installDom({ storedSession: false });
   const { initLayout } = await import('../js/layout.js');
   initLayout({ activePage: 'home' });
@@ -106,6 +106,7 @@ test('anonymous visitor: page load and opening the account menu never load the S
   assert.equal(document.getElementById('auth-loading').style.display, 'none', 'skeleton hidden by updateAuthUI');
   assert.ok(!shown('logged-in'), 'logged-in items stay hidden');
 
+  t.mock.timers.enable({ apis: ['setTimeout'] }); // the SDK never arrives here, and its retries would hold the process for 10 s
   document.getElementById('btn-login').dispatch('click');
   assert.equal(sdkTags(head), 1, 'Log in loads the SDK on demand');
 });
