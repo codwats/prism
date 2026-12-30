@@ -10,7 +10,7 @@ globalThis.localStorage = {
 };
 
 const { createPrism, createDeck, createSplitGroup, processCards, removeSplitChild, DEFAULT_COLORS } = await import('../js/modules/processor.js');
-const { trackRemovedCard, getRemovalStripePosition, removalOpenCopies, applySwap, clearReturnedRemovals } = await import('../js/modules/swap.js');
+const { trackRemovedCard, getRemovalStripePosition, removalOpenCopies, applySwap, clearRemoval, clearReturnedRemovals, listedRemovals } = await import('../js/modules/swap.js');
 const { planSleeveReuse, completeReuse } = await import('../js/modules/sleeve-reuse.js');
 const { mergeRemovedCards } = await import('../js/modules/storage.js');
 
@@ -508,4 +508,94 @@ test('outdated ticks for different decks still add up (#632)', () => {
 
 	const fresh = planSleeveReuse(prism).needsFreshSleeve.reduce((n, x) => n + x.copyCount, 0);
 	assert.equal(fresh, 3); // 6 copies, 3 in hand
+});
+
+// #649: A runs `a` Forest and B `b`, so min(a, b) sleeves are shared and the rest are B's only.
+// Every Forest then leaves, for a 1-copy need in A (Swamp), one in B (Plains) and the rest (Island).
+function forestsOut(a, b, { group = false, ticked = () => true } = {}) {
+	const prism = createPrism('T');
+	prism.decks = [deck('A', group ? 48 : 1, [card('Forest', a)]), deck('B', group ? 47 : 2, [card('Forest', b)])];
+	if (group) {
+		const g = createSplitGroup({ id: 'G', name: 'G', sideAPosition: 1, sideAColor: '#AAAAAA', splitStyle: 'stripes' });
+		g.childDeckIds = prism.decks.map((d) => d.id);
+		for (const d of prism.decks) d.splitGroupId = 'G';
+		prism.splitGroups.push(g);
+	}
+	prism.markedCards = processCards(prism).flatMap((c) => c.batches.filter(ticked).map((x) => x.key));
+	const [A, B] = prism.decks.map((d) => d.id);
+	const out = (p, id, copies, incoming) => (copies ? applySwap(p, { outgoing: 'Forest', incoming, deckIds: [id], copies, now: NOW }).prism : p);
+	return out(out(out(prism, B, 1, 'Plains'), B, b - 1, 'Island'), A, a, 'Swamp');
+}
+// Old Forest sleeves as 'copies x slots'; a blank one has no slots.
+const forestSleeves = (prism) => {
+	const plan = planSleeveReuse(prism);
+	return [...plan.freedSleeves, ...plan.spareSleeves].filter((s) => s.cardName === 'Forest')
+		.map((s) => `${s.copies} x ${slots(s.marks).join('+')}`).sort();
+};
+const reuseFor = (prism, need) => {
+	const match = planSleeveReuse(prism).matches.find((m) => !need || m.incomingBatch.cardName === need);
+	assert.ok(match, 'a sleeve is offered');
+	return completeReuse(prism, match.id, { now: NOW }).prism;
+};
+const clearDeck = (prism, name) => {
+	for (const [row, copies] of listedRemovals(prism)) if (row.cardName === 'Forest' && row.deckName === name) clearRemoval(prism, row, copies);
+	return prism;
+};
+
+test('reusing one of several identical sleeves leaves the others with their marks (#649)', () => {
+	const prism = forestsOut(2, 6);
+	assert.deepEqual(forestSleeves(prism), ['2 x 1+2', '4 x 2']);
+	assert.deepEqual(forestSleeves(reuseFor(prism, 'Plains')), ['2 x 1+2', '3 x 2']);
+});
+
+test('reusing the shared sleeve leaves the one-deck sleeves with their mark, and the prep counts them (#649)', () => {
+	const prism = createPrism('T');
+	prism.decks = [deck('A', 1, [card('Forest', 1)]), deck('B', 2, [card('Forest', 6)])];
+	prism.markedCards = processCards(prism)[0].batches.map((b) => b.key);
+	const [A, B] = prism.decks.map((d) => d.id);
+	const cut = applySwap(prism, { outgoing: 'Forest', incoming: 'Island', deckIds: [B], copies: 6, now: NOW }).prism;
+	const next = reuseFor(applySwap(cut, { outgoing: 'Forest', incoming: 'Swamp', deckIds: [A], copies: 1, now: NOW }).prism, 'Swamp');
+	assert.deepEqual(forestSleeves(next), ['5 x 2']);
+	const { prep } = planSleeveReuse(next);
+	assert.deepEqual([prep.marksToClear, prep.sleevesToGather], [5, 6]);
+});
+
+test('clearing one deck\'s marks leaves the other deck\'s on the same sleeves (#649)', () => {
+	assert.deepEqual(forestSleeves(clearDeck(forestsOut(1, 6), 'A')), ['6 x 2']);
+	assert.deepEqual(forestSleeves(clearDeck(forestsOut(1, 6), 'B')), ['1 x 1']);
+});
+
+test('split variants: sleeves left after a reuse keep their marks (#649)', () => {
+	assert.deepEqual(forestSleeves(forestsOut(1, 6, { group: true })), ['1 x 1', '5 x 1+47']);
+	assert.deepEqual(forestSleeves(reuseFor(forestsOut(1, 6, { group: true }), 'Plains')), ['5 x 1+47']);
+	assert.deepEqual(forestSleeves(reuseFor(forestsOut(2, 6, { group: true }), 'Plains')), ['2 x 1', '3 x 1+47']);
+});
+
+test('sleeves never ticked stay blank after a reuse, however few are left (#649)', () => {
+	const shared = (b) => b.participantIds.length === 2;
+	for (const b of [2, 6]) {
+		const prism = forestsOut(1, b, { ticked: shared });
+		assert.deepEqual(forestSleeves(prism), ['1 x 1+2', `${b - 1} x `].sort());
+		assert.deepEqual(forestSleeves(reuseFor(prism)), [`${b - 1} x `]);
+	}
+});
+
+test('a variant whose marked sleeves are all reused keeps its copy in the shared sleeve (#649)', () => {
+	const prism = createPrism('T');
+	const g = createSplitGroup({ id: 'G', name: 'G', sideAPosition: 1, sideAColor: '#AAAAAA', splitStyle: 'stripes' });
+	prism.decks = [['X', 3], ['Y', 3], ['Z', 1]].map(([n, q], i) => ({ ...deck(n, 48 - i, [card('Forest', q)]), splitGroupId: 'G' }));
+	g.childDeckIds = prism.decks.map((d) => d.id);
+	prism.splitGroups.push(g);
+	prism.markedCards = processCards(prism)[0].batches.map((b) => b.key);
+	let next = prism;
+	const [X, Y, Z] = g.childDeckIds;
+	const out = (deckIds, copies, incoming) => { next = applySwap(next, { outgoing: 'Forest', incoming, deckIds, copies, now: NOW }).prism; };
+	out([X], 2, 'Plains');
+	out([X], 1, 'Island');
+	out([Y], 3, 'Swamp');
+	out([Z], 1, 'Mountain');
+	assert.deepEqual(forestSleeves(next), ['1 x 1', '2 x 1+47+48']);
+	const left = reuseFor(next, 'Plains');
+	assert.deepEqual(forestSleeves(left), ['1 x 1']);
+	assert.deepEqual(forestSleeves(reuseFor(left)), [], 'and gives it up when that one is reused');
 });
