@@ -4,7 +4,7 @@ Read before touching `privacy.html`, `terms.html`, analytics, account deletion, 
 
 - **The pages must stay true.** A change to what is collected, who receives it or how long it is kept updates `privacy.html` and its date in the same PR.
 - **No non-essential cookies** ([ADR 0006](../adr/0006-no-tracking-cookies-no-consent-banner.md)).
-- **Analytics:** Umami tag in the head of the public pages (none on the Extras pages, `links.html`, `ops.html` or `rukarumel64*`); events go through `trackEvent` (`supabase-client.js`), which sends only the properties in `ANALYTICS_KEYS`. Keep `data-exclude-hash` (URL fragments carry login tokens and claim codes).
+- **Analytics:** Umami tag in the head of the public pages (none on the Extras pages, `links.html`, `ops.html`, `confirm.html` (its URL fragment is a token) or `rukarumel64*`); events go through `trackEvent` (`supabase-client.js`), which sends only the properties in `ANALYTICS_KEYS`. Keep `data-exclude-hash` (URL fragments carry login tokens and claim codes).
 - **Operator:** DefCat Productions, based in the United States; business mailing address 8611 Concord Mills Blvd #252, Concord, NC 28027, USA. Data is in Supabase and Netlify in the US.
 - **Rules aimed at:** PIPEDA, CASL, GDPR/UK GDPR, CAN-SPAM. Not reviewed by a lawyer.
 - **Email:** PRISM sends service email only. Marketing needs Marketing consent (`CONTEXT.md`): unticked, timestamped, withdrawable, sender name and mailing address in every message.

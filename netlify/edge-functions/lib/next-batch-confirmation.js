@@ -39,6 +39,8 @@ export async function sendConfirmation(rest, email, apiKey) {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(message(claim.email, claim.token)),
+    // A hung send must still give its claim back before the runtime gives up.
+    signal: AbortSignal.timeout(10_000),
   }).catch(() => null);
   if (res?.ok) return 'sent';
   // Status only: Resend's error body can quote the address.
