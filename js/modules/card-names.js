@@ -8,7 +8,7 @@
 import { cachedCardAttributes, canonicalizeCards } from './scryfall.js';
 import { normalizeCardName } from './parser.js';
 import { processCards } from './processor.js';
-import { closeRemoval, markId, openRemovals, removalKey, removalOpenCopies, trackStaleMarks } from './swap.js';
+import { closeRemoval, markId, removalKey, removalOpenCopies, trackStaleMarks } from './swap.js';
 import { poolMarkKey, poolNameKey } from './pool-mark.js';
 import { clonePrism, isCardDone, isRemovedCardRow, markSingleBatchDone, passKeysForCard } from '../core/utils.js';
 
@@ -16,6 +16,11 @@ import { clonePrism, isCardDone, isRemovedCardRow, markSingleBatchDone, passKeys
 // tick ever has it: it is there because markTimes sync, merge as a union and are
 // never pruned, so every copy of the PRISM learns the name (shareFullNames).
 const FULL_NAME = 'full:';
+
+// The Marks to Clear rows a rename has yet to move to the full name, closed ones
+// too: the copies a player cleared under the half must close the full name's row
+// on every device. A row the rename itself closed is `renamed`, and is no Clear.
+const rowsToRename = (prism) => (prism.removedCards || []).filter((row) => isRemovedCardRow(row) && !row.renamed);
 
 /**
  * The names this PRISM holds that are one half of a card in `cards`, a list
@@ -29,7 +34,7 @@ export async function fullNamesFor(prism, cards) {
   const seconds = new Set(full.flatMap((name) => name.split(' // ').slice(1).map(normalizeCardName)));
   const found = new Map();
   const asked = new Map();
-  const held = [...prism.decks.flatMap((d) => d.cards.map((c) => c.name)), ...(prism.removedCards || []).filter(isRemovedCardRow).map((r) => r.cardName)];
+  const held = [...prism.decks.flatMap((d) => d.cards.map((c) => c.name)), ...rowsToRename(prism).map((r) => r.cardName)];
   for (const name of held.filter((n) => !n.includes(' // '))) {
     const key = normalizeCardName(name);
     if (fronts.has(key)) found.set(key, fronts.get(key));
@@ -51,25 +56,40 @@ export function withFullNames(prism) {
   return prism;
 }
 
+// The renames a version of a PRISM records, as [half, full name, when].
+const renamesIn = (version) => Object.entries(version.markTimes || {}).filter(([key]) => key.startsWith(FULL_NAME))
+  .map(([key, at]) => [...key.slice(FULL_NAME.length).split('|'), at]);
+
+// `version` with every half in `renames` it holds renamed: a copy, with the PRISM's
+// date as it was, or `version` itself when it holds none.
+function withRenames(version, renames) {
+  if (!renames.length) return version;
+  const halves = new Set([...(version.decks || []).flatMap((d) => (d.cards || []).map((c) => c.name)), ...rowsToRename(version).map((r) => r.cardName)]
+    .filter((name) => !name.includes(' // ')).map(normalizeCardName));
+  // A front half's proxies are under the full name's key already.
+  const held = renames.filter(([half, full]) => halves.has(half) || (version.proxies?.[half] && half !== normalizeCardName(full)));
+  if (!held.length) return version;
+  const next = clonePrism(version);
+  renameCards(next, new Map(held), version.updatedAt);
+  return next;
+}
+
 /**
  * Versions of one PRISM about to merge or rebase (storage.js): a card one of them
  * gave its full name gets it in all, or a deck changed on another device would
- * bring the half back as a second card, without its tick. Returns them in order;
- * one that changes is a copy, with the PRISM's date as it was.
+ * bring the half back as a second card, without its tick. Returns them in order.
  */
 export function shareFullNames(versions) {
-  const known = versions.flatMap((version) => Object.keys(version.markTimes || {}))
-    .filter((key) => key.startsWith(FULL_NAME)).map((key) => key.slice(FULL_NAME.length).split('|'));
-  if (!known.length) return versions;
-  return versions.map((version) => {
-    const halves = new Set((version.decks || []).flatMap((d) => (d.cards || []).map((c) => c.name))
-      .filter((name) => !name.includes(' // ')).map(normalizeCardName));
-    const fullNames = new Map(known.filter(([half]) => halves.has(half)));
-    if (!fullNames.size) return version;
-    const next = clonePrism(version);
-    renameCards(next, fullNames, version.updatedAt);
-    return next;
-  });
+  const known = versions.flatMap(renamesIn);
+  return versions.map((version) => withRenames(version, known));
+}
+
+/**
+ * The stored PRISM a save replaces, with the cards that save renames renamed: a
+ * tick or a proxy count that only changed names is then no change, and keeps its date.
+ */
+export function renamedAs(previous, next) {
+  return withRenames(previous, renamesIn(next).filter(([half, full, at]) => previous.markTimes?.[`${FULL_NAME}${half}|${full}`] !== at));
 }
 
 /** Give each card in `fullNames` (fullNamesFor) its full name. Changes `prism`; the caller saves. */
@@ -108,22 +128,17 @@ function renameCard(prism, keys, full, now) {
     for (const c of halves) c.name = full;
     // Just past the version it renames, with that one's time kept: an edit to or
     // a delete of this deck on another device wins the merge (getEditedAt, storage.js).
-    // 2 ms, and 3 more per later rename: an edit saved with it on a clock that is
-    // behind is dated 1 ms past (stampAfter), a slot repair a multiple of 3 (slotMoveStamp).
+    // 2 ms, and 3 more per later rename: a slot repair is dated a multiple of 3 past
+    // (slotMoveStamp), an edit on a clock that is behind well past both (stampPlayer).
     const last = deck.updatedAt || prism.updatedAt;
     const again = deck.renamed?.at === last;
     const at = msPast(last, again ? 3 : 2);
     deck.renamed = { from: again ? deck.renamed.from : last, at };
     deck.updatedAt = at;
   }
-  for (const row of openRemovals(prism)) if (isRemovedCardRow(row) && isHalf(row.cardName)) renameRemoval(prism, row, full);
+  for (const row of rowsToRename(prism)) if (isHalf(row.cardName)) renameRemoval(prism, row, full);
   const front = normalizeCardName(full);
-  prism.proxyTimes = carryTimes(prism.proxyTimes, (name) => (keys.has(name) ? front : name));
-  for (const key of keys) {
-    if (key === front || !prism.proxies?.[key]) continue;
-    const { [key]: copies, ...others } = prism.proxies;
-    prism.proxies = { ...others, [front]: Math.max(copies, others[front] || 0) };
-  }
+  renameProxies(prism, [...keys], front, new Set(named.map((c) => c.normalizedName)));
   if (prism.plannedSwaps) {
     prism.plannedSwaps = prism.plannedSwaps.map((s) => (isHalf(s.incoming) || (s.outgoing && isHalf(s.outgoing))
       ? { ...s, incoming: fullName(s.incoming), ...(s.outgoing && { outgoing: fullName(s.outgoing) }), updatedAt: msPast(s.updatedAt, 2) } : s));
@@ -140,6 +155,24 @@ function renameCard(prism, keys, full, now) {
   prism.updatedAt = now;
 }
 
+// The card's proxy count, given the names the decks ran it under. Two names were two
+// cards on the page, each with its own count, so those add up. Else one count is left
+// from a deck since gone, and the last one made is the card's, with its date.
+function renameProxies(prism, names, front, run) {
+  const { proxies = {}, proxyTimes = {} } = prism;
+  const time = (name) => Date.parse(proxyTimes[name]) || 0;
+  const held = names.filter((name) => proxies[name] || run.has(name));
+  const counts = run.size > 1 ? held.filter((name) => run.has(name))
+    : held.sort((a, b) => time(b) - time(a) || run.has(b) - run.has(a)).slice(0, 1);
+  const copies = counts.reduce((sum, name) => sum + (proxies[name] || 0), 0);
+  prism.proxies = { ...Object.fromEntries(Object.entries(proxies).filter(([name]) => !names.includes(name))), ...(copies && { [front]: copies }) };
+  if (counts.every((name) => name === front)) return;
+  // Past the full name's own date, and a sum past every count in it: another
+  // device can hold one of those counts, and equal dates would leave each its own.
+  const at = Math.max(time(front) + 1, ...counts.map((name) => time(name) + counts.length - 1));
+  if (at > 1) prism.proxyTimes = { ...proxyTimes, [front]: new Date(at).toISOString() };
+}
+
 // The row under its full name. The old one closes rather than goes, or a merge
 // would bring it back (#501). A row the full name has for the same mark is of
 // other sleeves, so their copies add up.
@@ -152,6 +185,7 @@ function renameRemoval(prism, row, full) {
     return;
   }
   closeRemoval(row);
+  row.renamed = true;
   if (!twin) {
     prism.removedCards.push(renamed);
     return;

@@ -258,9 +258,10 @@ test('a deck edited or moved after its delete elsewhere is kept, slot repair or 
 		edit: () => editCards('Delta', [card('Delta New')]),
 		move: () => S.savePrism(P.moveStripeToPosition(prism(), deck(prism(), 'Delta').id, 7).prism),
 	};
-	for (const [how, change] of Object.entries(onA)) {
-		const id = await repairWhileBIsOffline(() => deleteDeck('Delta'));
-		await on('A', T(15), change);
+	// The second pair: both clocks went back an hour, behind the deck's last change.
+	for (const [deletedAt, changedAt] of [[T(13), T(15)], [T(-47), T(-46)]]) for (const [how, change] of Object.entries(onA)) {
+		const id = await repairWhileBIsOffline(() => deleteDeck('Delta'), deletedAt);
+		await on('A', changedAt, change);
 		await on('A', T(16), sync);
 		await on('B', T(17), sync);
 		await bothHold(id, ['Alpha', 'Beta', 'Delta', 'Gamma']);

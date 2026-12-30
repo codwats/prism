@@ -5,7 +5,7 @@
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
 import { removalKey, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
-import { shareFullNames } from './card-names.js';
+import { renamedAs, shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
@@ -192,11 +192,17 @@ function stampAfter(time, floor) {
 // What the slot repair stamps a deck or group it moves (#596): just after the version
 // it moved, not the clock, so a delete made after that version still wins. Plus the
 // slot, so two devices that pick different slots never stamp alike and end on one.
-// In steps of 3 ms: an edit steps 1 (stampAfter) and a rename 2 (card-names.js), so
-// neither shares a date with a repair of the same version.
+// In steps of 3 ms: a rename steps 2 (card-names.js), so it never shares a date with
+// a repair of the same version.
 function slotMoveStamp(updatedAt, slot) {
   return new Date(getTimestampMs(updatedAt) + 3 * slot).toISOString();
 }
+
+// Where a player's change to `version` starts on a clock that is behind it (148 ms on):
+// past every date a repair or rename gives that version, renamed and repaired too
+// (so 49, not 48). An edit of a repaired deck is then past a delete of the deck
+// before the repair, as it is when the clocks are right.
+const stampPlayer = (time, version) => stampAfter(time, slotMoveStamp(version, 49));
 
 function getEntityUpdatedAt(entity, fallback = null) {
   return entity?.updatedAt || fallback || null;
@@ -424,11 +430,14 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   // and its change is not reverted
   // (#502, #542). Only a time this save changed is stamped. Rewrites the
   // caller's objects, so its next save starts from them.
-  const stampChanged = (items, previousItems, keyOf, field) => {
+  // A time already later stays: it can be a repair's or a rename's.
+  const stampChanged = (items, previousItems, keyOf, field, stamp = stampPlayer) => {
     const before = new Map((previousItems || []).map(item => [keyOf(item), item]));
     for (const item of items || []) {
       const old = before.get(keyOf(item));
-      if (old && item[field] && item[field] !== old[field]) item[field] = stampAfter(item[field], old[field]);
+      if (old && item[field] && item[field] !== old[field] && getTimestampMs(item[field]) <= getTimestampMs(old[field])) {
+        item[field] = stamp(item[field], old[field]);
+      }
     }
   };
   const byId = item => item.id;
@@ -440,16 +449,15 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   stampChanged(nextPrism.decks, previousPrism?.decks, byId, 'updatedAt');
   stampChanged(nextPrism.splitGroups, previousPrism?.splitGroups, byId, 'updatedAt');
   stampChanged(nextPrism.plannedSwaps, previousPrism?.plannedSwaps, byId, 'updatedAt');
-  stampChanged(nextPrism.tokenChoices, previousPrism?.tokenChoices, tokenChoiceKey, 'updatedAt');
+  stampChanged(nextPrism.tokenChoices, previousPrism?.tokenChoices, tokenChoiceKey, 'updatedAt', stampAfter);
   // A restored backup can hold a malformed row; mergeRemovedCards skips it, so skip it here too.
   stampChanged(nextPrism.removedCards?.filter(isRemovedCardRow), previousPrism?.removedCards?.filter(isRemovedCardRow),
-    removalKey, 'removedAt');
+    removalKey, 'removedAt', stampAfter);
   const previousDecks = new Map((previousPrism?.decks || []).map(deck => [deck.id, deck]));
   const previousGroups = new Map((previousPrism?.splitGroups || []).map(group => [group.id, group]));
   const deletedAt = nextPrism.updatedAt || new Date().toISOString();
-  // Past any stamp a slot repair of that version gets elsewhere, renamed too (so 49,
-  // not 48), whatever this clock says (#596).
-  const stampDelete = item => stampAfter(deletedAt, slotMoveStamp(item.updatedAt, 49));
+  // Past any slot repair of that version elsewhere, whatever this clock says (#596).
+  const stampDelete = item => stampPlayer(deletedAt, item.updatedAt);
 
   for (const deckId of previousDeckIds) {
     if (!nextDeckIds.has(deckId)) {
@@ -480,7 +488,9 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   // A time never goes back, so a copy without them (a backup restored over
   // this PRISM, a stale page's rebase) keeps storage's. Written onto the
   // caller's copy too, so its next save starts from them.
-  const previousMarks = new Set(previousPrism?.markedCards || []);
+  // A tick a rename moved to the full name is no change (#598); one it dropped is.
+  const renamedPrevious = previousPrism && renamedAs(previousPrism, nextPrism);
+  const previousMarks = new Set([...(previousPrism?.markedCards || []), ...(renamedPrevious?.markedCards || [])]);
   const nextMarks = new Set(nextPrism.markedCards || []);
   const changed = [
     ...[...nextMarks].filter(key => !previousMarks.has(key)),
@@ -493,7 +503,7 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   };
   nextPrism.markTimes = withChangeTimes(nextPrism.markTimes, previousPrism?.markTimes, changed);
   // Proxy counts the same way, per card name (#547).
-  const previousProxies = previousPrism?.proxies || {};
+  const previousProxies = renamedPrevious?.proxies || {};
   const nextProxies = nextPrism.proxies || {};
   const changedProxies = [...new Set([...Object.keys(previousProxies), ...Object.keys(nextProxies)])]
     .filter(name => previousProxies[name] !== nextProxies[name]);

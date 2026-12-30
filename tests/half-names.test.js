@@ -85,7 +85,7 @@ const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
 const { createPrism, createDeck, createSplitGroup, processCards } = await import('../js/modules/processor.js');
 const { isCardDone, passKeysForCard } = await import('../js/core/utils.js');
-const { listedRemovals, openRemovals } = await import('../js/modules/swap.js');
+const { listedRemovals, openRemovals, clearRemoval } = await import('../js/modules/swap.js');
 const { state } = await import('../js/core/state.js');
 const { handleEditClick, handleEditConfirm, setCardMarked } = await import('../js/features/deck-list.js');
 const { handleDeckSubmit, openAddDeckDialog } = await import('../js/features/deck-form.js');
@@ -376,6 +376,22 @@ test("renaming a card in a deck not edited never undoes that deck's edit from an
 	assert.deepEqual(cloudRow(state.currentPrism.id).decks.map((d) => d.deck_cards.map((c) => c.card_name)[0]), ['Fire // Ice', 'Fire // Ice']);
 });
 
+test('a rename never undoes a deck or Planned swap edit that cut the half on a clock that is behind', async () => {
+	const swap = { id: 's1', deckId: 'C', incoming: 'Shock', outgoing: 'Ice', copies: 1, createdAt: T(0), updatedAt: T(0) };
+	await on('A', T(0), async () => { start({ B: '1 Ice', C: '1 Ice\n1 Opt' }, ['Ice'], { plannedSwaps: [swap] }); await sync(); });
+	await on('B', T(1), async () => { await load(); S.setCurrentPrism(S.getAllPrisms()[0].id); });
+	await on('B', T(-30), async () => {
+		reload();
+		state.currentPrism.plannedSwaps = [{ ...swap, outgoing: 'Opt', updatedAt: new Date().toISOString() }];
+		setList('C', '1 Opt');
+		await sync();
+	});
+	// A has not loaded since, and its rename is in deck C and the swap too.
+	await on('A', T(3), async () => { reload(); await edit('B', '1 Ice\n1 Ponder'); await sync(); });
+	await shows(4, ['Fire // Ice: B x1 ✓', 'Opt: C x1', 'Ponder: B x1'], []);
+	assert.deepEqual(state.currentPrism.plannedSwaps.map((s) => s.outgoing), ['Opt']);
+});
+
 test('a rename does not bring back a deck deleted on another device, nor lose an edit of its own waiting to sync', async () => {
 	await onBoth({ B: '1 Ice', C: '1 Ice' }, ['Ice']);
 	await on('B', T(2), async () => { reload(); S.savePrism({ ...state.currentPrism, decks: [state.currentPrism.decks[0]], updatedAt: T(2) }); await sync(); });
@@ -455,23 +471,88 @@ test('the one deck that runs the card, edited on both devices: the card stays Do
 	await shows(4, ['Fire // Ice: B x1 ✓', 'Ponder: B x1'], []);
 });
 
-test('a tick or un-tick and a proxy count made under the half after another device renamed it hold', async () => {
-	for (const ticked of [true, false]) {
+test('a tick or un-tick and a proxy count made under the half hold, before or after another device renamed it', async () => {
+	for (const ticked of [true, false]) for (const changedAt of [1.5, 3]) {
 		await on('A', T(0), async () => { start({ B: '1 Ice', C: '1 Ice' }, ticked ? ['Ice'] : [], { useProxies: true, proxies: { ice: 1 } }); await sync(); });
 		await on('B', T(1), async () => { await load(); S.setCurrentPrism(S.getAllPrisms()[0].id); });
-		await on('A', T(2), async () => { reload(); await edit('C', '1 Ice\n1 Opt'); await sync(); });
-		await on('B', T(3), async () => {
+		const change = () => on('B', T(changedAt), () => {
 			reload();
 			setCardMarked('Ice', !ticked);
 			state.currentPrism.proxies = { ice: 2 };
 			S.savePrism(state.currentPrism);
-			await sync();
 		});
+		if (changedAt < 2) await change();
+		await on('A', T(2), async () => { reload(); await edit('C', '1 Ice\n1 Opt'); await sync(); });
+		if (changedAt > 2) await change();
+		await on('B', T(3), sync);
 		await shows(4, [`Fire // Ice: B+C x1${ticked ? '' : ' ✓'}`, 'Opt: C x1'], []);
 		assert.deepEqual(state.currentPrism.proxies, { fire: 2 });
 		hour += 1;
 	}
 });
+
+test('proxy counts set under both names of a card two decks run add up, on both devices', async () => {
+	for (const iceOnB of [2, 1]) {
+		await on('A', T(0), async () => { start({ A: '3 Fire // Ice', B: '2 Ice' }, [], { useProxies: true, proxies: { fire: 1, ice: 2 } }); await sync(); });
+		await on('B', T(1), async () => { await load(); S.setCurrentPrism(S.getAllPrisms()[0].id); });
+		await on('B', T(2), () => { reload(); state.currentPrism.proxies = { fire: 1, ice: iceOnB }; S.savePrism(state.currentPrism); });
+		await on('A', T(3), async () => { reload(); await edit('B', '2 Ice'); assert.deepEqual(state.currentPrism.proxies, { fire: 3 }); await sync(); });
+		await on('B', T(4), sync);
+		for (const device of ['A', 'B', 'A']) await on(device, T(5), async () => { await load(); assert.deepEqual(S.getCurrentPrism().proxies, { fire: 1 + iceOnB }, device); });
+		hour += 1;
+	}
+});
+
+test('a proxy count left under a half no deck runs never replaces a newer count of the card', async () => {
+	await on('A', T(0), async () => { start({ A: '2 Fire // Ice', B: '2 Ice' }, [], { useProxies: true, proxies: { ice: 2 }, removedCards: [row('Ice', 1)] }); await sync(); });
+	await on('B', T(1), async () => { await load(); S.setCurrentPrism(S.getAllPrisms()[0].id); });
+	await on('B', T(2), () => { reload(); setList('B', '1 Opt'); });
+	await on('A', T(3), async () => { reload(); await edit('A', '2 Fire // Ice'); });
+	await on('A', T(4), async () => { state.currentPrism.proxies = { fire: 1 }; S.savePrism(state.currentPrism); await sync(); });
+	await on('B', T(5), async () => { reload(); await sync(); reload(); await edit('A', '2 Fire // Ice\n1 Shock'); await sync(); });
+	await shows(6, ['Fire // Ice: A x2', 'Opt: B x1', 'Shock: A x1'], ['Fire // Ice/B x1']);
+	assert.deepEqual(state.currentPrism.proxies, { fire: 1 });
+
+	// On one device: the deck that ran the half is gone, and its count is older, or newer.
+	for (const [proxyTimes, kept] of [[{ ice: T(0), fire: T(1) }, 1], [{ ice: T(1), fire: T(0) }, 2]]) {
+		start({ A: '2 Fire // Ice' }, [], { useProxies: true, proxies: { fire: 1, ice: 2 }, removedCards: [row('Ice', 1)] });
+		state.currentPrism.proxyTimes = proxyTimes;
+		await edit('A', '2 Fire // Ice\n1 Shock');
+		assert.deepEqual(state.currentPrism.proxies, { fire: kept });
+	}
+});
+
+// Copies of `name`'s Marks to Clear row, cleared as the Clear button does.
+function clear(name, copies) {
+	const row = state.currentPrism.removedCards.find((r) => r.cardName === name);
+	clearRemoval(state.currentPrism, row, copies);
+	state.currentPrism.updatedAt = new Date().toISOString();
+	S.savePrism(state.currentPrism);
+}
+const row = (cardName, copies) => ({ cardName, deckId: 'B', deckName: 'B', deckColor: '#0000FF', stripePosition: 2, removedAt: T(0), previousQuantity: copies, newQuantity: 0, isCommander: false });
+
+for (const [where, deckB, rowsAtStart, uncleared] of [
+	['no deck runs', '1 Opt', [row('Ice', 2)], 0],
+	['a deck runs', '1 Opt\n1 Ice', [{ ...row('Ice', 3), newQuantity: 1 }], 0],
+	['with a row for the full name too', '1 Opt', [row('Ice', 2), row('Fire // Ice', 1)], 1],
+]) for (const cleared of [1, 2]) {
+	const renameOnA = async () => { reload(); await edit('A', '1 Fire // Ice\n1 Shock'); await sync(); };
+	const clearOnB = async () => { reload(); clear('Ice', cleared); await sync(); };
+	const left = 2 - cleared + uncleared;
+	const expected = [[`Fire // Ice: ${deckB.includes('Ice') ? 'A+B' : 'A'} x1`, 'Opt: B x1', 'Shock: A x1'], left ? [`Fire // Ice/B x${left}`] : []];
+
+	test(`${cleared} of 2 copies cleared under a half ${where} stay cleared when another device renames the card`, async () => {
+		for (const [first, then, onFirst, onThen] of [['A', 'B', renameOnA, clearOnB], ['B', 'A', clearOnB, renameOnA]]) {
+			await on('A', T(0), async () => { start({ A: '1 Fire // Ice', B: deckB }, [], { removedCards: rowsAtStart }); await sync(); });
+			await on('B', T(1), async () => { await load(); S.setCurrentPrism(S.getAllPrisms()[0].id); });
+			await on(first, T(2), onFirst);
+			await on(then, T(3), onThen);
+			await shows(4, ...expected);
+			await shows(5, ...expected);
+			hour += 1;
+		}
+	});
+}
 
 test('a rename and a slot repair of one version of a deck never give it the same date (#596)', () => {
 	const at = Date.parse(T(0));
