@@ -1,0 +1,433 @@
+// #598: a split card typed by either half ("Fire", "Ice") is the one card
+// "Fire // Ice": when a deck is saved, in decks saved with a half, and in the
+// Swap Planner. The surplus list's part is in owned-cards.test.js.
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { on, reset, cloudRow } from './helpers/two-devices.mjs';
+
+// Scryfall's /cards/collection, as probed on 2026-12-30: a name matches either
+// face alone, never "A // B", and a card's own name before another's back face.
+const CARDS = ['Fire // Ice', 'Delver of Secrets // Insectile Aberration', 'Emeritus of Conflict // Lightning Bolt', 'Lightning Bolt', 'Opt', 'Ponder', 'Shock', 'Counterspell'];
+const asked = [];
+globalThis.fetch = async (url, { body } = {}) => {
+	if (!body) return new Response('{}', { status: 404 }); // a card image: none here
+	const { identifiers } = JSON.parse(body);
+	asked.push(...identifiers.map((i) => i.name));
+	const find = (name) => CARDS.find((c) => c.split(' // ')[0].toLowerCase() === name.toLowerCase())
+		|| CARDS.find((c) => c.split(' // ')[1]?.toLowerCase() === name.toLowerCase());
+	return Response.json({
+		data: identifiers.map((i) => find(i.name)).filter(Boolean)
+			.map((name) => ({ name, oracle_id: `o-${name}`, type_line: 'Instant', mana_cost: '{1}', cmc: 2, color_identity: ['U'] })),
+		not_found: identifiers.filter((i) => !find(i.name)),
+	});
+};
+
+const { canonicalizeCards, getCardAttributes } = await import('../js/modules/scryfall.js');
+
+// Lets Scryfall's 500 ms chain run, on the mocked clock, until `promise` settles.
+async function settle(promise) {
+	let going = true;
+	const end = () => { going = false; };
+	promise.then(end, end);
+	while (going) {
+		await new Promise((resolve) => setImmediate(resolve));
+		mock.timers.tick(100);
+	}
+	return promise;
+}
+const canonical = async (...names) => (await settle(canonicalizeCards(names.map((name) => ({ name }))))).map((c) => c.name);
+
+test('either half of a card, or its whole name, gets the full name', async () => {
+	reset();
+	assert.deepEqual(await canonical('Ice', 'fire', 'fire // ice', 'Insectile Aberration', 'Nope'),
+		['Fire // Ice', 'Fire // Ice', 'Fire // Ice', 'Delver of Secrets // Insectile Aberration', 'Nope']);
+});
+
+test('a second half never takes the name of a real card', async () => {
+	for (const names of [['Lightning Bolt', 'Emeritus of Conflict // Lightning Bolt'], ['Emeritus of Conflict // Lightning Bolt', 'Lightning Bolt']]) {
+		reset();
+		assert.deepEqual(await canonical(...names), names);
+		const attributes = await settle(getCardAttributes(names));
+		assert.equal(attributes.get('Lightning Bolt').oracleId, 'o-Lightning Bolt');
+		assert.equal(attributes.get('Emeritus of Conflict // Lightning Bolt').oracleId, 'o-Emeritus of Conflict // Lightning Bolt');
+	}
+});
+
+test('card attributes are found by either half', async () => {
+	reset();
+	const attributes = await settle(getCardAttributes(['Ice', 'Fire', 'Fire // Ice']));
+	for (const name of ['Ice', 'Fire', 'Fire // Ice']) assert.equal(attributes.get(name)?.oracleId, 'o-Fire // Ice', name);
+	assert.equal(attributes.get('Ice').fullName, 'Fire // Ice');
+});
+
+// ---------------------------------------------------------------------------
+// The build page: a deck saved with a half, and a deck that joins it
+// ---------------------------------------------------------------------------
+
+// Permissive DOM fakes for the build-page handlers (as in restore-decklist.test.js).
+function fakeElement() {
+	const own = { value: '', querySelectorAll: () => [], querySelector: () => null, closest: () => null };
+	const el = new Proxy(function () {}, {
+		get: (_, key) => {
+			if (key in own) return own[key];
+			if (key === Symbol.toPrimitive) return () => '';
+			if (typeof key === 'symbol') return undefined;
+			return el;
+		},
+		set: (_, key, v) => { own[key] = v; return true; },
+		apply: () => el,
+	});
+	return el;
+}
+Object.assign(globalThis.document, { getElementById: () => fakeElement(), querySelectorAll: () => [], createElement: () => fakeElement(), createTextNode: () => fakeElement(), body: fakeElement() });
+
+const { ensureAuthReady } = await import('../js/modules/auth.js');
+const S = await import('../js/modules/storage.js');
+const { createPrism, createDeck, createSplitGroup, processCards } = await import('../js/modules/processor.js');
+const { isCardDone, passKeysForCard } = await import('../js/core/utils.js');
+const { listedRemovals, openRemovals } = await import('../js/modules/swap.js');
+const { state } = await import('../js/core/state.js');
+const { handleEditClick, handleEditConfirm, setCardMarked } = await import('../js/features/deck-list.js');
+const { handleDeckSubmit, openAddDeckDialog } = await import('../js/features/deck-form.js');
+state.elements = new Proxy({}, { get: (t, k) => (t[k] ??= fakeElement()) });
+await ensureAuthReady();
+
+const T = (min) => new Date(Date.parse('2026-11-01T10:00:00.000Z') + min * 60000).toISOString();
+const card = (name, quantity = 1) => ({ name, quantity, isCommander: false, isBasicLand: false });
+const SLOTS = { A: [1, '#FF0000'], B: [2, '#0000FF'], C: [3, '#00FF00'], D: [4, '#FFFF00'] };
+const deck = (id, cards, extra = {}) =>
+	createDeck({ id, name: id, bracket: 2, color: SLOTS[id][1], stripePosition: SLOTS[id][0], cards, ...extra });
+
+// Decks as { A: '1 Ice\n1 Opt' }; the cards in `ticked` are marked the way the table marks them.
+const rows = (list) => list.split('\n').map((line) => card(line.replace(/^\d+ /, ''), parseInt(line, 10)));
+function start(decks, ticked = [], extra = {}) {
+	reset();
+	const prism = Object.assign(createPrism('P'), extra);
+	prism.decks = Object.entries(decks).map(([id, list]) => deck(id, rows(list)));
+	return use(prism, ticked);
+}
+function use(prism, ticked = []) {
+	S.savePrism(prism);
+	S.setCurrentPrism(prism.id);
+	reload();
+	for (const name of ticked) setCardMarked(name, true);
+	return state.currentPrism;
+}
+function reload() {
+	state.currentPrism = S.getCurrentPrism();
+	state.processedCards = processCards(state.currentPrism);
+}
+async function edit(id, list) {
+	handleEditClick(id);
+	state.elements.deckList.value = list;
+	await settle(handleEditConfirm());
+	reload();
+}
+async function add(name, list) {
+	openAddDeckDialog();
+	state.elements.deckName.value = name;
+	state.elements.deckFormat.value = 'constructed';
+	state.elements.deckColor.value = '#00FFFF';
+	state.elements.deckList.value = list;
+	await settle(handleDeckSubmit());
+	reload();
+}
+// Each card as "Fire // Ice: A+B x1", one part per batch, a tick on the Done ones.
+const cards = (prism = state.currentPrism) => {
+	const marked = new Set(prism.markedCards);
+	return processCards(prism).map((c) => `${c.name}: ${c.batches
+		.map((b) => `${b.participantIds.join('+')} x${b.copyCount}${isCardDone(c, marked) || (c.batches.length > 1 && marked.has(b.key)) ? ' ✓' : ''}`).join(', ')}`).sort();
+};
+const toClear = (prism = state.currentPrism) => [...listedRemovals(prism)].map(([r, copies]) => `${r.cardName}/${r.deckName} x${copies}`).sort();
+
+test('a deck saved with a half keeps its Done ticks when it is edited, with nothing to clear', async () => {
+	for (const half of ['Ice', 'Fire']) {
+		start({ B: `1 ${half}\n1 Opt` }, [half, 'Opt']);
+		await edit('B', `1 ${half}\n1 Opt\n1 Shock`);
+		assert.deepEqual(cards(), ['Fire // Ice: B x1 ✓', 'Opt: B x1 ✓', 'Shock: B x1'], half);
+		assert.deepEqual(toClear(), [], half);
+	}
+});
+
+test('two decks that wrote one card differently share it after either is saved: Done only if both were', async () => {
+	for (const [id, list] of [['B', '1 Ice'], ['A', '1 Fire // Ice']]) {
+		start({ A: '1 Fire // Ice', B: '1 Ice' }, ['Fire // Ice', 'Ice']);
+		await edit(id, list);
+		assert.deepEqual(cards(), ['Fire // Ice: A+B x1 ✓']);
+		assert.deepEqual(toClear(), []);
+		for (const ticked of ['Fire // Ice', 'Ice']) {
+			start({ A: '1 Fire // Ice', B: '1 Ice' }, [ticked]);
+			await edit(id, list);
+			assert.deepEqual(cards(), ['Fire // Ice: A+B x1'], `${ticked} ticked`);
+			assert.deepEqual(toClear(), []);
+		}
+	}
+});
+
+test('a deck not edited gets the full name too, so the card they share stays shared and Done', async () => {
+	start({ B: '1 Ice', C: '1 Ice\n1 Opt' }, ['Ice', 'Opt']);
+	await edit('B', '1 Ice\n1 Shock');
+	assert.deepEqual(cards(), ['Fire // Ice: B+C x1 ✓', 'Opt: C x1 ✓', 'Shock: B x1']);
+	assert.deepEqual(toClear(), []);
+});
+
+test('copies past the shared one keep their own tick', async () => {
+	start({ A: '3 Fire // Ice', B: '1 Ice' }, ['Fire // Ice']);
+	await edit('B', '1 Ice');
+	assert.deepEqual(cards(), ['Fire // Ice: A+B x1, A x2 ✓']);
+	start({ A: '3 Fire // Ice', B: '1 Ice' }, ['Fire // Ice', 'Ice']);
+	await edit('B', '1 Ice');
+	assert.deepEqual(cards(), ['Fire // Ice: A+B x1 ✓, A x2 ✓']);
+	start({ A: '3 Fire // Ice', B: '2 Ice', C: '1 Fire // Ice' });
+	const [shared] = state.processedCards.find((c) => c.name === 'Fire // Ice').batches;
+	setCardMarked(shared.key, true); // A+C x1, not A x2
+	setCardMarked('Ice', true);
+	await edit('B', '2 Ice');
+	assert.deepEqual(cards(), ['Fire // Ice: A+B+C x1 ✓, A+B x1, A x1']);
+	assert.deepEqual(toClear(), []);
+});
+
+test('ticks for one mark at a time follow the card', async () => {
+	start({ A: '2 Fire // Ice', B: '2 Ice' });
+	for (const c of state.processedCards) if (c.name === 'Ice') for (const key of passKeysForCard(c)) setCardMarked(key, true);
+	await edit('B', '2 Ice');
+	assert.deepEqual(state.currentPrism.markedCards.filter((k) => !k.includes('|#b|')), ['Fire // Ice|B']);
+	assert.deepEqual(cards(), ['Fire // Ice: A+B x2']);
+});
+
+test('a tick left from a card since removed does not make the renamed card Done', async () => {
+	start({ A: '1 Fire // Ice', B: '1 Ice' }, ['Fire // Ice']);
+	await edit('A', '1 Opt'); // the tick stays behind, and A's mark is to clear
+	await edit('B', '1 Ice');
+	assert.deepEqual(cards(), ['Fire // Ice: B x1', 'Opt: A x1']);
+	assert.deepEqual(toClear(), ['Fire // Ice/A x1']);
+});
+
+test('a real cut of the half is listed, and lists once when the other name has a row for the same mark', async () => {
+	start({ A: '1 Fire // Ice', B: '3 Ice' }, ['Ice']);
+	await edit('B', '1 Ice');
+	assert.deepEqual(toClear(), ['Fire // Ice/B x2']);
+	assert.deepEqual(cards(), ['Fire // Ice: A+B x1']);
+
+	const row = (cardName, copies) => ({ cardName, deckId: 'B', deckName: 'B', deckColor: '#0000FF', stripePosition: 2, removedAt: T(0), previousQuantity: copies, newQuantity: 0, isCommander: false });
+	start({ A: '1 Fire // Ice', B: '1 Opt' }, [], { removedCards: [row('Ice', 2), row('Fire // Ice', 1)] });
+	assert.deepEqual(toClear(), ['Fire // Ice/B x1', 'Ice/B x2']);
+	await edit('A', '1 Fire // Ice\n1 Shock');
+	assert.deepEqual(toClear(), ['Fire // Ice/B x3']);
+});
+
+test('a false row an edit wrote before the fix is no longer listed', async () => {
+	start({ B: '1 Fire // Ice' }, [], { removedCards: [{ cardName: 'Ice', deckId: 'B', deckName: 'B', deckColor: '#0000FF', stripePosition: 2, removedAt: T(0), previousQuantity: 1, newQuantity: 0, isCommander: false }] });
+	assert.deepEqual(toClear(), ['Ice/B x1']);
+	await edit('B', '1 Fire // Ice\n1 Shock');
+	assert.deepEqual(toClear(), []);
+	assert.deepEqual(openRemovals(state.currentPrism), []);
+});
+
+test('the wrong list pasted over the half, then the right one, changes nothing (#565)', async () => {
+	for (const right of ['1 Ice\n1 Opt', '1 Fire // Ice\n1 Opt']) {
+		start({ B: '1 Ice\n1 Opt' }, ['Ice', 'Opt']);
+		await edit('B', '1 Shock');
+		await edit('B', right);
+		assert.deepEqual(cards(), ['Fire // Ice: B x1 ✓', 'Opt: B x1 ✓']);
+		assert.deepEqual(toClear(), []);
+		await edit('B', '1 Shock');
+		await edit('B', right);
+		assert.deepEqual(cards(), ['Fire // Ice: B x1 ✓', 'Opt: B x1 ✓'], 'and again, under the full name');
+		assert.deepEqual(toClear(), []);
+	}
+});
+
+test('a new deck shares the card with a deck saved with a half, and only its own mark is new', async () => {
+	for (const typed of ['Ice', 'Fire', 'Fire // Ice']) {
+		start({ B: '1 Ice\n1 Opt' }, ['Ice', 'Opt']);
+		await add('New', `1 ${typed}`);
+		const id = state.currentPrism.decks.find((d) => d.name === 'New').id;
+		const ids = ['B', id].sort().join('+');
+		assert.deepEqual(cards(), [`Fire // Ice: ${ids} x1`, 'Opt: B x1 ✓'], typed);
+		assert.deepEqual(toClear(), []);
+	}
+});
+
+test('a real card that is also a second half keeps its name, ticks and decks', async () => {
+	start({ A: '1 Opt', B: '1 Lightning Bolt' }, ['Lightning Bolt']);
+	await edit('A', '1 Emeritus of Conflict // Lightning Bolt');
+	assert.deepEqual(cards(), ['Emeritus of Conflict // Lightning Bolt: A x1', 'Lightning Bolt: B x1 ✓']);
+});
+
+test('variants of one group that wrote the card differently share it, and list the child marks that leaves stale', async () => {
+	for (const [halfTicked, splitStyle] of [[true, 'stripes'], [true, 'dots']]) {
+		reset();
+		const prism = createPrism('P');
+		const g = createSplitGroup({ id: 'G', name: 'G', sideAPosition: 1, sideAColor: '#AAAAAA', splitStyle });
+		g.childDeckIds = ['A', 'B'];
+		prism.splitGroups = [g];
+		const at = (n) => ({ splitGroupId: 'G', stripePosition: splitStyle === 'dots' ? null : n });
+		prism.decks = [deck('A', [card('Fire // Ice')], at(48)), deck('B', [card('Ice')], at(47))];
+		use(prism, halfTicked ? ['Fire // Ice', 'Ice'] : []);
+		await edit('B', '1 Ice');
+		assert.deepEqual(cards(), ['Fire // Ice: A+B x1 ✓'], splitStyle);
+		assert.deepEqual(toClear(), ['Fire // Ice/A x1', 'Fire // Ice/B x1'], splitStyle);
+	}
+});
+
+test('proxies, Pool and proxy mark ticks and Planned swaps follow the card', async () => {
+	const swap = { id: 's1', deckId: 'B', incoming: 'Shock', outgoing: 'Ice', copies: 1, createdAt: T(0), updatedAt: T(0) };
+	start({ A: '1 Fire // Ice', B: '1 Ice', C: '1 Ice' }, [], {
+		usePoolMarks: true, useProxies: true, useProxyMarks: true, proxies: { ice: 1 }, plannedSwaps: [swap],
+		markedCards: ['pool:Ice', 'proxy:Ice|1'],
+	});
+	await edit('B', '1 Ice');
+	const { proxies, plannedSwaps, markedCards } = state.currentPrism;
+	assert.deepEqual(proxies, { fire: 1 });
+	assert.deepEqual(plannedSwaps.map((s) => [s.incoming, s.outgoing]), [['Shock', 'Fire // Ice']]);
+	assert.deepEqual([...markedCards].sort(), ['pool:Fire // Ice', 'proxy:Fire // Ice|1']);
+	assert.deepEqual(toClear(), []);
+});
+
+test('Scryfall down: the save goes through and the half stays as it was', async (t) => {
+	t.mock.method(console, 'warn', () => {});
+	start({ B: '1 Ice\n1 Opt' }, ['Ice', 'Opt']);
+	t.mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 500 }));
+	await edit('B', '1 Ice\n1 Opt\n1 Shock');
+	assert.deepEqual(cards(), ['Ice: B x1 ✓', 'Opt: B x1 ✓', 'Shock: B x1']);
+	assert.deepEqual(toClear(), []);
+});
+
+// ---------------------------------------------------------------------------
+// Between two devices
+// ---------------------------------------------------------------------------
+
+const load = () => settle(S.syncWithSupabase());
+const sync = () => settle(S.forceSyncCurrentPrism());
+const setList = (id, list, time = new Date().toISOString()) => {
+	const d = state.currentPrism.decks.find((x) => x.id === id);
+	d.cards = rows(list);
+	state.currentPrism.updatedAt = d.updatedAt = time;
+	S.savePrism(state.currentPrism);
+};
+// A PRISM with a row to clear for the half, on both devices.
+async function onBoth(decks, ticked) {
+	await on('A', T(0), async () => {
+		start(decks, ticked);
+		await sync();
+	});
+	await on('B', T(1), async () => {
+		await load();
+		S.setCurrentPrism(S.getAllPrisms()[0].id);
+	});
+}
+const shows = async (time, expected, clear, ...devices) => {
+	for (const device of devices.length ? devices : ['A', 'B']) {
+		await on(device, T(time), async () => {
+			await load();
+			reload();
+			assert.deepEqual([cards(), toClear()], [expected, clear], `on ${device}`);
+		});
+	}
+};
+
+test('the full name, its ticks and its rows reach the other device, and the half does not come back', async () => {
+	await onBoth({ A: '1 Fire // Ice\n1 Opt', B: '2 Ice', C: '1 Ice' }, ['Fire // Ice', 'Opt']);
+	await on('A', T(2), async () => {
+		reload();
+		for (const b of state.processedCards.find((c) => c.name === 'Ice').batches) setCardMarked(b.key, true);
+		setList('B', '1 Ice'); // no row: written as an older client's save would leave it
+		state.currentPrism.removedCards = [{ cardName: 'Ice', deckId: 'B', deckName: 'B', deckColor: '#0000FF', stripePosition: 2, removedAt: T(2), previousQuantity: 2, newQuantity: 1, isCommander: false }];
+		S.savePrism(state.currentPrism);
+		reload();
+		setCardMarked('Ice', true);
+		await sync();
+	});
+	await on('B', T(3), async () => {
+		await load();
+		reload();
+		assert.deepEqual(toClear(), ['Ice/B x1']);
+		await edit('A', '1 Fire // Ice\n1 Opt');
+		await sync();
+	});
+	await shows(4, ['Fire // Ice: A+B+C x1 ✓', 'Opt: A x1 ✓'], ['Fire // Ice/B x1']);
+	await shows(5, ['Fire // Ice: A+B+C x1 ✓', 'Opt: A x1 ✓'], ['Fire // Ice/B x1']);
+});
+
+test('both devices rename the card before either syncs: one card, still Done', async () => {
+	await onBoth({ A: '1 Fire // Ice', B: '1 Ice' }, ['Fire // Ice', 'Ice']);
+	await on('A', T(2), async () => { reload(); await edit('B', '1 Ice'); });
+	await on('B', T(3), async () => { reload(); await edit('A', '1 Fire // Ice\n1 Opt'); await sync(); });
+	await on('A', T(4), sync);
+	await shows(5, ['Fire // Ice: A+B x1 ✓', 'Opt: A x1'], []);
+});
+
+test("renaming a card in a deck not edited never undoes that deck's edit from another device", async () => {
+	await onBoth({ B: '1 Ice', C: '1 Ice\n1 Opt' }, ['Ice']);
+	await on('B', T(2), async () => { reload(); await edit('C', '1 Ice\n1 Opt\n1 Shock'); await sync(); });
+	// A has not loaded since, and saves deck B only.
+	await on('A', T(3), async () => { reload(); await edit('B', '1 Ice\n1 Ponder'); await sync(); });
+	await shows(4, ['Fire // Ice: B+C x1 ✓', 'Opt: C x1', 'Ponder: B x1', 'Shock: C x1'], []);
+	// The rename itself still reaches a device with no edit of its own.
+	await onBoth({ B: '1 Ice', C: '1 Ice' }, ['Ice']);
+	await on('A', T(3), async () => { reload(); await edit('B', '1 Ice\n1 Ponder'); await sync(); });
+	await shows(4, ['Fire // Ice: B+C x1 ✓', 'Ponder: B x1'], []);
+	assert.deepEqual(cloudRow(state.currentPrism.id).decks.map((d) => d.deck_cards.map((c) => c.card_name)[0]), ['Fire // Ice', 'Fire // Ice']);
+});
+
+test('a rename does not bring back a deck deleted on another device, nor lose an edit of its own waiting to sync', async () => {
+	await onBoth({ B: '1 Ice', C: '1 Ice' }, ['Ice']);
+	await on('B', T(2), async () => { reload(); S.savePrism({ ...state.currentPrism, decks: [state.currentPrism.decks[0]], updatedAt: T(2) }); await sync(); });
+	await on('A', T(3), async () => { reload(); await edit('B', '1 Ice\n1 Ponder'); await sync(); });
+	await shows(4, ['Fire // Ice: B x1 ✓', 'Ponder: B x1'], []);
+
+	await onBoth({ B: '1 Ice', C: '1 Ice' }, ['Ice']);
+	await on('A', T(3), async () => { reload(); setList('C', '1 Ice\n1 Shock'); reload(); await edit('B', '1 Ice\n1 Ponder'); });
+	await on('B', T(2), async () => { reload(); S.savePrism({ ...state.currentPrism, decks: [state.currentPrism.decks[0]], updatedAt: T(2) }); await sync(); });
+	await on('A', T(4), sync);
+	await shows(5, ['Fire // Ice: B+C x1 ✓', 'Ponder: B x1', 'Shock: C x1'], []);
+});
+
+test('an edit that also renames counts as an edit on a device whose clock is behind', async () => {
+	await onBoth({ B: '1 Ice' }, ['Ice']);
+	await on('B', T(2), async () => { reload(); setList('B', '1 Ice', T(60)); await sync(); });
+	await on('A', T(3), async () => { await load(); reload(); });
+	await on('B', T(4), async () => { reload(); setList('B', '1 Ice\n1 Shock', T(61)); await sync(); });
+	await on('A', T(5), async () => {
+		reload();
+		await edit('B', '1 Ice\n1 Ponder');
+		await sync();
+		reload();
+		assert.deepEqual(cards(), ['Fire // Ice: B x1 ✓', 'Ponder: B x1']);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Swap Planner
+// ---------------------------------------------------------------------------
+
+const { withFullNames } = await import('../js/modules/card-names.js');
+const { rankComparables } = await import('../js/modules/comparables.js');
+const { applySwap } = await import('../js/modules/swap.js');
+
+test('Swap Planner: a deck saved with a half already runs the card, and a Swap into another deck shares its copy', async () => {
+	start({ A: '1 Counterspell', B: '1 Ice\n1 Opt', C: '1 Lightning Bolt' }, ['Ice', 'Opt']);
+	await settle(getCardAttributes(['Ice', 'Lightning Bolt'])); // as a search does; the page then reads the PRISM again
+	const prism = withFullNames(S.getCurrentPrism());
+	const names = [...new Set(prism.decks.flatMap((d) => d.cards.map((c) => c.name)))];
+	const attributes = await settle(getCardAttributes(['Fire // Ice', ...names]));
+	const ranked = rankComparables(prism, { name: 'Fire // Ice', ...attributes.get('Fire // Ice') }, attributes, null);
+	assert.deepEqual(ranked.eligibleDecks.map((d) => d.deckId), ['A', 'C']);
+	assert.equal(ranked.unmatched, 0);
+
+	const swap = applySwap(prism, { outgoing: 'Counterspell', incoming: 'Fire // Ice', deckIds: ['A'] });
+	assert.equal(swap.summary.copiesToBuy, 0);
+	S.savePrism(swap.prism, 'swap');
+	reload();
+	assert.deepEqual(cards(), ['Fire // Ice: A+B x1', 'Lightning Bolt: C x1', 'Opt: B x1 ✓']);
+});
+
+test('Swap Planner: reading the PRISM changes nothing in storage until a Swap is saved', async () => {
+	start({ B: '1 Ice' }, ['Ice']);
+	await settle(getCardAttributes(['Ice']));
+	const stored = localStorage.getItem('prism_data');
+	assert.deepEqual(cards(withFullNames(S.getCurrentPrism())), ['Fire // Ice: B x1 ✓']);
+	assert.equal(localStorage.getItem('prism_data'), stored);
+	assert.equal(withFullNames(null), null);
+});

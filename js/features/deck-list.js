@@ -52,6 +52,7 @@ import { openDeckExportDialog } from "../modules/deck-export-panel.js";
 import { openDeckHistoryDialog } from "./deck-history-dialog.js";
 import { deckSourceSite } from "../modules/deck-source.js";
 import { canonicalizeCards, fetchCard } from "../modules/scryfall.js";
+import { fullNamesFor } from "../modules/card-names.js";
 import {
   initColorSwatches,
   resetDeckForm,
@@ -345,8 +346,10 @@ export async function handleEditConfirm() {
   // Spinner for the Scryfall round-trip — the only network-bound wait here.
   const saveBtn = state.elements.btnSubmitDeck;
   saveBtn?.setAttribute("loading", "");
+  let fullNames;
   try {
     await canonicalizeCards(parseResult.cards);
+    fullNames = await fullNamesFor(state.currentPrism, parseResult.cards);
   } catch (err) {
     console.warn("Card canonicalization failed, using raw names:", err.message);
   } finally {
@@ -366,7 +369,7 @@ export async function handleEditConfirm() {
   const listBefore = deck.cards;
   const plansBefore = state.currentPrism.landPlans; // startListEdit can put one back (#625)
   // Cards an earlier edit changed and nobody touched since count from before it (#565)
-  const beforeEdit = startListEdit(state.currentPrism, deck);
+  const beforeEdit = startListEdit(state.currentPrism, deck, fullNames);
   const oldCards = beforeEdit.cards;
   const beforeTallies = getMarkTallies();
   const beforeCards = processCards(state.currentPrism);

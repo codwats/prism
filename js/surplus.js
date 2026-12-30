@@ -4,7 +4,7 @@
 import { initLayout } from './layout.js';
 import { getAllPrisms, queueSurplusSync } from './modules/storage.js';
 import { parseSurplus, surplusCards, setSurplus, addSurplus, replaceSurplus, otherSurplus, takeOtherSurplus, surplusOwner, surplusText } from './modules/surplus.js';
-import { ownedCards, searchOwned } from './modules/owned-cards.js';
+import { ownedCards, searchOwned, surplusFor } from './modules/owned-cards.js';
 import { cardDetails, loadCardDetails } from './modules/card-details.js';
 import { wireCardPreview } from './modules/card-preview.js';
 import { downloadFile } from './modules/export.js';
@@ -19,6 +19,7 @@ const colorBoxes = () => [...$('surplus-colors').querySelectorAll('wa-checkbox')
 const cardOf = (el) => owned.find((card) => card.key === el.closest('li').dataset.key);
 const copiesOf = (cards) => cards.reduce((sum, card) => sum + card.quantity, 0);
 
+let lists = [[], []]; // the surplus list and the PRISMs, as last read
 let owned = [];
 let replacing = ''; // whose list the open Replace question is about
 let limit = ROWS;
@@ -53,12 +54,12 @@ $('surplus-rows').addEventListener('change', (e) => {
   const input = e.target.closest('[data-copies]');
   if (!input) return;
   const copies = Math.round(Number(input.value));
-  if (copies >= 1) edit(() => setSurplus([{ name: cardOf(input).name, quantity: copies }]));
+  if (copies >= 1) edit(() => setSurplus(surplusFor(cardOf(input), copies)));
   input.value = String(cardOf(input)?.surplus); // what was stored, whatever was typed
 });
 $('surplus-rows').addEventListener('click', (e) => {
   const button = e.target.closest('[data-remove]');
-  if (!button || !edit(() => setSurplus([{ name: cardOf(button).name, quantity: 0 }]))) return;
+  if (!button || !edit(() => setSurplus(surplusFor(cardOf(button), 0)))) return;
   if (!button.isConnected || button.closest('[hidden]')) $('surplus-summary').focus();
 });
 
@@ -84,12 +85,18 @@ function edit(change) {
 }
 
 function refresh() {
-  owned = ownedCards(surplusCards(), getAllPrisms());
+  lists = [surplusCards(), getAllPrisms()];
   const others = otherSurplus();
   $('surplus-other').hidden = others.length === 0;
   $('surplus-other-count').textContent = count(copiesOf(others));
-  render();
+  gather();
   loadDetails();
+}
+
+// Again whenever card data lands: it tells which rows are one card (#598).
+function gather() {
+  owned = ownedCards(...lists, cardDetails);
+  render();
 }
 
 // ---------------------------------------------------------------------------
@@ -264,7 +271,7 @@ async function loadDetails() {
   loading = true;
   failed = false;
   try {
-    await loadCardDetails(() => owned.map((card) => card.key), render);
+    await loadCardDetails(() => owned.map((card) => card.key), gather);
   } catch (err) {
     console.warn('Card data did not load:', err);
     failed = true;

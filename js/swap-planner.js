@@ -5,8 +5,9 @@
 
 import { initLayout } from './layout.js';
 import { initExtraGate } from './modules/membership.js';
-import { getCurrentPrism, savePrism } from './modules/storage.js';
+import { getCurrentPrism as storedPrism, savePrism } from './modules/storage.js';
 import { fetchCard, getCardAttributes } from './modules/scryfall.js';
+import { withFullNames } from './modules/card-names.js';
 import { loadJobIndex } from './modules/oracle-tags.js';
 import { rankComparables, mainType } from './modules/comparables.js';
 import { applySwap } from './modules/swap.js';
@@ -23,6 +24,8 @@ import { showError, showSuccess } from './core/notifications.js';
 const INTRO_KEY = 'prism_swap_intro_dismissed';
 const $ = (id) => document.getElementById(id);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// A card a deck was saved with one half of ("Ice") reads as the full card here (#598); the next save stores that.
+const getCurrentPrism = () => withFullNames(storedPrism());
 const commanderNames = (prism) => prism.decks.flatMap((d) => d.cards.filter((c) => c.isCommander).map((c) => c.name));
 
 let jobIndexReady = null;
@@ -89,6 +92,14 @@ async function search(name) {
   }
 }
 
+// Attributes of the cards `names` gives. Asked twice, the second time from the
+// cache: what a half stands for is known once it has been looked up.
+async function attributesFor(prism, names) {
+  await getCardAttributes([...new Set(names())]);
+  withFullNames(prism);
+  return getCardAttributes([...new Set(names())]);
+}
+
 async function runSearch(name, version) {
   const stale = () => version !== searchVersion;
   $('swap-incoming').hidden = true;
@@ -119,17 +130,16 @@ async function runSearch(name, version) {
   const jobIndex = await (jobIndexReady ?? loadJobIndex());
   // Commanders first (enough for eligibility), then every card in the decks
   // it fits; both only request what isn't cached.
-  const commanders = commanderNames(prism);
-  const first = rankComparables(prism, incoming, await getCardAttributes(commanders), jobIndex);
+  const first = rankComparables(prism, incoming, await getCardAttributes(commanderNames(prism)), jobIndex);
   if (stale()) return;
   if (first.reason === 'basic-land') {
     setStatus('A basic land has no Swap to plan. Pick a nonbasic card.');
     return;
   }
   const eligible = new Set(first.eligibleDecks.map((d) => d.deckId));
-  const deckCards = prism.decks.filter((d) => eligible.has(d.id)).flatMap((d) => d.cards.map((c) => c.name));
-  if (deckCards.length) setStatus('Comparing cards…');
-  const attributes = await getCardAttributes([...new Set([...commanders, ...deckCards])]);
+  if (eligible.size) setStatus('Comparing cards…');
+  const attributes = await attributesFor(prism, () => [...commanderNames(prism),
+    ...prism.decks.filter((d) => eligible.has(d.id)).flatMap((d) => d.cards.map((c) => c.name))]);
   if (stale()) return;
 
   const ranked = rankComparables(prism, incoming, attributes, jobIndex);
@@ -492,7 +502,7 @@ async function fillCutOptions(prism, swap, select, version) {
   const deck = prism.decks.find((d) => d.id === swap.deckId);
   let names;
   try {
-    const attributes = await getCardAttributes([...new Set([swap.incoming, ...commanderNames(prism), ...deck.cards.map((c) => c.name)])]);
+    const attributes = await attributesFor(prism, () => [swap.incoming, ...commanderNames(prism), ...deck.cards.map((c) => c.name)]);
     const incoming = attributes.get(swap.incoming);
     if (!incoming) throw new Error(`Scryfall couldn't match ${swap.incoming}.`);
     const ranked = rankComparables(prism, { name: swap.incoming, ...incoming }, attributes, await (jobIndexReady ?? loadJobIndex()));

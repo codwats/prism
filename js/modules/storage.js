@@ -239,6 +239,13 @@ function normalizeSplitGroups(prism, splitGroups, decks) {
     .filter(group => group.childDeckIds.length > 0);
 }
 
+// When the player last changed it: giving a card its full name (card-names.js,
+// #598) dates the deck to reach other devices, but is no edit that beats theirs.
+function getEditedAt(entity, fallback) {
+  const { renamed } = entity;
+  return renamed?.at && renamed.at === entity.updatedAt ? renamed.from : getEntityUpdatedAt(entity, fallback);
+}
+
 function pickNewerEntity(localEntity, cloudEntity, localFallback, cloudFallback) {
   const localUpdatedAt = getEntityUpdatedAt(localEntity, localFallback);
   const cloudUpdatedAt = getEntityUpdatedAt(cloudEntity, cloudFallback);
@@ -267,7 +274,7 @@ function mergeEntityCollection({
 
     if (localItem && cloudItem) {
       const baselineUpdatedAt = baselineUpdatedAts[id];
-      const localUpdatedAt = getEntityUpdatedAt(localItem, localFallback);
+      const localUpdatedAt = getEditedAt(localItem, localFallback);
       // Local was edited since last known-good sync → prefer local.
       // Guards against server-clock-ahead skew where the server trigger stamps
       // updated_at = now() (server time), making cloud.updatedAt > local.updatedAt
@@ -282,7 +289,7 @@ function mergeEntityCollection({
 
     if (localItem) {
       const baselineUpdatedAt = baselineUpdatedAts[id];
-      const localUpdatedAt = getEntityUpdatedAt(localItem, localFallback);
+      const localUpdatedAt = getEditedAt(localItem, localFallback);
 
       if (!baselineUpdatedAt || getTimestampMs(localUpdatedAt) > getTimestampMs(baselineUpdatedAt)) {
         merged.push(localItem);

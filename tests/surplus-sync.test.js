@@ -193,3 +193,23 @@ test('a list made signed out goes up with the first account; after that account 
 	});
 	assert.deepEqual(cloudSurplus('u2'), ['2 Sol Ring']);
 });
+
+// #598: the page shows both rows as one card, and changes only the rows it must.
+test('a list saved and synced with both halves of a card is one card on every device, and no copy is lost', async () => {
+	const { ownedCards, surplusFor } = await import('../js/modules/owned-cards.js');
+	const detailsOf = (name) => (/^(ice|fire)/i.test(name) ? { name: 'Fire // Ice' } : undefined);
+	const shown = () => ownedCards(L.surplusCards(), [], detailsOf);
+	const total = () => shown().map((c) => `${c.surplus} ${c.name}`);
+	await start('1 Ice', '3 Fire // Ice');
+	for (const device of ['A', 'B']) await on(device, T(2), () => assert.deepEqual(total(), ['4 Fire // Ice']));
+
+	// One more here, two more typed as "Ice" there, before either syncs.
+	await on('A', T(3), () => edit(() => L.setSurplus(surplusFor(shown()[0], 5)), []));
+	await on('B', T(3), () => add('2 Ice'));
+	for (const device of ['A', 'B', 'A']) await on(device, T(4), load);
+	for (const device of ['A', 'B']) await on(device, T(5), () => assert.deepEqual(total(), ['7 Fire // Ice'], `on ${device}`));
+
+	await on('B', T(6), () => edit(() => L.setSurplus(surplusFor(shown()[0], 0)), []));
+	await on('A', T(7), load);
+	await on('A', T(8), () => assert.deepEqual(total(), []));
+});
