@@ -484,6 +484,13 @@ export function handleTwoCommandersToggle(refs) {
 
 export const isConstructedForm = () => state.elements.deckFormat?.value === "constructed";
 
+// Web Awesome checks a field before its inner input redraws, so a new `required`
+// would count one update late, and an empty field no longer required block the submit.
+function setRequired(field, required) {
+  field.required = required;
+  field.updateComplete?.then(() => field.updateValidity());
+}
+
 /** Pick a format; Constructed empties the commander fields and drops the text's Commander section. */
 export function setDeckFormat(format) {
   const els = state.elements;
@@ -512,7 +519,7 @@ export function setDeckFormat(format) {
   // A hidden required field would block the native submit
   if (els.deckCommander) {
     els.deckCommander.hidden = noCommander;
-    els.deckCommander.required = !noCommander && !part;
+    setRequired(els.deckCommander, !noCommander && !part);
   }
   if (els.deckTwoCommanders) els.deckTwoCommanders.hidden = noCommander;
   if (els.deckCommanderGroup) els.deckCommanderGroup.hidden = noCommander; // or its gap stays
@@ -520,10 +527,10 @@ export function setDeckFormat(format) {
   if (els.deckFormat) els.deckFormat.hidden = !!part;
   if (els.deckName) {
     els.deckName.hidden = part === "base";
-    els.deckName.required = part !== "base";
+    setRequired(els.deckName, part !== "base");
   }
   if (els.deckSectionMark) els.deckSectionMark.hidden = part === "base";
-  if (els.deckList) els.deckList.required = part !== "cartridge"; // it can add nothing yet
+  if (els.deckList) setRequired(els.deckList, part !== "cartridge"); // it can add nothing yet
 }
 
 // Commanders the picker's switch to Constructed took the flag from.
