@@ -27,6 +27,7 @@ import {
 } from "../modules/processor.js";
 import { savePrism } from "../modules/storage.js";
 import { canonicalizeCards } from "../modules/scryfall.js";
+import { fullNamesFor, renameCards } from "../modules/card-names.js";
 import { keepPrintings } from "../modules/printings.js";
 import { watchListedRemovals, trackStalePoolMarks, trackStaleProxyMarks } from "../modules/swap.js";
 import {
@@ -585,11 +586,15 @@ export async function handleDeckSubmit(e) {
     const sourceUrl = state.addSourceUrl;
 
     // Canonicalize card names via Scryfall
+    let fullNames = new Map();
     try {
       await canonicalizeCards(parseResult.cards);
+      fullNames = await fullNamesFor(state.currentPrism, parseResult.cards);
     } catch (err) {
       console.warn("Card canonicalization failed, using raw names:", err.message);
     }
+    // A deck saved with one half of a card this one runs gets its full name (#598)
+    renameCards(state.currentPrism, fullNames);
 
     // Add-time hint (#150): a commander shared by two standalone decks is a
     // modeling mistake the split group already handles — one non-blocking

@@ -1,4 +1,5 @@
 // The redeem box on profile.html (#574): lifetime and 1-year codes, and /redeem.
+// Also the page's restore from the back/forward cache, which needs the same stand-in page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -67,8 +68,9 @@ const client = {
     return query;
   },
 };
+let windowListeners = {};
 globalThis.window = {
-  supabase: { createClient: () => client }, dispatchEvent() {}, addEventListener() {},
+  supabase: { createClient: () => client }, dispatchEvent() {}, addEventListener: (type, cb) => (windowListeners[type] ??= []).push(cb),
   matchMedia: () => ({ matches: false, addEventListener() {} }),
 };
 
@@ -80,6 +82,7 @@ let boots = 0;
 async function open({ search = '', user = USER, ...rest } = {}) {
   server = { entitled: false, subscription: null, rpcs: {}, redeems: [], ...rest };
   store.clear();
+  windowListeners = {};
   freshPage();
   clearEntitlementCache();
   globalThis.location = window.location = { hash: '', search, pathname: '/profile.html', origin: 'https://prism.example', reload() {} };
@@ -216,6 +219,17 @@ test('the end date follows the source that lasts longest', async () => {
   assert.match(await caption({ status: 'active', cancel_at_period_end: true, current_period_end: later }, IN_A_YEAR), /ends Mar 1, 2028/);
   // A Founder: the server gives no end date.
   assert.equal(await caption(null, null), 'Thanks for supporting PRISM.');
+});
+
+test('a page restored by Back from Stripe or Discord drops the spinner its button left with', async () => {
+  await open();
+  const spinning = [$('btn-manage-billing'), $('btn-connect-discord')];
+  const pageshow = persisted => windowListeners.pageshow.forEach(cb => cb({ persisted }));
+  for (const button of spinning) button.loading = true;
+  pageshow(false); // an ordinary load has nothing to reset
+  assert.deepEqual(spinning.map(b => b.loading), [true, true]);
+  pageshow(true);
+  assert.deepEqual(spinning.map(b => b.loading), [false, false]);
 });
 
 test('/redeem goes to the redeem box, and a hash on it (a linked code) survives', () => {

@@ -241,6 +241,9 @@ export function planSleeveReuse(prism) {
   const current = processCards(prism);
   const markedSet = new Set(prism.markedCards || []);
 
+  // A land that ever had a Land plan (#625): what its old sleeves were painted
+  // for isn't stored, so they are never suggested (#636).
+  const plannedLands = new Set(Object.keys({ ...prism.landPlans, ...prism.landPlanTimes }));
   const rowsByCard = new Map();
   for (const row of prism.removedCards || []) {
     // A stillInDeck row (#423) is a stale mark on a sleeve still in use: nothing freed.
@@ -248,6 +251,7 @@ export function planSleeveReuse(prism) {
     // sleeve keeps its row open; teach the matcher those marks if that misleads.
     if (typeof row?.cardName !== 'string' || row.stillInDeck || row.poolMark || row.proxyMark || removalOpenCopies(row) === 0) continue;
     const name = normalizeCardName(row.cardName);
+    if (plannedLands.has(name)) continue;
     if (!rowsByCard.has(name)) rowsByCard.set(name, []);
     rowsByCard.get(name).push(row);
   }
@@ -265,9 +269,15 @@ export function planSleeveReuse(prism) {
       const plain = markedSet.has(card.name);
       // A plain mark with no batch key predates them and never said how many
       // copies it covered: every copy is in a sleeve.
-      let sleeved = plain && !keys.length ? Infinity : keys
-        .filter(([key]) => !currentKeys.has(key))
-        .reduce((n, [, copies]) => n + copies, 0);
+      // Outdated ticks for the same decks are the same sleeves at other counts:
+      // only the largest counts (#632, as in dropOverclaimed).
+      const outdated = new Map(); // key without its count -> copies
+      for (const [key, copies] of keys) {
+        if (currentKeys.has(key)) continue;
+        const decks = key.slice(0, key.lastIndexOf('|'));
+        outdated.set(decks, Math.max(copies, outdated.get(decks) || 0));
+      }
+      let sleeved = plain && !keys.length ? Infinity : [...outdated.values()].reduce((n, copies) => n + copies, 0);
       // A single-batch Done whose batch key went stale: the card gained copies.
       const gained = plain && keys.length > 0 && card.batches.length === 1 && !markedSet.has(card.batches[0].key);
       return card.batches

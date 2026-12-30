@@ -3,6 +3,7 @@
 // markedCards, the mark times or the PRISM a cloud save would upload.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 const store = new Map();
 const realStorage = {

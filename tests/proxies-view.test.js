@@ -2,6 +2,7 @@
 // Clear, and the Filters button names it only where it applies.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {}, clear() {} };
 globalThis.document = {

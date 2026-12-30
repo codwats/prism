@@ -31,7 +31,8 @@ everyone while `payment_enforcement` is false. Both the RLS policies and
 
 ## What is gated
 
-INSERT on `prisms` and INSERT on `decks`. Nothing else.
+INSERT on `prisms` and INSERT on `decks`, and `save_prism_decks` (#597), which
+stands in for the upsert of `decks` that the INSERT policy refused. Nothing else.
 
 - **Not `deck_cards`.** `replace_deck_cards` (`supabase-schema.sql:194`)
   implements a decklist edit as DELETE + INSERT, so gating INSERT there would

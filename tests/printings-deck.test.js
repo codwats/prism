@@ -2,7 +2,7 @@
 // and two-device sync: which printing a card shows, and that none is lost.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beforeCardWrite, on, reset } from './helpers/two-devices.mjs';
+import { beforeDeckWrite, on, reset } from './helpers/two-devices.mjs';
 
 // Permissive DOM fakes for the build-page handlers (as in restore-decklist.test.js).
 function fakeElement() {
@@ -200,7 +200,7 @@ test('of two picks uploaded at once, the cloud keeps the newer', async () => {
 	await A(0, async () => { start(); await S.forceSyncCurrentPrism(); });
 	await B(1, () => S.syncWithSupabase());
 	await B(2, () => pick('Sol Ring', 'c21/263'));
-	beforeCardWrite.set('Alpha', () => A(3, async () => { pick('Sol Ring', 'ltc/284'); await S.forceSyncCurrentPrism(); }));
+	beforeDeckWrite.set('Alpha', () => A(3, async () => { pick('Sol Ring', 'ltc/284'); await S.forceSyncCurrentPrism(); }));
 	await B(2, () => S.forceSyncCurrentPrism());
 	await B(4, () => S.syncWithSupabase());
 	assert.equal(await B(4, () => shown('Sol Ring')), 'ltc/284');

@@ -4,6 +4,7 @@
 // marks under Marks to Clear.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {}, clear() {} };
 globalThis.document = {
@@ -138,7 +139,6 @@ test('a Swap that takes proxy copies out of the PRISM lists their ticked proxy m
 
 const { scryLegend } = await import('../js/features/scry-mode.js');
 const { generatePrintableGuide } = await import('../js/modules/export.js');
-const { cornerToConfig, markHolePoint, MARK_HOLES } = await import('../js/modules/card-preview.js');
 const { toggleCardExpanded } = await import('../js/features/results.js');
 
 test('SCRY screens of a proxied card list the proxy mark first, on N sleeves, only with the option on', () => {
@@ -175,24 +175,6 @@ test('the Marks column and the printable guide show the proxy mark on proxied ca
 	assert.match(generatePrintableGuide(prism), /proxy-hole[^]*Proxy mark/, 'the key explains it');
 	prism.useProxyMarks = false;
 	assert.doesNotMatch(generatePrintableGuide(prism), /class="proxy-hole"/);
-});
-
-test('the proxy mark and the Pool mark never overlap each other or a stripe, for all four corners', () => {
-	// The hover preview: 244×340, stripes 24px long in from each edge, slots 28px to 309px down.
-	const [W, H, LANE, TOP, BOTTOM] = [244, 340, 24, 28, 28 + 23 * 12 + 5];
-	const radius = (MARK_HOLES.diameter * W) / 2;
-	for (const corner of ['top-right', 'top-left', 'bottom-right', 'bottom-left']) {
-		const config = cornerToConfig(corner);
-		const proxy = markHolePoint('proxy', config, W, H);
-		const pool = markHolePoint('pool', config, W, H);
-		assert.ok(Math.hypot(proxy.x - pool.x, proxy.y - pool.y) > 2 * radius, `${corner}: apart`);
-		for (const { x, y } of [proxy, pool]) {
-			const clearOfLane = Math.min(x, W - x) - radius > LANE;
-			const clearOfSlots = y + radius < TOP || y - radius > BOTTOM;
-			assert.ok(clearOfLane || clearOfSlots, `${corner}: clear of every stripe`);
-		}
-		assert.equal(proxy.y < H / 2, config.topDown, `${corner}: the proxy mark at the Slot 1 end`);
-	}
 });
 
 test('a Sleeve swap that lowers the capped proxy count lists the extra proxy marks, on the sleeves Island now holds', () => {

@@ -5,6 +5,7 @@
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
 import { removalKey, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
+import { renamedAs, shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
 import { getSupabase, isConfigured } from './supabase-client.js';
@@ -172,6 +173,7 @@ function getPrismBaseline(storage, prismId) {
   baseline.deletedSplitGroups = baseline.deletedSplitGroups || {};
   baseline.plannedSwapUpdatedAts = baseline.plannedSwapUpdatedAts || {};
   baseline.deletedPlannedSwaps = baseline.deletedPlannedSwaps || {};
+  baseline.deletedDeckCopies = baseline.deletedDeckCopies || {};
 
   return baseline;
 }
@@ -186,6 +188,21 @@ function stampAfter(time, floor) {
   const floorMs = getTimestampMs(floor);
   return getTimestampMs(time) > floorMs ? time : new Date(floorMs + 1).toISOString();
 }
+
+// What the slot repair stamps a deck or group it moves (#596): just after the version
+// it moved, not the clock, so a delete made after that version still wins. Plus the
+// slot, so two devices that pick different slots never stamp alike and end on one.
+// In steps of 3 ms: a rename steps 2 (card-names.js), so it never shares a date with
+// a repair of the same version.
+function slotMoveStamp(updatedAt, slot) {
+  return new Date(getTimestampMs(updatedAt) + 3 * slot).toISOString();
+}
+
+// Where a player's change to `version` starts on a clock that is behind it (148 ms on):
+// past every date a repair or rename gives that version, renamed and repaired too
+// (so 49, not 48). An edit of a repaired deck is then past a delete of the deck
+// before the repair, as it is when the clocks are right.
+const stampPlayer = (time, version) => stampAfter(time, slotMoveStamp(version, 49));
 
 function getEntityUpdatedAt(entity, fallback = null) {
   return entity?.updatedAt || fallback || null;
@@ -231,6 +248,13 @@ function normalizeSplitGroups(prism, splitGroups, decks) {
     .filter(group => group.childDeckIds.length > 0);
 }
 
+// When the player last changed it: giving a card its full name (card-names.js,
+// #598) dates the deck to reach other devices, but is no edit that beats theirs.
+function getEditedAt(entity, fallback) {
+  const { renamed } = entity;
+  return renamed?.at && renamed.at === entity.updatedAt ? renamed.from : getEntityUpdatedAt(entity, fallback);
+}
+
 function pickNewerEntity(localEntity, cloudEntity, localFallback, cloudFallback) {
   const localUpdatedAt = getEntityUpdatedAt(localEntity, localFallback);
   const cloudUpdatedAt = getEntityUpdatedAt(cloudEntity, cloudFallback);
@@ -259,7 +283,7 @@ function mergeEntityCollection({
 
     if (localItem && cloudItem) {
       const baselineUpdatedAt = baselineUpdatedAts[id];
-      const localUpdatedAt = getEntityUpdatedAt(localItem, localFallback);
+      const localUpdatedAt = getEditedAt(localItem, localFallback);
       // Local was edited since last known-good sync → prefer local.
       // Guards against server-clock-ahead skew where the server trigger stamps
       // updated_at = now() (server time), making cloud.updatedAt > local.updatedAt
@@ -274,7 +298,7 @@ function mergeEntityCollection({
 
     if (localItem) {
       const baselineUpdatedAt = baselineUpdatedAts[id];
-      const localUpdatedAt = getEntityUpdatedAt(localItem, localFallback);
+      const localUpdatedAt = getEditedAt(localItem, localFallback);
 
       if (!baselineUpdatedAt || getTimestampMs(localUpdatedAt) > getTimestampMs(baselineUpdatedAt)) {
         merged.push(localItem);
@@ -341,6 +365,7 @@ const withoutPrintings = (decks = []) => decks.map(deck => ({
 }));
 
 function rebasePrism(base, mine, theirs) {
+  [base, mine, theirs] = shareFullNames([base, mine, theirs]);
   const next = { ...theirs };
   // One record: its own timestamp decides, as in mergePrismVersions (newer wins, ties mine).
   const ownTimed = [
@@ -405,11 +430,14 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   // and its change is not reverted
   // (#502, #542). Only a time this save changed is stamped. Rewrites the
   // caller's objects, so its next save starts from them.
-  const stampChanged = (items, previousItems, keyOf, field) => {
+  // A time already later stays: it can be a repair's or a rename's.
+  const stampChanged = (items, previousItems, keyOf, field, stamp = stampPlayer) => {
     const before = new Map((previousItems || []).map(item => [keyOf(item), item]));
     for (const item of items || []) {
       const old = before.get(keyOf(item));
-      if (old && item[field] && item[field] !== old[field]) item[field] = stampAfter(item[field], old[field]);
+      if (old && item[field] && item[field] !== old[field] && getTimestampMs(item[field]) <= getTimestampMs(old[field])) {
+        item[field] = stamp(item[field], old[field]);
+      }
     }
   };
   const byId = item => item.id;
@@ -421,27 +449,33 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   stampChanged(nextPrism.decks, previousPrism?.decks, byId, 'updatedAt');
   stampChanged(nextPrism.splitGroups, previousPrism?.splitGroups, byId, 'updatedAt');
   stampChanged(nextPrism.plannedSwaps, previousPrism?.plannedSwaps, byId, 'updatedAt');
-  stampChanged(nextPrism.tokenChoices, previousPrism?.tokenChoices, tokenChoiceKey, 'updatedAt');
+  stampChanged(nextPrism.tokenChoices, previousPrism?.tokenChoices, tokenChoiceKey, 'updatedAt', stampAfter);
   // A restored backup can hold a malformed row; mergeRemovedCards skips it, so skip it here too.
   stampChanged(nextPrism.removedCards?.filter(isRemovedCardRow), previousPrism?.removedCards?.filter(isRemovedCardRow),
-    removalKey, 'removedAt');
+    removalKey, 'removedAt', stampAfter);
   const previousDecks = new Map((previousPrism?.decks || []).map(deck => [deck.id, deck]));
   const previousGroups = new Map((previousPrism?.splitGroups || []).map(group => [group.id, group]));
   const deletedAt = nextPrism.updatedAt || new Date().toISOString();
+  // Past any slot repair of that version elsewhere, whatever this clock says (#596).
+  const stampDelete = item => stampPlayer(deletedAt, item.updatedAt);
 
   for (const deckId of previousDeckIds) {
     if (!nextDeckIds.has(deckId)) {
-      baseline.deletedDecks[deckId] = stampAfter(deletedAt, previousDecks.get(deckId).updatedAt);
+      const deck = previousDecks.get(deckId);
+      baseline.deletedDecks[deckId] = stampDelete(deck);
+      // Only a deck the cloud has had can be repaired by another device's old page.
+      if (baseline.deckUpdatedAts[deckId]) baseline.deletedDeckCopies[deckId] = { slot: deck.stripePosition, content: deckContent(deck) };
     }
   }
 
   for (const deckId of nextDeckIds) {
     delete baseline.deletedDecks[deckId];
+    delete baseline.deletedDeckCopies[deckId];
   }
 
   for (const groupId of previousGroupIds) {
     if (!nextGroupIds.has(groupId)) {
-      baseline.deletedSplitGroups[groupId] = stampAfter(deletedAt, previousGroups.get(groupId).updatedAt);
+      baseline.deletedSplitGroups[groupId] = stampDelete(previousGroups.get(groupId));
     }
   }
 
@@ -454,7 +488,9 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   // A time never goes back, so a copy without them (a backup restored over
   // this PRISM, a stale page's rebase) keeps storage's. Written onto the
   // caller's copy too, so its next save starts from them.
-  const previousMarks = new Set(previousPrism?.markedCards || []);
+  // A tick a rename moved to the full name is no change (#598); one it dropped is.
+  const renamedPrevious = previousPrism && renamedAs(previousPrism, nextPrism);
+  const previousMarks = new Set([...(previousPrism?.markedCards || []), ...(renamedPrevious?.markedCards || [])]);
   const nextMarks = new Set(nextPrism.markedCards || []);
   const changed = [
     ...[...nextMarks].filter(key => !previousMarks.has(key)),
@@ -467,7 +503,7 @@ function recordLocalPrismChanges(storage, previousPrism, nextPrism) {
   };
   nextPrism.markTimes = withChangeTimes(nextPrism.markTimes, previousPrism?.markTimes, changed);
   // Proxy counts the same way, per card name (#547).
-  const previousProxies = previousPrism?.proxies || {};
+  const previousProxies = renamedPrevious?.proxies || {};
   const nextProxies = nextPrism.proxies || {};
   const changedProxies = [...new Set([...Object.keys(previousProxies), ...Object.keys(nextProxies)])]
     .filter(name => previousProxies[name] !== nextProxies[name]);
@@ -520,6 +556,11 @@ function recordPrismBaseline(storage, prism) {
     [baseline.deletedPlannedSwaps, held?.plannedSwaps]
   ]) {
     for (const { id } of items || []) delete tombstones[id];
+  }
+  // The cloud no longer has a deck this upload left out, so no page can repair it there.
+  const uploaded = new Set((prism.decks || []).map(deck => deck.id));
+  for (const id of Object.keys(baseline.deletedDeckCopies)) {
+    if (!uploaded.has(id) || !baseline.deletedDecks[id]) delete baseline.deletedDeckCopies[id];
   }
 }
 
@@ -605,8 +646,16 @@ function pruneSyncState(storage) {
   }
 }
 
+// The updated_at of a deck row whose cards are not saved yet.
+const EPOCH = new Date(0).toISOString();
+
+// The split_groups a cloud read returned, untouched: a save sends them back as
+// what it read (#597). A Symbol, so storage never holds them.
+const GROUPS_AS_READ = Symbol('splitGroupsAsRead');
+
 function buildPrismFromRow(prism) {
   return {
+    [GROUPS_AS_READ]: prism.split_groups || [],
     id: prism.id,
     name: prism.name,
     createdAt: prism.created_at,
@@ -729,6 +778,8 @@ export function mergePrismVersions(localPrism, cloudPrism, prismBaseline) {
     deletedDecks: {},
     deletedSplitGroups: {}
   };
+  coverOldSlotRepairs(cloudPrism, baseline);
+  [localPrism, cloudPrism] = shareFullNames([localPrism, cloudPrism]);
   const localUpdatedAt = localPrism.updatedAt || localPrism.createdAt || null;
   const cloudUpdatedAt = cloudPrism.updatedAt || cloudPrism.createdAt || null;
   const basePrism = getTimestampMs(localUpdatedAt) >= getTimestampMs(cloudUpdatedAt)
@@ -896,6 +947,38 @@ function withOwnRemovalRows(prism) {
   return { ...prism, removedCards: prism.removedCards.map(row => ({ ...row })) };
 }
 
+// Where the repair below moves a deck or group from a slot another holds.
+function repairSlot(prism, item, slot) {
+  return item.splitGroupId ? getNextVariantPosition(prism) : getNextStripePosition(prism, slot > 24 ? 'b' : 'a');
+}
+
+// What a player can edit on a deck, bar its slot, the same from here or from the cloud.
+function deckContent({ name, color, bracket, splitGroupId, sourceUrl, cards = [] }) {
+  return stable([name, color, bracket, splitGroupId || null, sourceUrl || null, cards.map(card => stable([
+    card.name, card.quantity || 1, !!card.isCommander, !!card.isBasicLand, card.sleeve || null, !!card.isSideboard
+  ])).sort()]);
+}
+
+// A page open since before #596 stamps a deck its slot repair moves with the clock,
+// so it reads as edited after a delete made here. The repair, not a player, moved it
+// when the cloud has the deck as deleted here but on the slot the repair picks, and its
+// old slot is held by one there since before the move (a player's Move swaps the two).
+// The tombstone then covers that stamp, for the merge and the cloud delete alike.
+// shortcut: for the rollout only; remove with deletedDeckCopies once no such page can be open.
+function coverOldSlotRepairs(cloudPrism, baseline) {
+  for (const [id, { slot, content }] of Object.entries(baseline.deletedDeckCopies || {})) {
+    const deck = cloudPrism.decks?.find(d => d.id === id);
+    const deletedAt = baseline.deletedDecks?.[id]; // such a page in this browser clears it and leaves the copy
+    if (!deck || !deletedAt || getTimestampMs(deck.updatedAt) <= getTimestampMs(deletedAt)) continue;
+    const others = { ...cloudPrism, decks: cloudPrism.decks.filter(d => d !== deck) };
+    const holder = others.decks.find(d => d.stripePosition === slot) || cloudPrism.splitGroups?.find(g => g.sideAPosition === slot);
+    if (holder && getTimestampMs(holder.updatedAt) < getTimestampMs(deck.updatedAt)
+      && deck.stripePosition === repairSlot(others, deck, slot) && deckContent(deck) === content) {
+      baseline.deletedDecks[id] = deck.updatedAt;
+    }
+  }
+}
+
 // #505: two devices that each took the next free slot offline merge both
 // occupants onto it. The one that took it first (a variant took it when its
 // group split) keeps it, the other moves to the next free slot on its side.
@@ -912,9 +995,9 @@ function separateSharedSlots(prism) {
   const held = new Set();
   for (const { item, slot, isGroup } of occupants) {
     if (!held.has(slot)) { held.add(slot); continue; }
-    const to = item.splitGroupId ? getNextVariantPosition(next) : getNextStripePosition(next, slot > 24 ? 'b' : 'a');
+    const to = repairSlot(next, item, slot);
     if (to === null) continue; // all 48 slots taken: nowhere to move it
-    const moved = { ...item, updatedAt: stampAfter(new Date().toISOString(), item.updatedAt) };
+    const moved = { ...item, updatedAt: slotMoveStamp(getEntityUpdatedAt(item, next.updatedAt), to) };
     next = isGroup
       ? { ...next, splitGroups: next.splitGroups.map(group => group.id === item.id ? { ...moved, sideAPosition: to } : group) }
       : { ...next, decks: next.decks.map(deck => deck.id === item.id ? { ...moved, stripePosition: to } : deck) };
@@ -927,10 +1010,10 @@ function separateSharedSlots(prism) {
 // RPC MIGRATION FALLBACK
 // ============================================
 
-// When the Supabase project is missing the `replace_deck_cards` RPC (schema
-// migration never run), we fall back to a non-atomic DELETE + INSERT so the
-// app keeps syncing. Per-session flags avoid retrying the missing RPC and
-// spamming the user with toasts.
+// When the Supabase project is missing the `save_prism_decks` RPC (schema
+// migration never run), we fall back to separate writes so the app keeps
+// syncing. Per-session flags avoid retrying the missing RPC and spamming the
+// user with toasts.
 let rpcUnavailable = false;
 let migrationToastShown = false;
 
@@ -946,9 +1029,9 @@ function notifyMigrationMissing() {
   if (migrationToastShown) return;
   migrationToastShown = true;
   console.warn(
-    'replace_deck_cards RPC not found in Supabase project. ' +
-    'Falling back to manual DELETE + INSERT on deck_cards. ' +
-    'Run supabase-schema.sql in the Supabase SQL Editor to restore atomic card sync.'
+    'save_prism_decks RPC not found in Supabase project. ' +
+    'Falling back to separate writes of decks, cards and split groups. ' +
+    'Run supabase-schema.sql in the Supabase SQL Editor to restore atomic deck sync.'
   );
   showToast(
     'Sync is using a fallback. Run supabase-schema.sql in your Supabase SQL Editor to enable atomic card sync.',
@@ -957,31 +1040,59 @@ function notifyMigrationMissing() {
   );
 }
 
-async function replaceDeckCardsFallback(supabase, deckId, localCards, deckUpdatedAt) {
+async function replaceDeckCardsFallback(supabase, { row, cards }) {
   const { error: delError } = await supabase
     .from('deck_cards')
     .delete()
-    .eq('deck_id', deckId);
+    .eq('deck_id', row.id);
 
   if (delError) return delError;
 
-  if (localCards.length === 0) return null;
+  if (cards.length === 0) return null;
 
   const { error: insError } = await supabase
     .from('deck_cards')
-    .insert(localCards.map(card => ({
-      deck_id: deckId,
-      card_name: card.name,
-      quantity: card.quantity || 1,
-      is_commander: !!card.isCommander,
-      is_basic_land: !!card.isBasicLand,
-      sleeve: card.sleeve || null,
-      is_sideboard: !!card.isSideboard,
-      printing: card.printing || null,
-      created_at: deckUpdatedAt
-    })));
+    .insert(cards.map(card => ({ ...card, deck_id: row.id, created_at: row.updated_at })));
 
   return insError || null;
+}
+
+// What save_prism_decks does, one write at a time and checked for Membership only:
+// a deck or split another device saves meanwhile is written over (#513, #597).
+async function saveDecksFallback(supabase, prism, cloudPrism, decks, deletedDecks) {
+  const write = async (what, request) => {
+    const { error } = await request;
+    if (error) console.error(`Error ${what} in Supabase:`, error);
+    return !error;
+  };
+
+  // As save_prism_decks does: no policy gates replacing cards or deleting a deck.
+  const { data: entitled } = await supabase.rpc('is_entitled');
+  if (!entitled) return false;
+
+  // A new deck's row goes up at the epoch, and every row gets its real
+  // updated_at once its cards are saved: a device pulling in between must not
+  // record the new timestamp with the old cards (#503).
+  const newRows = decks.filter(deck => deck.expected === EPOCH).map(({ row }) => ({ ...row, updated_at: EPOCH }));
+  if (newRows.length > 0 && !(await write('adding decks', supabase.from('decks').upsert(newRows, { onConflict: 'id' })))) return false;
+
+  // One failing deck doesn't leave the ones after it without cards.
+  const saved = [];
+  for (const deck of decks) {
+    const error = await replaceDeckCardsFallback(supabase, deck);
+    if (error) console.error('Error replacing cards for deck', deck.row.name, ':', error);
+    else saved.push(deck.row);
+  }
+  if (saved.length > 0 && !(await write('stamping saved decks', supabase.from('decks').upsert(saved, { onConflict: 'id' })))) return false;
+
+  if (!(await write('saving split groups', supabase.from('prisms')
+    .update({ split_groups: prism.splitGroups || [] }).eq('id', prism.id)))) return false;
+
+  for (const { id } of cloudPrism?.decks || []) {
+    if (deletedDecks[id] && !(await write('deleting a removed deck', supabase.from('decks')
+      .delete().eq('id', id).lte('updated_at', deletedDecks[id])))) return false;
+  }
+  return saved.length === decks.length;
 }
 
 // ============================================
@@ -1118,11 +1229,79 @@ export function getLastCloudSyncDate(prismId) {
 }
 
 /**
+ * Save a PRISM's decks, cards and split groups, all or nothing (#597): the
+ * server refuses when another device saved the split groups or one of the decks
+ * since `cloudPrism` was read. The next sync merges that and writes again.
+ */
+async function saveDecksToSupabase(supabase, prism, cloudPrism, prismUpdatedAt) {
+  const cloudDecks = new Map((cloudPrism?.decks || []).map(deck => [deck.id, deck]));
+  const decks = (prism.decks || []).map(deck => {
+    const cloudDeck = cloudDecks.get(deck.id);
+    const deckUpdatedAt = deck.updatedAt || prismUpdatedAt;
+    return {
+      // A new column goes here and in save_prism_decks.
+      row: {
+        id: deck.id,
+        prism_id: prism.id,
+        name: deck.name,
+        color: deck.color,
+        bracket: deck.bracket,
+        stripe_position: deck.stripePosition,
+        sort_order: deck.stripePosition,
+        split_group_id: deck.splitGroupId || null,
+        created_at: deck.createdAt || cloudDeck?.createdAt || deckUpdatedAt,
+        updated_at: deckUpdatedAt,
+        cards_updated_at: deck.cardsUpdatedAt || null,
+        source_url: deck.sourceUrl || null
+      },
+      // What the save read. A deck the cloud copy lacks is new, or its cards never arrived.
+      expected: cloudDeck ? cloudDeck.updatedAt : EPOCH,
+      cards: (deck.cards || []).map(card => ({
+        card_name: card.name,
+        quantity: card.quantity || 1,
+        is_commander: !!card.isCommander,
+        is_basic_land: !!card.isBasicLand,
+        sleeve: card.sleeve || null,
+        is_sideboard: !!card.isSideboard,
+        printing: card.printing || null
+      }))
+    };
+  });
+
+  // Delete only decks this device deleted, and has not seen edited since: the
+  // merge's rule, compared by the server. A deck merely absent here may have
+  // been uploaded by another device after this save's merge (#594).
+  const held = new Set(decks.map(({ row }) => row.id));
+  const deletedDecks = Object.fromEntries(
+    Object.entries(getPrismBaseline(loadStorage(), prism.id).deletedDecks).filter(([id]) => !held.has(id))
+  );
+
+  if (!rpcUnavailable) {
+    const { error } = await supabase.rpc('save_prism_decks', {
+      p_prism_id: prism.id,
+      p_decks: decks.map(({ row, expected, cards }) => ({ ...row, expected_updated_at: expected, cards })),
+      p_split_groups: prism.splitGroups || [],
+      p_expected_split_groups: cloudPrism?.[GROUPS_AS_READ] || [],
+      p_deleted_decks: deletedDecks
+    });
+    if (!error) return true;
+    if (!isFunctionNotFoundError(error)) {
+      console.error('Error saving decks to Supabase:', error);
+      return false;
+    }
+    rpcUnavailable = true;
+    notifyMigrationMissing();
+  }
+  return saveDecksFallback(supabase, prism, cloudPrism, decks, deletedDecks);
+}
+
+/**
  * Save a PRISM to Supabase
  * @param {Object} prism - The PRISM to save
- * @param {boolean} inCloud - whether this account's cloud holds it already
+ * @param {Object|null} cloudPrism - this account's cloud copy that `prism` was
+ *   merged with, null when the cloud has none
  */
-async function savePrismToSupabase(prism, inCloud) {
+async function savePrismToSupabase(prism, cloudPrism) {
   const supabase = getSupabase();
   const user = getCurrentUser();
   if (!supabase || !user) return false;
@@ -1131,7 +1310,7 @@ async function savePrismToSupabase(prism, inCloud) {
   // it is refused here (#579). One that was uploaded is the server's to refuse:
   // it can tell when that account has been deleted.
   const { accountId, uploaded } = getPrismBaseline(loadStorage(), prism.id);
-  if (!inCloud && accountId && accountId !== user.id && !uploaded) {
+  if (!cloudPrism && accountId && accountId !== user.id && !uploaded) {
     localOnlyPrisms.set(prism.id, 'other-account');
     return false;
   }
@@ -1139,14 +1318,17 @@ async function savePrismToSupabase(prism, inCloud) {
   try {
     const prismUpdatedAt = prism.updatedAt || new Date().toISOString();
 
-    // Upsert the prism (including split groups as JSONB)
+    // Decks first when the cloud has the PRISM: a save they refuse then leaves
+    // the other device's marks alone too. A new PRISM's decks need its row.
+    if (cloudPrism && !(await saveDecksToSupabase(supabase, prism, cloudPrism, prismUpdatedAt))) return false;
+
+    // Without split_groups, which the decks' save writes.
     const { error: prismError } = await supabase
       .from('prisms')
       .upsert({
         id: prism.id,
         user_id: user.id,
         name: prism.name,
-        split_groups: prism.splitGroups || [],
         marked_cards: prism.markedCards || [],
         marked_cards_updated_at: prism.markedCardsUpdatedAt || null,
         mark_times: prism.markTimes || {},
@@ -1190,156 +1372,13 @@ async function savePrismToSupabase(prism, inCloud) {
     }
     localOnlyPrisms.delete(prism.id);
 
-    const { data: existingDeckRows, error: existingDecksError } = await supabase
-      .from('decks')
-      .select('id, created_at, updated_at')
-      .eq('prism_id', prism.id);
-
-    if (existingDecksError) {
-      console.error('Error loading existing decks before sync:', existingDecksError);
-      return false;
-    }
-
-    const existingDeckMap = new Map((existingDeckRows || []).map(deck => [deck.id, deck]));
-    const localDeckIds = (prism.decks || []).map(deck => deck.id);
-    const localDeckIdSet = new Set(localDeckIds);
-
-    // A deck row keeps its cloud updated_at (epoch for a new deck) until its
-    // cards are saved: a device pulling between a failed card write and the
-    // retry must not record the new timestamp with the old cards (#503).
-    const deckRow = (deck, updatedAt) => {
-      const deckUpdatedAt = deck.updatedAt || prismUpdatedAt;
-      return {
-        id: deck.id,
-        prism_id: prism.id,
-        name: deck.name,
-        color: deck.color,
-        bracket: deck.bracket,
-        stripe_position: deck.stripePosition,
-        sort_order: deck.stripePosition,
-        split_group_id: deck.splitGroupId || null,
-        created_at: deck.createdAt || existingDeckMap.get(deck.id)?.created_at || deckUpdatedAt,
-        updated_at: updatedAt,
-        cards_updated_at: deck.cardsUpdatedAt || null,
-        source_url: deck.sourceUrl || null
-      };
-    };
-    const stagedUpdatedAt = deck => existingDeckMap.get(deck.id)?.updated_at || new Date(0).toISOString();
-
-    // An existing deck's row goes up without updated_at, so a save another
-    // device made since the read above keeps its stamp and the RPC's expected
-    // check below sees it. A new deck gets the epoch.
-    const stagedRows = [
-      (prism.decks || []).filter(deck => existingDeckMap.has(deck.id)).map(deck => {
-        const row = deckRow(deck, null);
-        delete row.updated_at;
-        return row;
-      }),
-      (prism.decks || []).filter(deck => !existingDeckMap.has(deck.id)).map(deck => deckRow(deck, stagedUpdatedAt(deck))),
-    ];
-    for (const rows of stagedRows) {
-      if (rows.length === 0) continue;
-      const { error: decksUpsertError } = await supabase
-        .from('decks')
-        .upsert(rows, { onConflict: 'id' });
-
-      if (decksUpsertError) {
-        console.error('Error upserting decks to Supabase:', decksUpsertError);
-        return false;
-      }
-    }
-
-    // Replace all cards per deck atomically via RPC, which stamps the deck's real
-    // updated_at in the same transaction and writes nothing if another device
-    // saved the deck since stage 1 (#513). Continue on per-deck failure
-    // so a single failing deck doesn't leave all subsequent decks without cards.
-    // If the RPC is missing from the project (schema migration not yet run),
-    // fall back to a non-atomic DELETE + INSERT for the rest of this session.
-    let anyCardFailed = false;
-    const cardsSavedDecks = [];
-    for (const deck of prism.decks || []) {
-      const deckUpdatedAt = deck.updatedAt || prismUpdatedAt;
-      const localCards = deck.cards || [];
-
-      let cardError = null;
-
-      if (!rpcUnavailable) {
-        const { data: cardsSaved, error: replaceCardsError } = await supabase.rpc('replace_deck_cards', {
-          p_deck_id: deck.id,
-          p_cards: localCards.map(card => ({
-            card_name: card.name,
-            quantity: card.quantity || 1,
-            is_commander: card.isCommander || false,
-            is_basic_land: card.isBasicLand || false,
-            sleeve: card.sleeve || null,
-            is_sideboard: !!card.isSideboard,
-            printing: card.printing || null
-          })),
-          p_created_at: deckUpdatedAt,
-          p_updated_at: deckUpdatedAt,
-          p_expected_updated_at: stagedUpdatedAt(deck)
-        });
-
-        if (replaceCardsError) {
-          if (isFunctionNotFoundError(replaceCardsError)) {
-            rpcUnavailable = true;
-            notifyMigrationMissing();
-          } else {
-            cardError = replaceCardsError;
-          }
-        } else if (cardsSaved === false) {
-          // The next sync merges the other device's version in and writes again.
-          cardError = { message: 'deck saved on another device during this save; retrying next sync' };
-        }
-      }
-
-      if (rpcUnavailable && !cardError) {
-        cardError = await replaceDeckCardsFallback(supabase, deck.id, localCards, deckUpdatedAt);
-      }
-
-      if (cardError) {
-        console.error('Error replacing cards for deck', deck.name, ':', cardError);
-        anyCardFailed = true;
-        // Continue rather than bailing — other decks should still be saved.
-      } else if (rpcUnavailable && Date.parse(deckUpdatedAt) !== Date.parse(stagedUpdatedAt(deck))) {
-        cardsSavedDecks.push(deckRow(deck, deckUpdatedAt));
-      }
-    }
-
-    // The fallback can't stamp inside its write: decks it saved get their real
-    // updated_at here, unconditionally (#513's race stays open on that path).
-    if (cardsSavedDecks.length > 0) {
-      const { error: stampError } = await supabase
-        .from('decks')
-        .upsert(cardsSavedDecks, { onConflict: 'id' });
-      if (stampError) {
-        console.error('Error stamping saved decks in Supabase:', stampError);
-        return false;
-      }
-    }
-
-    // Delete only decks this device deleted, and has not seen edited since: the
-    // merge's rule, compared by the server. A deck merely absent here may have
-    // been uploaded by another device after this save's merge (#594).
-    const { deletedDecks } = getPrismBaseline(loadStorage(), prism.id);
-    for (const { id } of existingDeckRows || []) {
-      if (localDeckIdSet.has(id) || !deletedDecks[id]) continue;
-      const { error: deleteDeckError } = await supabase
-        .from('decks')
-        .delete()
-        .eq('id', id)
-        .lte('updated_at', deletedDecks[id]);
-
-      if (deleteDeckError) {
-        console.error('Error deleting removed deck from Supabase:', deleteDeckError);
-        return false;
-      }
-    }
+    if (!cloudPrism && !(await saveDecksToSupabase(supabase, prism, null, prismUpdatedAt))) return false;
 
     // Planned swaps (#364) after the decks they reference. A swap whose deck
     // is gone waits for the Swap Queue to drop it; its cloud row went with
     // the deck.
-    const plannedSwaps = (prism.plannedSwaps || []).filter(swap => localDeckIdSet.has(swap.deckId));
+    const deckIds = new Set((prism.decks || []).map(deck => deck.id));
+    const plannedSwaps = (prism.plannedSwaps || []).filter(swap => deckIds.has(swap.deckId));
     if (plannedSwaps.length > 0) {
       const { error: swapsUpsertError } = await supabase
         .from('planned_swaps')
@@ -1403,11 +1442,6 @@ async function savePrismToSupabase(prism, inCloud) {
         console.error('Error upserting token choices to Supabase:', tokenChoicesError);
         return false;
       }
-    }
-
-    if (anyCardFailed) {
-      console.warn('PRISM saved with some card sync failures:', prism.name);
-      return false;
     }
 
     debugLog('PRISM saved to Supabase:', prism.name);
@@ -1873,7 +1907,7 @@ export async function syncWithSupabase() {
       // must keep describing what the cloud really holds: it is both the merge
       // reference and the date the paused notice shows.
       if (cloudWritesPaused || !isSyncCurrent(claim)) continue;
-      const saved = await savePrismToSupabase(prism, !!cloudPrisms[prismId]);
+      const saved = await savePrismToSupabase(prism, cloudPrisms[prismId]);
       if (!saved) continue;
     }
     // Cloud-only prisms get a baseline too, so future debounced syncs have
@@ -1945,7 +1979,7 @@ async function syncPrismToSupabase(prismId) {
   saveStorage(storage);
   updateDeckHistory(storage.prisms);
 
-  const saved = await savePrismToSupabase(mergedPrism, !!cloudPrism);
+  const saved = await savePrismToSupabase(mergedPrism, cloudPrism);
   if (saved) {
     // An edit saved during the upload survives this and syncs on the next debounce.
     commitPrismBaseline(mergedPrism, claim);

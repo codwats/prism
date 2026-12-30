@@ -32,6 +32,7 @@ test('commander of A, also regular in B and C: dedicated A + shared B+C', () => 
 	// off: one shared batch, total 1
 	const off = findCard(prism, KRARK);
 	assert.equal(off.batches.length, 1);
+	assert.equal(off.batches[0].isDedicated, undefined);
 	assert.equal(off.totalQuantity, 1);
 
 	// on: replace, not add on top
@@ -137,18 +138,6 @@ test('dedicated batch takes the full decklist quantity, not a fixed 1', () => {
 		[[2, true], [1, false]]
 	);
 	assert.equal(krark.totalQuantity, 3); // dedicated 2 + max of remaining 1
-});
-
-test('flag off leaves derivation untouched (slice-3 behavior)', () => {
-	const prism = createPrism('T');
-	prism.decks = [
-		standalone('A', 1, [card(KRARK, 1, true)]),
-		standalone('B', 2, [card(KRARK)]),
-	];
-	const krark = findCard(prism, KRARK);
-	assert.equal(krark.batches.length, 1);
-	assert.equal(krark.batches[0].isDedicated, undefined);
-	assert.equal(krark.totalQuantity, 1);
 });
 
 // #309: rows sharing a sleeve id are a Separate sleeve batch.

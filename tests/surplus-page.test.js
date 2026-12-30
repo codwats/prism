@@ -4,12 +4,11 @@ import { readFileSync } from 'node:fs';
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 
-test('the surplus list is a free, indexable page in the nav', () => {
+test('the surplus list is a free, indexable page', () => {
 	const html = read('surplus.html');
 	assert.ok(html.includes('<link rel="canonical" href="https://prismmtg.com/surplus.html" />'));
 	assert.ok(html.includes('<meta property="og:url" content="https://prismmtg.com/surplus.html" />'));
 	assert.ok(read('sitemap.xml').includes('<loc>https://prismmtg.com/surplus.html</loc>'));
-	assert.ok(read('js/layout.js').includes("surplus: { href: 'surplus.html', label: 'Surplus list'"));
 	assert.ok(!html.includes('data-extra-'), 'no Extras gate');
 });
 

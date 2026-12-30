@@ -44,7 +44,7 @@ import {
 } from "../modules/swap.js";
 import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
 import { keepPrintings } from "../modules/printings.js";
-import { startListEdit, finishListEdit } from "../modules/list-edits.js";
+import { startListEdit, listBeforeEdit, finishListEdit } from "../modules/list-edits.js";
 import { fitLandPlans, planChangeNote } from "../modules/land-plan.js";
 import { trackEvent } from "../modules/supabase-client.js";
 import { openMembershipDrawer } from "../modules/membership.js";
@@ -52,6 +52,7 @@ import { openDeckExportDialog } from "../modules/deck-export-panel.js";
 import { openDeckHistoryDialog } from "./deck-history-dialog.js";
 import { deckSourceSite } from "../modules/deck-source.js";
 import { canonicalizeCards, fetchCard } from "../modules/scryfall.js";
+import { fullNamesFor, renameCards } from "../modules/card-names.js";
 import {
   initColorSwatches,
   resetDeckForm,
@@ -345,8 +346,10 @@ export async function handleEditConfirm() {
   // Spinner for the Scryfall round-trip — the only network-bound wait here.
   const saveBtn = state.elements.btnSubmitDeck;
   saveBtn?.setAttribute("loading", "");
+  let fullNames = new Map();
   try {
     await canonicalizeCards(parseResult.cards);
+    fullNames = await fullNamesFor(state.currentPrism, parseResult.cards);
   } catch (err) {
     console.warn("Card canonicalization failed, using raw names:", err.message);
   } finally {
@@ -366,7 +369,10 @@ export async function handleEditConfirm() {
   const listBefore = deck.cards;
   const plansBefore = state.currentPrism.landPlans; // startListEdit can put one back (#625)
   // Cards an earlier edit changed and nobody touched since count from before it (#565)
-  const beforeEdit = startListEdit(state.currentPrism, deck);
+  startListEdit(state.currentPrism, deck);
+  // After that, which goes by the names the earlier edit found (#598)
+  renameCards(state.currentPrism, fullNames);
+  const beforeEdit = listBeforeEdit(state.currentPrism, deck);
   const oldCards = beforeEdit.cards;
   const beforeTallies = getMarkTallies();
   const beforeCards = processCards(state.currentPrism);

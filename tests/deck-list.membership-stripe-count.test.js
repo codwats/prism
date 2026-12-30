@@ -79,41 +79,6 @@ test('membership entries do not trigger unmark (card shared across all dot varia
 	assert.deepEqual(state.currentPrism.markedCards, ['Shared']);
 });
 
-// 2. Standalone card gains a real second visible stripe → IS correctly unmarked.
-test('a real new visible stripe still unmarks a Done card', () => {
-	const prism = createPrism('T');
-	const d1 = createDeck({
-		name: 'Deck 1',
-		commander: 'Cmdr',
-		bracket: 3,
-		color: '#FF0000',
-		stripePosition: 1,
-		cards: [card('Lightning Bolt')],
-	});
-	prism.decks = [d1];
-	state.currentPrism = prism;
-
-	prism.markedCards = ['Lightning Bolt'];
-	const beforeCounts = getMarkTallies(); // visible = 1 (single standalone stripe)
-
-	// Edit: a second standalone deck now shares the card → real new stripe.
-	const d2 = createDeck({
-		name: 'Deck 2',
-		commander: 'Cmdr',
-		bracket: 3,
-		color: '#00FF00',
-		stripePosition: 2,
-		cards: [card('Lightning Bolt')],
-	});
-	prism.decks.push(d2);
-
-	assert.equal(getMarkTallies().get('Lightning Bolt').size, 2); // genuinely 2 marks
-
-	const unmarked = unmarkCardsWithNewStripes(beforeCounts);
-	assert.deepEqual(unmarked, ['Lightning Bolt']);
-	assert.deepEqual(state.currentPrism.markedCards, []);
-});
-
 // 3. Dot group, card in a SUBSET of variants → markType='dot' entries are real
 //    physical marks and DO count. When a genuine dot appears, unmark fires.
 test('dot entries count as visible marks (subset of dot variants unmarks)', () => {

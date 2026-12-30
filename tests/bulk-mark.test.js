@@ -3,6 +3,7 @@
 // pass) and the same un-mark times, with one save.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 const store = new Map();
 globalThis.localStorage = {

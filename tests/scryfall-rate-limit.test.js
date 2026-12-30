@@ -1,5 +1,12 @@
-import test from 'node:test';
+import test, { after, mock } from 'node:test';
 import assert from 'node:assert/strict';
+
+// A fake clock in 10 ms steps, one per turn of the event loop: the gaps below are
+// exact, not at the mercy of a busy machine, and cost no real time.
+mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+let turn;
+(function runClock() { mock.timers.tick(10); turn = setImmediate(runClock); })();
+after(() => clearImmediate(turn));
 
 // Minimal localStorage shim (scryfall.js caches through it).
 const store = new Map();

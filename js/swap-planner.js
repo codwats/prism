@@ -7,6 +7,7 @@ import { initLayout } from './layout.js';
 import { initExtraGate } from './modules/membership.js';
 import { getCurrentPrism, savePrism } from './modules/storage.js';
 import { fetchCard, getCardAttributes } from './modules/scryfall.js';
+import { withFullNames } from './modules/card-names.js';
 import { loadJobIndex } from './modules/oracle-tags.js';
 import { rankComparables, mainType } from './modules/comparables.js';
 import { applySwap } from './modules/swap.js';
@@ -23,6 +24,8 @@ import { showError, showSuccess } from './core/notifications.js';
 const INTRO_KEY = 'prism_swap_intro_dismissed';
 const $ = (id) => document.getElementById(id);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// A card a deck was saved with one half of ("Ice") reads as the full card here (#598); the next save stores that.
+const prismWithFullNames = () => withFullNames(getCurrentPrism());
 const commanderNames = (prism) => prism.decks.flatMap((d) => d.cards.filter((c) => c.isCommander).map((c) => c.name));
 
 let jobIndexReady = null;
@@ -41,7 +44,7 @@ initExtraGate(() => {
   // search, and the job index can take a few seconds on its first daily load.
   if (jobIndexReady) return;
   jobIndexReady = loadJobIndex();
-  const prism = getCurrentPrism();
+  const prism = prismWithFullNames();
   // A failure here is ignored: the search asks again and reports it.
   if (prism?.decks?.length) getCardAttributes(commanderNames(prism)).catch(() => {});
 });
@@ -89,13 +92,21 @@ async function search(name) {
   }
 }
 
+// Attributes of the cards `names` gives. Asked twice, the second time from the
+// cache: what a half stands for is known once it has been looked up.
+async function attributesFor(prism, names) {
+  await getCardAttributes([...new Set(names())]);
+  withFullNames(prism);
+  return getCardAttributes([...new Set(names())]);
+}
+
 async function runSearch(name, version) {
   const stale = () => version !== searchVersion;
   $('swap-incoming').hidden = true;
   $('swap-results').replaceChildren();
   current = null;
 
-  const prism = getCurrentPrism();
+  const prism = prismWithFullNames();
   if (!prism?.decks?.length) {
     setStatus('This PRISM has no decks yet. Add them on the Build page first.');
     return;
@@ -119,17 +130,16 @@ async function runSearch(name, version) {
   const jobIndex = await (jobIndexReady ?? loadJobIndex());
   // Commanders first (enough for eligibility), then every card in the decks
   // it fits; both only request what isn't cached.
-  const commanders = commanderNames(prism);
-  const first = rankComparables(prism, incoming, await getCardAttributes(commanders), jobIndex);
+  const first = rankComparables(prism, incoming, await getCardAttributes(commanderNames(prism)), jobIndex);
   if (stale()) return;
   if (first.reason === 'basic-land') {
     setStatus('A basic land has no Swap to plan. Pick a nonbasic card.');
     return;
   }
   const eligible = new Set(first.eligibleDecks.map((d) => d.deckId));
-  const deckCards = prism.decks.filter((d) => eligible.has(d.id)).flatMap((d) => d.cards.map((c) => c.name));
-  if (deckCards.length) setStatus('Comparing cards…');
-  const attributes = await getCardAttributes([...new Set([...commanders, ...deckCards])]);
+  if (eligible.size) setStatus('Comparing cards…');
+  const attributes = await attributesFor(prism, () => [...commanderNames(prism),
+    ...prism.decks.filter((d) => eligible.has(d.id)).flatMap((d) => d.cards.map((c) => c.name))]);
   if (stale()) return;
 
   const ranked = rankComparables(prism, incoming, attributes, jobIndex);
@@ -170,7 +180,7 @@ function renderSummary(ranked) {
   $('swap-unmatched').hidden = !ranked.unmatched;
 
   const picker = $('swap-queue-deck');
-  const deckNames = new Map(getCurrentPrism().decks.map((d) => [d.id, d.name]));
+  const deckNames = new Map(prismWithFullNames().decks.map((d) => [d.id, d.name]));
   picker.innerHTML = ranked.eligibleDecks
     .map((d) => `<wa-option value="${escapeHtml(d.deckId)}">${escapeHtml(deckNames.get(d.deckId))}</wa-option>`).join('');
   picker.value = '';
@@ -300,7 +310,7 @@ function wireSwapDialog() {
 }
 
 function openSwapDialog(outgoing, firstScope) {
-  const prism = getCurrentPrism();
+  const prism = prismWithFullNames();
   const scopes = scopesFor(outgoing);
   const decks = new Map(prism.decks.map((d) => [d.id, d]));
   dialogState = { outgoing, incoming: current.incoming.name, scopes, decks };
@@ -336,7 +346,7 @@ function swapFor(prism, value) {
 function renderSwapPreview(value) {
   if (!dialogState) return;
   const { outgoing, incoming, decks } = dialogState;
-  const prism = getCurrentPrism();
+  const prism = prismWithFullNames();
   let preview;
   try {
     preview = swapFor(prism, value);
@@ -389,7 +399,7 @@ async function showCard(holder, name, stripes) {
 function confirmSwap() {
   if (!dialogState) return;
   const scope = $('swap-scope');
-  const prism = getCurrentPrism();
+  const prism = prismWithFullNames();
   let swap;
   try {
     swap = swapFor(prism, scope.value || scope.getAttribute('value'));
@@ -421,7 +431,7 @@ const FLAG_TEXT = {
 };
 
 function addToQueue({ deckId, outgoing }) {
-  const prism = getCurrentPrism();
+  const prism = prismWithFullNames();
   savePrism(queueSwap(prism, { incoming: current.incoming.name, deckId, outgoing }));
   const deck = prism.decks.find((d) => d.id === deckId);
   showSuccess(`Queued ${current.incoming.name} for ${deck.name}.`);
@@ -444,7 +454,7 @@ let queueVersion = 0;
 function renderQueue() {
   // Every deck change re-renders the queue, and Sleeve up reads the same decks.
   renderSleeveUp();
-  const stored = getCurrentPrism();
+  const stored = prismWithFullNames();
   if (!stored) return;
   const { prism, groups } = queueByDeck(stored);
   // Planned swaps for a deleted deck are removed for good, with a tombstone.
@@ -492,7 +502,7 @@ async function fillCutOptions(prism, swap, select, version) {
   const deck = prism.decks.find((d) => d.id === swap.deckId);
   let names;
   try {
-    const attributes = await getCardAttributes([...new Set([swap.incoming, ...commanderNames(prism), ...deck.cards.map((c) => c.name)])]);
+    const attributes = await attributesFor(prism, () => [swap.incoming, ...commanderNames(prism), ...deck.cards.map((c) => c.name)]);
     const incoming = attributes.get(swap.incoming);
     if (!incoming) throw new Error(`Scryfall couldn't match ${swap.incoming}.`);
     const ranked = rankComparables(prism, { name: swap.incoming, ...incoming }, attributes, await (jobIndexReady ?? loadJobIndex()));
@@ -513,18 +523,18 @@ async function fillCutOptions(prism, swap, select, version) {
 
 function plannedSwapFor(el) {
   const id = el.closest('[data-planned]')?.dataset.planned;
-  return getCurrentPrism().plannedSwaps?.find((s) => s.id === id);
+  return prismWithFullNames().plannedSwaps?.find((s) => s.id === id);
 }
 
 function updatePlanned(swap, changes) {
-  savePrism(queueSwap(getCurrentPrism(), { incoming: swap.incoming, deckId: swap.deckId, ...changes }));
+  savePrism(queueSwap(prismWithFullNames(), { incoming: swap.incoming, deckId: swap.deckId, ...changes }));
   renderQueue();
 }
 
 function wireQueue() {
   const list = $('swap-queue-decks');
-  wireCardPreview(list, (name) => byName(getCurrentPrism()).get(name)?.stripes || [],
-    (name) => imageName(name, byName(getCurrentPrism())));
+  wireCardPreview(list, (name) => byName(prismWithFullNames()).get(name)?.stripes || [],
+    (name) => imageName(name, byName(prismWithFullNames())));
 
   $('swap-queue-deck').addEventListener('change', (e) => {
     const deckId = e.target.value;
@@ -554,7 +564,7 @@ function wireQueue() {
   list.addEventListener('click', (e) => {
     const remove = e.target.closest('[data-remove]');
     if (remove) {
-      savePrism(removeSwap(getCurrentPrism(), plannedSwapFor(remove).id));
+      savePrism(removeSwap(prismWithFullNames(), plannedSwapFor(remove).id));
       renderQueue();
       return;
     }
@@ -577,13 +587,13 @@ function wireQueue() {
 let queueState = null;
 
 function tickedFor(deckId) {
-  const group = queueByDeck(getCurrentPrism()).groups.find((g) => g.deck.id === deckId);
+  const group = queueByDeck(prismWithFullNames()).groups.find((g) => g.deck.id === deckId);
   return (group?.swaps || []).filter(isTicked)
     .map((s) => ({ id: s.id, sleeve: queueState.sleeves.get(s.id) ?? true }));
 }
 
 function openQueueDialog(deckId) {
-  const deck = getCurrentPrism().decks.find((d) => d.id === deckId);
+  const deck = prismWithFullNames().decks.find((d) => d.id === deckId);
   queueState = { deckId, sleeves: new Map() };
   const dialog = $('queue-dialog');
   dialog.setAttribute('label', `Apply ${deck.name}`);
@@ -598,7 +608,7 @@ function openQueueDialog(deckId) {
 function renderQueuePreview() {
   let result;
   try {
-    result = applyDeck(getCurrentPrism(), tickedFor(queueState.deckId));
+    result = applyDeck(prismWithFullNames(), tickedFor(queueState.deckId));
   } catch (err) {
     showError(err.message);
     return false;
@@ -616,7 +626,7 @@ function renderQueuePreview() {
 
 function confirmQueue() {
   if (!queueState) return;
-  const prism = getCurrentPrism();
+  const prism = prismWithFullNames();
   let result;
   try {
     result = applyDeck(prism, tickedFor(queueState.deckId));
@@ -659,7 +669,7 @@ const sleeveText = (s) => (s.label
   : `the ${escapeHtml(s.cardName)} sleeve${s.copies > 1 ? 's' : ''}`);
 
 function renderSleeveUp() {
-  const prism = getCurrentPrism();
+  const prism = prismWithFullNames();
   $('sleeve-up').hidden = !prism?.decks?.length;
   if ($('sleeve-up').hidden) return;
   const { matches, needsFreshSleeve, prep } = planSleeveReuse(prism);
@@ -696,7 +706,7 @@ function wireSleeveUp() {
   $('sleeve-reuse').addEventListener('change', (e) => {
     const id = e.target.dataset?.reuse;
     if (!id) return;
-    const prism = getCurrentPrism();
+    const prism = prismWithFullNames();
     try {
       const { prism: next } = completeReuse(prism, id);
       savePrism(next);

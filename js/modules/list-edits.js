@@ -62,7 +62,6 @@ function otherMarks(prism, deckId) {
  * cards back to how they stood before the edits that changed them (list rows,
  * ticks, Marks to Clear rows). A card whose marks would now differ from then
  * (another deck gained it, a deck moved) stays as it is. Changes `prism`.
- * Returns what finishListEdit needs.
  */
 export function startListEdit(prism, deck) {
   const edit = load().find((e) => e.prismId === prism.id && e.deckId === deck.id);
@@ -99,6 +98,10 @@ export function startListEdit(prism, deck) {
       }
     }
   }
+}
+
+/** The list as an edit finds it: what finishListEdit needs, taken after startListEdit. */
+export function listBeforeEdit(prism, deck) {
   return {
     cards: deck.cards,
     markedCards: prism.markedCards || [],
@@ -108,7 +111,7 @@ export function startListEdit(prism, deck) {
   };
 }
 
-/** Call after the save: remembers how each card the edit changed stood in `before` (startListEdit). */
+/** Call after the save: remembers how each card the edit changed stood in `before` (listBeforeEdit). */
 export function finishListEdit(prism, deck, before) {
   const stored = getPrism(prism.id);
   if (!stored) return;

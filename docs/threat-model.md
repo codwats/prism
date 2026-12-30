@@ -72,7 +72,7 @@ Supabase is configured by hand from `supabase-schema.sql`, and the live database
   - I1 `prisms`, `decks`, `deck_cards`, `deck_history`, `planned_swaps`, `token_choices` and `surplus_cards` are reached only by the owner. Enforced: `supabase-schema.sql` RLS policies.
   - I2 `founders`, `year_codes`, `backer_codes`, `backer_allowlist`, `subscriptions` and `stripe_customers` have no client write policy. Enforced: `supabase-schema.sql` RLS.
   - I3 Every SECURITY DEFINER function pins `search_path`, and EXECUTE is revoked from `public` and `anon`. Enforced: `supabase-schema.sql`.
-  - I4 `replace_deck_cards` runs as the caller. Enforced: `supabase-schema.sql` `SECURITY INVOKER`.
+  - I4 `replace_deck_cards` and `save_prism_decks` run as the caller. Enforced: `supabase-schema.sql` `SECURITY INVOKER`.
 - sinks: SECURITY DEFINER writes, cascading deletes
 
 ### S2 Billing and account deletion
@@ -91,7 +91,7 @@ Supabase is configured by hand from `supabase-schema.sql`, and the live database
 - reached by: P1, P3
 - input: claim codes, email address, `#claim=` fragment
 - invariants:
-  - I9 Adding a PRISM or deck to the cloud needs `is_entitled()`. Enforced: `supabase-schema.sql` INSERT policies.
+  - I9 Adding a PRISM or deck to the cloud needs `is_entitled()`, and so does `save_prism_decks`. Enforced: `supabase-schema.sql` INSERT policies, the check in `save_prism_decks`.
   - I10 A code or allowlist email grants once, also after the account is deleted. Enforced: `redeem_backer_code`, `redeem_year_code`, `claim_backer_membership`.
   - I11 An email claim needs a confirmed address. Enforced: `claim_backer_membership` `email_confirmed_at`.
   - I12 Ten wrong codes an hour per account. Enforced: `backer_code_attempts`.

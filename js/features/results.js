@@ -582,7 +582,10 @@ export function renderResults({ preserveRows = false } = {}) {
   // Multi-batch cards flatten to one entry per batch (#149): the parent row
   // is not markable, so it is not a screen. A pool batch's screen carries the
   // Pool mark (#548), while Pool marks is on; every screen of a proxied card
-  // its proxy mark (#549), as nothing says which sleeve holds the proxy.
+  // its proxy mark (#549), as nothing says which sleeve holds the proxy. With a
+  // deck filter, only batches a selected deck uses get a screen (#629).
+  const usedBySelected = b => state.selectedDeckIds.size === 0
+    || b.participantIds.some(id => state.selectedDeckIds.has(id));
   const flattenBatches = cards => cards.flatMap(card => {
     const batches = card.batches || [];
     if (card.isRemoved || card.isPassRow) return [card];
@@ -590,7 +593,7 @@ export function renderResults({ preserveRows = false } = {}) {
       const stripes = marksWithHoles(state.currentPrism, card);
       return [withBatchPrints(stripes === card.stripes ? card : { ...card, stripes }, batches[0])];
     }
-    return batches.map(b => withBatchPrints({
+    return batches.filter(usedBySelected).map(b => withBatchPrints({
       name: card.name,
       printingKey: card.printingKey,
       isBasicLand: card.isBasicLand,

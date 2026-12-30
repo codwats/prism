@@ -727,7 +727,8 @@ function injectAuthDialog() {
             <input id="login-password" name="password" type="password" placeholder="Your password" autocomplete="current-password" required minlength="6">
           </div>
           <a href="#" id="btn-forgot-password" class="wa-caption-m" style="color: var(--wa-color-brand-text);">Having trouble signing in?</a>
-          <div id="login-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
+          <div id="login-turnstile"></div>
+          <div id="login-error" role="alert" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
           <wa-button id="btn-login-submit" type="submit" variant="brand" style="width: 100%;">Sign in</wa-button>
         </form>
         <wa-button id="btn-login-discord" type="button" appearance="outlined" style="width: 100%;">
@@ -750,7 +751,8 @@ function injectAuthDialog() {
             <input id="signup-email" name="username" type="email" placeholder="you@example.com" autocomplete="username" required>
           </div>
           <p class="wa-caption-m" style="color: var(--wa-color-neutral-text-subtle);">We'll email you a link. You choose your password after you open it.</p>
-          <div id="signup-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
+          <div id="signup-turnstile"></div>
+          <div id="signup-error" role="alert" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
           <div id="signup-success" hidden class="wa-caption-m" style="color: var(--wa-color-success-text);"></div>
           <wa-button id="btn-signup-submit" type="submit" variant="brand" style="width: 100%;">Email me a link</wa-button>
         </form>
@@ -769,7 +771,8 @@ function injectAuthDialog() {
             <label for="forgot-email">Email</label>
             <input id="forgot-email" name="username" type="email" placeholder="you@example.com" autocomplete="username" required>
           </div>
-          <div id="forgot-error" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
+          <div id="forgot-turnstile"></div>
+          <div id="forgot-error" role="alert" hidden class="wa-caption-m" style="color: var(--wa-color-danger-text);"></div>
           <div id="forgot-success" hidden class="wa-caption-m" style="color: var(--wa-color-success-text);"></div>
           <wa-button id="btn-forgot-submit" type="submit" variant="brand" style="width: 100%;">Send Reset Link</wa-button>
         </form>

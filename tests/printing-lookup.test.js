@@ -2,6 +2,7 @@
 // the live API on 2026-12-29.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './helpers/scryfall-timers.mjs';
 
 const store = new Map();
 globalThis.localStorage = {
@@ -10,7 +11,6 @@ globalThis.localStorage = {
 	removeItem: (k) => store.delete(k),
 	clear: () => store.clear(),
 };
-globalThis.setTimeout = ((real) => (fn) => real(fn, 0))(globalThis.setTimeout); // no 500 ms spacing
 
 const urls = [];
 let answer;
