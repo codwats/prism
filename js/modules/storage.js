@@ -203,7 +203,7 @@ function slotMoveStamp(updatedAt, slot) {
 // past every date a repair or rename gives that version, renamed and repaired too
 // (so 49, not 48). An edit of a repaired deck is then past a delete of the deck
 // before the repair, as it is when the clocks are right.
-const stampPlayer = (time, version) => stampAfter(time, slotMoveStamp(version, 49));
+export const stampPlayer = (time, version) => stampAfter(time, slotMoveStamp(version, 49));
 
 function getEntityUpdatedAt(entity, fallback = null) {
   return entity?.updatedAt || fallback || null;

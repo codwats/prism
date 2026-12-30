@@ -7,7 +7,8 @@ export const state = {
   currentPrism: null,
   deckToDelete: null,
   deckToEdit: null,
-  // The one deck form's mode (#450): 'add' or 'edit' (deckToEdit set)
+  baseToEdit: null, // the group whose Base list the form edits (#644); deckToEdit is null then
+  // The one deck form's mode (#450): 'add' or 'edit' (deckToEdit or baseToEdit set)
   deckFormMode: 'add',
   elements: null,
   sortState: { column: 'deckCount', direction: 'desc' },

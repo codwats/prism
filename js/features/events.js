@@ -18,6 +18,7 @@ import {
   handleTwoCommandersToggle,
   handleFormatPick,
   commanderRefs,
+  formSource,
   openAddDeckDialog,
   requestCloseDeckDialog,
   handleDeckDialogHide,
@@ -190,8 +191,8 @@ export function setupEventListeners() {
   // Deck URL import (Moxfield / Archidekt / DeckCheck / Commander Template)
   state.elements.btnImportDeckUrl?.addEventListener('click', () => handleDeckUrlImport());
   state.elements.btnRefreshSource?.addEventListener('click', () => {
-    const deck = state.currentPrism.decks.find((d) => d.id === state.deckToEdit);
-    if (deck?.sourceUrl) handleDeckUrlImport(deck.sourceUrl, state.elements.btnRefreshSource);
+    const url = formSource()?.sourceUrl;
+    if (url) handleDeckUrlImport(url, state.elements.btnRefreshSource);
   });
   // Enter imports instead of submitting the form
   state.elements.deckUrl?.addEventListener('keydown', (e) => {

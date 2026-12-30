@@ -5,7 +5,7 @@
  * Base list away from it or adds the two together.
  * Base rows hold no printing and no Separate sleeve: those stay on the decks.
  */
-import { cardRowKey, cleanCards } from './parser.js';
+import { cardRowKey, cleanCards, isBasicLand } from './parser.js';
 
 /** The Base list `deck` is a Cartridge of, or undefined. */
 export const baseListOf = (prism, deck) =>
@@ -72,6 +72,13 @@ export function fullCards(baseCards, own, keepFrom = []) {
     const { sleeve, printing } = kept.get(key) || {};
     return { ...(sleeve ? { sleeve } : {}), ...(printing ? { printing } : {}), ...card };
   });
+}
+
+/** Names of cards a Base list and a Cartridge's own cards both hold, copies adding up; basics aside. */
+export function bothLists(baseCards, own) {
+  const base = byRow(baseCards);
+  return own.filter((c) => !c.isCommander && !isBasicLand(c.name) && base.has(cardRowKey(c)) && !base.get(cardRowKey(c)).isCommander)
+    .map((c) => c.name);
 }
 
 // Every card all the decks run, at the lowest count, a commander only when it is in each.

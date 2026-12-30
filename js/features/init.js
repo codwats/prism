@@ -71,6 +71,7 @@ function getElements() {
     colorSwatches: document.getElementById('color-swatches'),
     colorWarning: document.getElementById('color-warning'),
     parseErrors: document.getElementById('parse-errors'),
+    deckSectionMark: document.getElementById('deck-section-mark'),
     deckSlotLabel: document.getElementById('deck-slot-label'),
     deckSlotHint: document.getElementById('deck-slot-hint'),
     btnChangeSlot: document.getElementById('btn-change-slot'),

@@ -17,6 +17,8 @@ import {
   syncCommanderFieldsFromText,
   commanderRefs,
   setDeckFormat,
+  formPart,
+  formKeepsSideboard,
 } from './deck-form.js';
 import { renderAll } from './init.js';
 
@@ -307,6 +309,9 @@ export async function handleDeckUrlImport(urlOrId = state.elements.deckUrl?.valu
       if (state.elements.deckName) state.elements.deckName.value = deckData.name || '';
       if (deckData.bracket && state.elements.deckBracket) state.elements.deckBracket.value = String(deckData.bracket);
     }
+    // The deck this list is part of (#644) has a commander, so no Sideboard
+    const part = formPart();
+    if (part && !formKeepsSideboard(deckData.cards)) deckData.cards = deckData.cards.filter((c) => !c.isSideboard);
     if (state.elements.deckList) state.elements.deckList.value = toDecklistText(deckData);
     if (editing) {
       state.editSourceUrl = deckData.sourceUrl || null;
@@ -315,7 +320,7 @@ export async function handleDeckUrlImport(urlOrId = state.elements.deckUrl?.valu
     // Commander fields auto-fill from the text's Commander section (#147)
     syncCommanderFieldsFromText(commanderRefs());
     // A deck with no commander is Constructed (#29); its importer kept the Sideboard
-    setDeckFormat(isConstructedDeck(deckData) ? 'constructed' : 'commander');
+    if (!part) setDeckFormat(isConstructedDeck(deckData) ? 'constructed' : 'commander');
 
     if (!editing) logToSupabase('info', 'url_import', { service: serviceName, name: deckData.name, cardCount: deckData.cards.length });
     showImportSuccess(editing

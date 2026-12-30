@@ -43,8 +43,8 @@ import {
   clearRemoval,
   removalKey,
 } from "../modules/swap.js";
-import { baseListOf, ownCards, stopBaseList, useBaseList } from "../modules/base-list.js";
-import { savePrism, setCurrentPrism, getPrism } from "../modules/storage.js";
+import { baseListOf, bothLists, fullCards, makeBaseList, ownCards, stopBaseList, useBaseList } from "../modules/base-list.js";
+import { savePrism, setCurrentPrism, getPrism, stampPlayer } from "../modules/storage.js";
 import { keepPrintings } from "../modules/printings.js";
 import { startListEdit, listBeforeEdit, finishListEdit } from "../modules/list-edits.js";
 import { fitLandPlans, planChangeNote } from "../modules/land-plan.js";
@@ -69,6 +69,7 @@ import {
   showParseErrors,
   setDeckFormat,
   isConstructedForm,
+  formKeepsSideboard,
   rememberOpenedValues,
   pendingSlotMove,
   skippedLinesNote,
@@ -280,17 +281,32 @@ export function handleEditClick(deckId) {
   updateColorSwatchSelection();
   checkColorWarning();
 
+  const baseList = baseListOf(state.currentPrism, deck);
+  // Not stored (#29): a deck with no commander opens as Constructed
+  openListForm(baseList ? ownCards(deck.cards, baseList.cards) : deck.cards,
+    isConstructedDeck(deck) ? "constructed" : "commander", deck.cardsUpdatedAt || deck.createdAt);
+}
+
+/** The deck form with only a Base list's commander, list and link (#644). */
+export function handleEditBaseClick(groupId) {
+  const baseList = state.currentPrism.splitGroups.find((g) => g.id === groupId)?.baseList;
+  if (!baseList) return;
+  setDeckFormMode("base", groupId);
+  resetDeckForm();
+  openListForm(baseList.cards, "commander", baseList.updatedAt);
+}
+
+// Fills the Edit form's list with `cards`, last changed at `ts`, and opens it.
+function openListForm(cards, format, ts) {
   if (state.elements.deckList) {
     // Sections carry the commander flags through the textarea round-trip (#147).
     // Printings stay out: one in the box is one the source gave (#624).
-    state.elements.deckList.value = cardsToDecklistText(deck.cards.map((c) => ({ ...c, printing: undefined })));
+    state.elements.deckList.value = cardsToDecklistText(cards.map((c) => ({ ...c, printing: undefined })));
   }
-  // Not stored (#29): a deck with no commander opens as Constructed
-  setDeckFormat(isConstructedDeck(deck) ? "constructed" : "commander");
+  setDeckFormat(format);
   syncCommanderFieldsFromText(commanderRefs());
 
   if (state.elements.deckListUpdated) {
-    const ts = deck.cardsUpdatedAt || deck.createdAt;
     state.elements.deckListUpdated.textContent = ts
       ? `Deck list last edited: ${new Date(ts).toLocaleString("en-US", {
           dateStyle: "medium",
@@ -308,6 +324,8 @@ export async function handleEditConfirm() {
 
   const deck = state.currentPrism.decks.find((d) => d.id === state.deckToEdit);
   if (!deck) return;
+  // A Cartridge's form holds only its own cards, maybe none (#644)
+  const isCartridge = !!baseListOf(state.currentPrism, deck);
 
   // Fields → text once at save entry (idempotent) — see handleDeckSubmit
   applyCommanderFieldsToText(commanderRefs());
@@ -323,11 +341,11 @@ export async function handleEditConfirm() {
     showError("Please enter a deck name.");
     return;
   }
-  if (!commander && !constructed) {
+  if (!commander && !constructed && !isCartridge) {
     showError("Please enter a commander name.");
     return;
   }
-  if (!decklistText.trim()) {
+  if (!decklistText.trim() && !isCartridge) {
     showError("Please paste a decklist.");
     return;
   }
@@ -337,7 +355,7 @@ export async function handleEditConfirm() {
     return;
   }
 
-  const parseResult = parseDecklist(decklistText, { keepSideboard: constructed });
+  const parseResult = parseFormList(decklistText);
   // Cancel during the Scryfall wait still saves this edit, but must not touch
   // the next form session (its source URL or its open dialog).
   const session = currentFormSession();
@@ -345,29 +363,17 @@ export async function handleEditConfirm() {
   const slotMove = pendingSlotMove();
   const editKind = state.editImported ? 'import' : 'edit';
 
-  // Spinner for the Scryfall round-trip — the only network-bound wait here.
-  const saveBtn = state.elements.btnSubmitDeck;
-  saveBtn?.setAttribute("loading", "");
-  let fullNames = new Map();
-  try {
-    await canonicalizeCards(parseResult.cards);
-    fullNames = await fullNamesFor(state.currentPrism, parseResult.cards);
-  } catch (err) {
-    console.warn("Card canonicalization failed, using raw names:", err.message);
-  } finally {
-    saveBtn?.removeAttribute("loading");
-  }
+  const fullNames = await fullNamesOf(parseResult.cards);
+  if (decklistText.trim() && !isListValid(parseResult)) return;
 
-  const validation = validateDecklist(parseResult);
-
-  if (parseResult.errors.length > 0) showParseErrors(parseResult.errors);
-
-  if (!validation.isValid) {
-    showError(validation.messages.join(" "));
+  const baseList = baseListOf(state.currentPrism, deck);
+  if (!!baseList !== isCartridge) { // changed during the wait: the form held the other kind of list
+    showError("This deck's group changed while saving. Open the deck and try again.");
     return;
   }
+  const newCards = () => (baseList ? fullCards(baseList.cards, parseResult.cards) : parseResult.cards);
 
-  const cardsChanged = cardListChanged(deck.cards, parseResult.cards);
+  const cardsChanged = cardListChanged(deck.cards, newCards());
   const listBefore = deck.cards;
   const plansBefore = state.currentPrism.landPlans; // startListEdit can put one back (#625)
   // Cards an earlier edit changed and nobody touched since count from before it (#565)
@@ -375,46 +381,177 @@ export async function handleEditConfirm() {
   // After that, which goes by the names the earlier edit found (#598)
   renameCards(state.currentPrism, fullNames);
   const beforeEdit = listBeforeEdit(state.currentPrism, deck);
-  const oldCards = beforeEdit.cards;
+
+  const now = new Date().toISOString();
+  const { removedCount, note } = saveLists([{
+    deck,
+    cards: newCards(),
+    // listBefore too: a printing picked since a rewound row was remembered (#624)
+    printingsFrom: [...listBefore, ...deck.cards],
+    fields: {
+      name,
+      bracket: parseInt(bracket, 10),
+      color,
+      // A URL re-import repoints the source; a manual edit keeps it (#377)
+      ...(editSourceUrl && { sourceUrl: editSourceUrl }),
+      updatedAt: now,
+      ...(cardsChanged && { cardsUpdatedAt: now }),
+    },
+  }], { now, kind: editKind, plansBefore, slotMove });
+  finishListEdit(state.currentPrism, deck, beforeEdit);
+  closeSavedForm(session);
+
+  renderAll();
+
+  let message = `Updated "${name}" with ${parseResult.uniqueCards} cards${baseList ? " in its cartridge" : ""}.`;
+  if (removedCount > 0)
+    message += ` ${removedCount} card${removedCount > 1 ? "s" : ""} marked for removal.`;
+  message += note + (baseList ? bothListsNote(bothLists(baseList.cards, parseResult.cards)) : "") + skippedLinesNote(parseResult.errors);
+  showSuccess(message);
+}
+
+/** Save a group's Base list, and with it every deck in the group (#644). */
+export async function handleBaseEditConfirm() {
+  const groupId = state.baseToEdit;
+  if (!groupId) return;
+
+  applyCommanderFieldsToText(commanderRefs());
+  const decklistText = state.elements.deckList?.value || "";
+  if (!decklistText.trim()) {
+    showError("Please paste a decklist.");
+    return;
+  }
+
+  const parseResult = parseFormList(decklistText);
+  const { cards } = parseResult;
+  const session = currentFormSession();
+  const { editSourceUrl } = state;
+  const kind = state.editImported ? 'import' : 'edit';
+
+  const fullNames = await fullNamesOf(cards);
+  if (!isListValid(parseResult)) return;
+
+  const prism = state.currentPrism;
+  const group = prism.splitGroups.find((g) => g.id === groupId);
+  if (!group?.baseList) { // Stop, Merge or a delete during the wait
+    showError("This group no longer has a Base list.");
+    return;
+  }
+  renameCards(prism, fullNames);
+
+  const now = new Date().toISOString();
+  const old = group.baseList;
+  const both = [];
+  const decks = prism.decks.filter((d) => d.splitGroupId === groupId);
+  // The group, its Base list and every deck built on it carry one time: a merge
+  // reads by it. Past each version here and in storage, or the save would date them apart.
+  const at = [prism, getPrism(prism.id)]
+    .flatMap((p) => [...(p?.decks || []).filter((d) => d.splitGroupId === groupId), ...(p?.splitGroups || []).filter((g) => g.id === groupId)])
+    .reduce((time, { updatedAt }) => (updatedAt ? stampPlayer(time, updatedAt) : time), now);
+  const lists = decks.map((deck) => {
+    // Without the deck's printings, which would read as ones this list gave (#624)
+    const own = ownCards(deck.cards, old.cards).map((c) => ({ ...c, printing: undefined }));
+    both.push(...bothLists(cards, own));
+    const full = fullCards(cards, own);
+    return {
+      deck,
+      cards: full,
+      printingsFrom: deck.cards,
+      fields: { updatedAt: at, ...(cardListChanged(deck.cards, full) && { cardsUpdatedAt: now }) },
+    };
+  });
+  group.baseList = makeBaseList(cards, editSourceUrl || old.sourceUrl, at);
+  group.updatedAt = at;
+
+  const listed = new Set([...listedRemovals(prism).keys()].map(removalKey));
+  const { note } = saveLists(lists, { now, kind, plansBefore: prism.landPlans });
+  // By card, and any mark: a card cut from every deck leaves the group's stripe
+  const removedCount = new Set([...listedRemovals(prism).keys()].filter((rc) => !listed.has(removalKey(rc)))
+    .map((rc) => normalizeCardName(rc.cardName))).size;
+  closeSavedForm(session);
+
+  renderAll();
+
+  showSuccess(`Updated the Base list with ${getDeckCardCount(group.baseList).count} cards, in ${lists.length} decks.${
+    removedCount > 0 ? ` ${removedCount} card${removedCount > 1 ? "s have" : " has"} marks to clear.` : ""
+  }${note}${bothListsNote(both)}${skippedLinesNote(parseResult.errors)}`);
+}
+
+// The form's list as cards, with the Sideboard only when it is kept.
+function parseFormList(text) {
+  return parseDecklist(text, { keepSideboard: formKeepsSideboard(parseDecklist(text).cards) });
+}
+
+// Gives `cards` their Scryfall names, and returns the renames for the PRISM's own (#598).
+async function fullNamesOf(cards) {
+  // Spinner for the Scryfall round-trip — the only network-bound wait here.
+  const saveBtn = state.elements.btnSubmitDeck;
+  saveBtn?.setAttribute("loading", "");
+  try {
+    await canonicalizeCards(cards);
+    return await fullNamesFor(state.currentPrism, cards);
+  } catch (err) {
+    console.warn("Card canonicalization failed, using raw names:", err.message);
+    return new Map();
+  } finally {
+    saveBtn?.removeAttribute("loading");
+  }
+}
+
+function isListValid(parseResult) {
+  const validation = validateDecklist(parseResult);
+  if (parseResult.errors.length > 0) showParseErrors(parseResult.errors);
+  if (!validation.isValid) showError(validation.messages.join(" "));
+  return validation.isValid;
+}
+
+function closeSavedForm(session) {
+  if (session === currentFormSession()) closeDeckDialog();
+}
+
+// #644: a pasted full deck puts most of the Base list in both, so not every name
+function bothListsNote(names) {
+  const unique = [...new Set(names)];
+  if (!unique.length) return "";
+  const shown = unique.length > 5 ? [...unique.slice(0, 4), `${unique.length - 4} more`] : unique;
+  return ` In both the Base list and a cartridge, so the copies add up: ${new Intl.ListFormat('en').format(shown)}.`;
+}
+
+/**
+ * Gives decks their new lists and saves once, with the marks accounting: ticks,
+ * Marks to Clear, Separate sleeves, printings and Land plans.
+ * @param {Array<{deck, cards, printingsFrom, fields}>} lists - one deck, or every
+ *   deck of an edited Base list (#644). `fields`: what else to set on the deck.
+ * @param {{ now, kind, plansBefore, slotMove? }} options - slotMove: the one deck's
+ * @returns {{ removedCount: number, note: string }} note: for the save's message
+ */
+function saveLists(lists, { now, kind, plansBefore, slotMove }) {
   const beforeTallies = getMarkTallies();
   const beforeCards = processCards(state.currentPrism);
   const countAutoCleared = watchListedRemovals(state.currentPrism);
-  const removedFromDeck = calculateRemovedCards(oldCards, parseResult.cards);
 
   if (!state.currentPrism.removedCards) state.currentPrism.removedCards = [];
 
-  const now = new Date().toISOString();
   let removedCount = 0;
-
-  for (const removedCard of removedFromDeck) {
-    const mark = removalMark(state.currentPrism, beforeCards, deck, removedCard.name, removedCard.previousQuantity, removedCard.newQuantity);
-    if (!mark) continue;
-    const isNew = trackRemovedCard(state.currentPrism, {
-      cardName: removedCard.name,
-      deckId: deck.id,
-      ...mark,
-      removedAt: now,
-      previousQuantity: removedCard.previousQuantity,
-      isCommander: removedCard.isCommander,
-      newQuantity: removedCard.newQuantity,
-    }, beforeCards);
-    if (isNew) removedCount++;
+  for (const { deck, cards } of lists) {
+    for (const removedCard of calculateRemovedCards(deck.cards, cards)) {
+      // Copies cut from every variant at once leave a deck's own mark where it was,
+      // on the copies it runs more of; trackStaleMarks counts what does change.
+      if (lists.length > 1 && removedCard.newQuantity > 0) continue;
+      const mark = removalMark(state.currentPrism, beforeCards, deck, removedCard.name, removedCard.previousQuantity, removedCard.newQuantity);
+      if (!mark) continue;
+      const isNew = trackRemovedCard(state.currentPrism, {
+        cardName: removedCard.name,
+        deckId: deck.id,
+        ...mark,
+        removedAt: now,
+        previousQuantity: removedCard.previousQuantity,
+        isCommander: removedCard.isCommander,
+        newQuantity: removedCard.newQuantity,
+      }, beforeCards);
+      if (isNew) removedCount++;
+    }
   }
-
-  keepSeparateSleeves(oldCards, parseResult.cards);
-  // listBefore too: a printing picked since a rewound row was remembered (#624)
-  keepPrintings([...listBefore, ...oldCards], parseResult.cards);
-
-  deck.name = name;
-  deck.bracket = parseInt(bracket, 10);
-  deck.color = color;
-  deck.cards = parseResult.cards;
-  // A URL re-import repoints the source; a manual edit keeps it (#377)
-  if (editSourceUrl) deck.sourceUrl = editSourceUrl;
-  const current = session === currentFormSession();
-  if (current) state.editSourceUrl = null;
-  deck.updatedAt = now;
-  if (cardsChanged) deck.cardsUpdatedAt = now;
 
   // The deck moves in this save: a card coming back needs its mark at the new
   // slot, so its rows at the old one must not count as painted again below. Nor
@@ -423,8 +560,10 @@ export async function handleEditConfirm() {
   // stays in, or trackStaleMarks writes a second row for the same mark.
   const oldSlotRows = new Set();
   if (slotMove) {
+    const [{ deck, cards }] = lists;
+    const removedFromDeck = calculateRemovedCards(deck.cards, cards);
     const slot = getRemovalStripePosition(state.currentPrism, deck);
-    const addedNames = new Set(calculateRemovedCards(parseResult.cards, oldCards).map((c) => c.normalizedName));
+    const addedNames = new Set(calculateRemovedCards(cards, deck.cards).map((c) => c.normalizedName));
     const removedNames = new Set(removedFromDeck.map((c) => c.normalizedName));
     const dotGroup = state.currentPrism.splitGroups?.find((g) => g.id === slotMove.groupId);
     const otherVariants = (dotGroup?.childDeckIds || []).filter((id) => id !== deck.id);
@@ -441,9 +580,15 @@ export async function handleEditConfirm() {
     state.currentPrism.removedCards = state.currentPrism.removedCards.filter((rc) => !oldSlotRows.has(rc));
   }
 
+  for (const { deck, cards, printingsFrom, fields } of lists) {
+    keepSeparateSleeves(deck.cards, cards);
+    keepPrintings(printingsFrom, cards);
+    Object.assign(deck, fields, { cards });
+  }
+
   // A card back in this deck whose stale mark is still on the sleeve keeps
   // its done state (#307).
-  const stillPainted = clearReturnedRemovals(state.currentPrism, deck, now);
+  const stillPainted = lists.flatMap(({ deck }) => clearReturnedRemovals(state.currentPrism, deck, now));
   const stalePainted = trackStaleMarks(state.currentPrism, beforeCards, now);
   const unmarkedKeys = unmarkCardsWithNewStripes(beforeTallies, [...stillPainted, ...stalePainted]);
   const unmarkedCount = new Set(unmarkedKeys.map((key) => key.split("|")[0])).size; // cards: one can lose several keys
@@ -454,24 +599,14 @@ export async function handleEditConfirm() {
   const slotMessage = slotMove ? ` ${applySlotMove(slotMove)}.` : "";
   const autoClearedCount = countAutoCleared(state.currentPrism);
   const changedPlans = fitLandPlans(state.currentPrism, plansBefore);
-  savePrism(state.currentPrism, editKind);
-  finishListEdit(state.currentPrism, deck, beforeEdit);
-  if (current) {
-    state.deckToEdit = null;
-    closeDeckDialog();
-  }
+  savePrism(state.currentPrism, kind);
 
-  renderAll();
-
-  let message = `Updated "${name}" with ${parseResult.uniqueCards} cards.`;
+  let note = "";
   if (unmarkedCount > 0)
-    message += ` ${unmarkedCount} card${unmarkedCount > 1 ? "s" : ""} unchecked (new marks needed).`;
-  if (removedCount > 0)
-    message += ` ${removedCount} card${removedCount > 1 ? "s" : ""} marked for removal.`;
+    note += ` ${unmarkedCount} card${unmarkedCount > 1 ? "s" : ""} unchecked (new marks needed).`;
   if (autoClearedCount > 0)
-    message += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
-  message += slotMessage + planChangeNote(changedPlans) + skippedLinesNote(parseResult.errors);
-  showSuccess(message);
+    note += ` ${autoClearedCount} card${autoClearedCount > 1 ? "s" : ""} auto-cleared from Marks to Clear.`;
+  return { removedCount, note: note + slotMessage + planChangeNote(changedPlans) };
 }
 
 export function handleDeleteConfirm() {
@@ -862,7 +997,7 @@ function baseListRowHtml(group) {
         name: "Base list",
         tags: `<wa-tag size="s" class="deck-tag" variant="neutral">${getDeckCardCount(baseList).count} cards</wa-tag>`,
         meta: escapeHtml([commanderNames(baseList).join(' / '), "In every cartridge"].filter(Boolean).join(' • ')),
-        actions: "",
+        actions: iconButton("btn-edit-base-list", "data-group-id", group.id, "Edit Base list", "Edit Base list", "pen-to-square"),
       })}
     </div>
   `);
@@ -1056,6 +1191,9 @@ export function renderDecksList() {
   });
   state.elements.decksList.querySelectorAll(".btn-use-base-list").forEach((btn) => {
     btn.addEventListener("click", () => handleUseBaseList(btn.dataset.groupId));
+  });
+  state.elements.decksList.querySelectorAll(".btn-edit-base-list").forEach((btn) => {
+    btn.addEventListener("click", () => handleEditBaseClick(btn.dataset.groupId));
   });
   state.elements.decksList.querySelectorAll(".btn-stop-base-list").forEach((btn) => {
     btn.addEventListener("click", () => handleStopBaseList(btn.dataset.groupId));
