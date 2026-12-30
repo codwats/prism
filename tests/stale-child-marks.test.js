@@ -356,11 +356,52 @@ test('#647: reusing a sleeve without a variant\'s child mark leaves that mark li
 	prism.markedCards = processCards(prism).flatMap((c) => c.batches.map((b) => b.key));
 	const all = applySwap(prism, { outgoing: 'Forest', incoming: 'Island', deckIds: ['G2'], copies: 6 }).prism;
 	const next = swap(all, 'Forest', 'Plains', ['G1']);
-	const freed = (p) => planSleeveReuse(p).freedSleeves.filter((s) => s.cardName === 'Forest').reduce((n, s) => n + s.copies, 0);
+	const freed = (p) => [...planSleeveReuse(p).freedSleeves, ...planSleeveReuse(p).spareSleeves]
+		.filter((s) => s.cardName === 'Forest').reduce((n, s) => n + s.copies, 0);
 	assert.deepEqual([forestListed(next, 'G2'), forestListed(next, 'G'), freed(next)], [5, 6, 6]);
 
 	const match = planSleeveReuse(next).matches.find((m) => m.incomingBatch.cardName === 'Plains');
 	assert.deepEqual(match.freedSleeves.map((s) => [s.copies, s.marks.map((m) => m.position)]), [[1, [1]]]);
 	const reused = completeReuse(next, match.id).prism;
 	assert.deepEqual([forestListed(reused, 'G2'), forestListed(reused, 'G'), freed(reused)], [5, 5, 5]); // and not offered twice
+	assert.equal(forestListed(reused, 'G1'), 0); // G1's one sleeve is the one reused
+});
+
+// Another device's copy of a row merges with this one's, whichever side is local.
+const mergedForest = (prism, theirs) => [[prism.removedCards, theirs], [theirs, prism.removedCards]]
+	.map(([a, b]) => forestListed({ ...prism, removedCards: mergeRemovedCards(a, b) }));
+const later = (prism) => ({ ...prism, removedCards: prism.removedCards.map((r) => ({ ...r, removedAt: '2027-01-01T00:00:00Z' })) });
+
+test('#647: a Clear on another device counts when this one goes on to change the row', () => {
+	const cut = cutBySwap(forests(), 1); // one G1 stripe to clear
+	const cleared = cut.removedCards.map((r) => ({ ...r, clearedQuantity: r.previousQuantity - r.newQuantity }));
+	const shared = later(applySwap(cut, { outgoing: 'Opt', incoming: 'Forest', deckIds: ['G2'] }).prism); // G1 13, G2 13
+	assert.deepEqual(forestRow(shared), [[2, 0, true]]);
+	assert.deepEqual(mergedForest(shared, cleared), [1, 1]);
+});
+
+test('#647: a Clear of a stillInDeck row from before the fix counts too', () => {
+	const old = { cardName: 'Forest', deckId: 'G1', deckName: 'G1', deckColor: '#000001', stripePosition: 48,
+		removedAt: '2026-01-01T00:00:00Z', previousQuantity: 3, newQuantity: 1, isCommander: false, stillInDeck: true };
+	const cut = later(cutBySwap({ ...forests('stripes', 13, 12), removedCards: [{ ...old }] }, 1));
+	assert.deepEqual(mergedForest(cut, [{ ...old, clearedQuantity: 2 }]), [1, 1]);
+});
+
+test('#647: a cut after a merge keeps every painted copy listed', () => {
+	// G1 14, G2 9: 5 painted. One device cut G1 to 13 (5 -> 4) while another gave G2 three more.
+	const cut = cutBySwap(forests('stripes', 14, 9), 1);
+	assert.deepEqual(forestRow(cut), [[5, 4, false]]);
+	cut.decks.find((d) => d.id === 'G2').cards.find((c) => c.name === 'Forest').quantity = 12;
+	assert.deepEqual(forestRow(cutBySwap(cut, 1)), [[5, 0, false]]);
+});
+
+test('#647: reusing every sleeve a variant had leaves none of its marks to clear', () => {
+	const prism = group([[card('Forest', 5)], [card('Forest', 4)]]);
+	prism.markedCards = processCards(prism).flatMap((c) => c.batches.map((b) => b.key));
+	const out = applySwap(prism, { outgoing: 'Forest', incoming: 'Island', deckIds: ['G1'], copies: 5 }).prism;
+	const next = applySwap(out, { outgoing: 'Forest', incoming: 'Plains', deckIds: ['G2'], copies: 4 }).prism;
+	const match = planSleeveReuse(next).matches.find((m) => m.incomingBatch.cardName === 'Plains');
+	assert.deepEqual(match.freedSleeves.map((s) => [s.copies, s.marks.map((m) => m.position)]), [[4, [1]]]);
+	const reused = completeReuse(next, match.id).prism;
+	assert.deepEqual([forestListed(reused, 'G1'), forestListed(reused, 'G2'), forestListed(reused, 'G')], [1, 0, 1]);
 });

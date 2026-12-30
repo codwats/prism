@@ -8,7 +8,7 @@ import { on, reset } from './helpers/two-devices.mjs';
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
 const P = await import('../js/modules/processor.js');
-const { trackRemovedCard, removalMark, openRemovals, removalOpenCopies } = await import('../js/modules/swap.js');
+const { trackRemovedCard, removalRow, openRemovals, removalOpenCopies } = await import('../js/modules/swap.js');
 
 await ensureAuthReady();
 
@@ -23,7 +23,7 @@ function editCards(deckName, cards) {
 	const d = p.decks.find((x) => x.name === deckName);
 	const now = new Date().toISOString();
 	for (const r of P.calculateRemovedCards(d.cards, cards)) {
-		const mark = removalMark(p, [], d, r.name, r.previousQuantity, r.newQuantity);
+		const mark = removalRow(p, [], d, r.name, r.previousQuantity, r.newQuantity);
 		trackRemovedCard(p, { cardName: r.name, deckId: d.id, ...mark, removedAt: now, previousQuantity: r.previousQuantity, newQuantity: r.newQuantity, isCommander: false });
 	}
 	S.savePrism(P.updateDeckInPrism(p, d.id, { cards }));

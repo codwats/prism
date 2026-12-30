@@ -5,7 +5,7 @@
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
 import { cleanBaseList, fullCards, likelyBase, moveToBase, ownCards, runsWholeBase } from './base-list.js';
-import { copiesOf, removalKey, removalOpenCopies, rowDeckCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
+import { copiesOf, countsDeckCopies, removalKey, removalOpenCopies, rowDeckCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
 import { renamedAs, shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
@@ -1862,10 +1862,9 @@ export function mergeRemovedCards(localArr, cloudArr) {
       }
       const newer = new Date(entry.removedAt) > new Date(existing.removedAt) ? entry : existing;
       const older = newer === entry ? existing : entry;
-      // A stillInDeck row (#423) newer than a plain one folded that row's open
-      // copies in when it replaced it: the plain row's fields are not its own.
-      // So did a variant's row that took over one from before #647, which counted other copies.
-      if ((newer.stillInDeck && !older.stillInDeck) || (newer.deckQuantity != null && older.deckQuantity == null)) {
+      // A variant's row that counts marks folded in the open copies of one that
+      // counted the deck's (#647) when it took over: the older fields are not its own.
+      if (countsDeckCopies(older) && !countsDeckCopies(newer)) {
         map.set(key, newer);
         continue;
       }
@@ -1881,6 +1880,7 @@ export function mergeRemovedCards(localArr, cloudArr) {
         ...((entry.deckQuantity != null || existing.deckQuantity != null) && { deckQuantity: Math.max(rowDeckCopies(entry), rowDeckCopies(existing)) }),
         ...(maxCleared > 0 && { clearedQuantity: maxCleared }),
         ...(maxSwapped > 0 && { sleeveSwappedQuantity: maxSwapped }),
+        ...((entry.reusedQuantity || existing.reusedQuantity) && { reusedQuantity: Math.max(entry.reusedQuantity || 0, existing.reusedQuantity || 0) }), // #647
       });
     }
   }

@@ -203,7 +203,7 @@ function renameRemoval(prism, row, full) {
     Object.assign(renamed, {
       previousQuantity: sum('previousQuantity', 1),
       newQuantity: sum('newQuantity'),
-      ...((renamed.deckQuantity ?? twin.deckQuantity) != null && { deckQuantity: rowDeckCopies(renamed) + rowDeckCopies(twin) }),
+      ...((renamed.deckQuantity ?? twin.deckQuantity) != null && { deckQuantity: rowDeckCopies(renamed) + rowDeckCopies(twin), reusedQuantity: sum('reusedQuantity') }),
       clearedQuantity: sum('clearedQuantity'),
       sleeveSwappedQuantity: sum('sleeveSwappedQuantity'),
       generation: twin.generation || 0,

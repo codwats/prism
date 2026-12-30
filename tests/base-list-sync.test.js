@@ -8,7 +8,7 @@ const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
 const P = await import('../js/modules/processor.js');
 const { calculateRemovedCards } = P;
-const { applySwap, removalMark, removalOpenCopies, trackRemovedCard, trackStaleMarks, unsplitWithRemovals } = await import('../js/modules/swap.js');
+const { applySwap, removalRow, removalOpenCopies, trackRemovedCard, trackStaleMarks, unsplitWithRemovals } = await import('../js/modules/swap.js');
 const { fullCards, makeBaseList, ownCards, stopBaseList, useBaseList } = await import('../js/modules/base-list.js');
 
 const { renameCards } = await import('../js/modules/card-names.js');
@@ -30,7 +30,7 @@ const own = (n, p = prism()) => list(ownCards(deckOf(n, p).cards, group(p).baseL
 
 const trackCuts = (p, before, d, oldCards, now) => {
 	for (const cut of calculateRemovedCards(oldCards, d.cards)) {
-		const mark = removalMark(p, before, d, cut.name, cut.previousQuantity, cut.newQuantity);
+		const mark = removalRow(p, before, d, cut.name, cut.previousQuantity, cut.newQuantity);
 		if (mark) trackRemovedCard(p, { cardName: cut.name, deckId: d.id, ...mark, removedAt: now, isCommander: false }, before);
 	}
 };

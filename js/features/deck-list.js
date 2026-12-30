@@ -31,7 +31,7 @@ import {
   markTallies,
   unmarkCardsWithNewStripes as unmarkCardsWithNewStripesIn,
   clearReturnedRemovals,
-  removalMark,
+  removalRow,
   getRemovalStripePosition,
   trackStaleMarks,
   trackStalePoolMarks,
@@ -545,7 +545,7 @@ function saveLists(lists, { now, kind, plansBefore, slotMove }) {
   const rowsBefore = new Set(state.currentPrism.removedCards.map(removalKey));
   for (const { deck, cards } of lists) {
     for (const removedCard of calculateRemovedCards(deck.cards, cards)) {
-      const mark = removalMark(state.currentPrism, beforeCards, deck, removedCard.name, removedCard.previousQuantity, removedCard.newQuantity);
+      const mark = removalRow(state.currentPrism, beforeCards, deck, removedCard.name, removedCard.previousQuantity, removedCard.newQuantity);
       if (!mark) continue;
       trackRemovedCard(state.currentPrism, {
         cardName: removedCard.name,

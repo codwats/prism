@@ -10,7 +10,7 @@ import { on, reset, cloudRow, failDecksOnce, beforeDeckWrite, beforeRequest, aft
 const { ensureAuthReady } = await import('../js/modules/auth.js');
 const S = await import('../js/modules/storage.js');
 const P = await import('../js/modules/processor.js');
-const { trackRemovedCard, removalMark, openRemovals, closeRemoval, applySwap, removalOpenCopies, unsplitWithRemovals } = await import('../js/modules/swap.js');
+const { trackRemovedCard, removalRow, openRemovals, closeRemoval, applySwap, removalOpenCopies, unsplitWithRemovals } = await import('../js/modules/swap.js');
 const { planSleeveReuse, completeReuse } = await import('../js/modules/sleeve-reuse.js');
 const { queueSwap, removeSwap } = await import('../js/modules/swap-queue.js');
 const Tk = await import('../js/modules/tokens.js');
@@ -53,7 +53,7 @@ function deleteDeck(name) {
 	const before = d.splitGroupId ? P.processCards(p) : [];
 	const now = new Date().toISOString();
 	for (const c of d.cards) {
-		const mark = removalMark(p, before, d, c.name, c.quantity, 0);
+		const mark = removalRow(p, before, d, c.name, c.quantity, 0);
 		if (mark) trackRemovedCard(p, { cardName: c.name, deckId: d.id, ...mark, removedAt: now, previousQuantity: c.quantity, newQuantity: 0, isCommander: false });
 	}
 	p = d.splitGroupId ? P.removeSplitChild(p, d.id) : P.removeDeckFromPrism(p, d.id);
