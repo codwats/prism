@@ -83,6 +83,6 @@ endpointTest('missing configuration is a 503 and only POST is allowed', async t 
 });
 
 test('the home page shows the same consent wording the server stores', { skip: !mod && 'Needs Node with native TypeScript support' }, () => {
-  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8').replace(/<\/?small>/g, '').replace(/\s+/g, ' ');
   assert.ok(page.includes(mod.CONSENT_TEXT));
 });
