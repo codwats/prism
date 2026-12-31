@@ -624,3 +624,13 @@ test('two batches left never claim the same ticked sleeve (#649)', () => {
 	const left = forestSleeves(clearDeck(cutForests(prism), 'C'));
 	assert.equal(left.filter((s) => s.endsWith('1+2')).reduce((n, s) => n + parseInt(s, 10), 0), 1);
 });
+
+test('a shared sleeve never shows a child mark that only the reused sleeves had (#649)', () => {
+	const prism = tickForest(forestVariants(3, 3, 1));
+	const [X, Y, Z] = prism.decks.map((d) => d.id);
+	const out = (p, id, copies, incoming) => applySwap(p, { outgoing: 'Forest', incoming, deckIds: [id], copies, now: NOW }).prism;
+	const cut = out(out(out(out(prism, X, 2, 'Plains'), X, 1, 'Island'), Y, 3, 'Swamp'), Z, 1, 'Mountain');
+	assert.deepEqual(forestSleeves(cut), ['1 x 1', '2 x 1+47+48']);
+	// The sleeve left has only the group's stripe. Blank is the known limit; '1 x 1+47' offered it to Y as ready.
+	assert.deepEqual(forestSleeves(reuseFor(cut, 'Plains')), ['1 x ']);
+});

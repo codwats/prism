@@ -148,6 +148,13 @@ function paintedMarks(prism, normalizedName, allRows, rebuilt, markedSet) {
   const inBoth = (marks, sleeve) => marks.filter((m) => sleeve.marks.some((x) => x.id === m.id));
   const carrying = (marks) => sleeves.filter((s) => inBoth(marks, s).length === marks.length);
 
+  // Copies still carrying a mark: its ticked ones, less those its row says were reused or cleared.
+  // Marks this doesn't bear out are not claimed: a sleeve wrongly shown as blank costs a fresh
+  // sleeve, one shown with a mark it lacks goes into a deck without that mark.
+  const marksLeft = (mark) => copiesOf(carrying([mark])) - allRows
+    .filter((row) => (row.parentStripe ? mark.id === parentStripeId(row) : isRowMark(prism, row, mark)))
+    .reduce((n, row) => n + (row.clearedQuantity || 0), 0);
+
   const painted = new Map();
   let unclaimed = copiesOf(sleeves) - (asTicked.card.totalQuantity - rebuilt.card.totalQuantity);
   const claim = (batch, marks) => {
@@ -168,7 +175,7 @@ function paintedMarks(prism, normalizedName, allRows, rebuilt, markedSet) {
     const marks = sleeves.map((s) => inBoth(visibleMarks(b.stripes), s))
       .sort((x, y) => y.length - x.length)
       .find((shared) => shared.length && copiesOf(carrying(shared)) >= b.copyCount);
-    if (marks) claim(b, marks);
+    if (marks && marks.every((m) => marksLeft(m) >= b.copyCount)) claim(b, marks);
   }
   return painted;
 }
@@ -179,8 +186,8 @@ function paintedMarks(prism, normalizedName, allRows, rebuilt, markedSet) {
 // counts the marks to clear on the sleeves that stay.
 function freedSleevesOf(prism, current, normalizedName, allRows, markedSet) {
   // shortcut: a variant's row closes once its own marked sleeves are reused, so its copies in
-  // the shared sleeve are forgotten, and that sleeve can show a sibling's child mark it doesn't
-  // have. Reading closed rows brings back cleared ones; tell a reuse from a Clear if it misleads.
+  // the shared sleeve are forgotten, and paintedMarks can leave that sleeve blank. Reading
+  // closed rows brings back cleared ones; tell a reuse from a Clear if it misleads.
   const rows = allRows.filter((r) => removalOpenCopies(r) > 0);
   const rebuilt = rebuildCard(prism, normalizedName, rows);
   const old = rebuilt.card;
