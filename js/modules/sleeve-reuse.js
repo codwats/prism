@@ -5,14 +5,15 @@
  *
  * A Freed sleeve is a sleeve whose copy left the PRISM: per card, old copy
  * count minus new copy count. The old state is rebuilt from the card's open
- * removedCards rows over the current decks, so edit order never matters.
+ * removedCards rows over the current decks, so edit order never matters. Its
+ * ticks are read with the closed rows put back too (paintedMarks).
  * Matching is by marks alone (markId in swap.js, the tallyMarks identity), at most
  * MAX_MARKS_TO_CLEAR clears, cheapest first. Commanders get no special rule.
  */
 
 import { processCards, getColorName } from "./processor.js";
 import { normalizeCardName, markingCards } from "./parser.js";
-import { colorKey, removalOpenCopies, rowDeckCopies, markId, parentStripeId } from "./swap.js";
+import { colorKey, removalOpenCopies, rowDeckCopies, markId, parentStripeId, paintKey, goneMarksOf, recordGoneMark } from "./swap.js";
 import { isCardDone, markSingleBatchDone, clonePrism } from "../core/utils.js";
 
 export const MAX_MARKS_TO_CLEAR = 2;
@@ -50,7 +51,7 @@ function restoreGroup(decks, splitGroups, painted) {
   }
 }
 
-// The PRISM with only one card, quantities raised back by its open rows. Rows
+// One card with its quantities raised back by `allRows`, processed. Rows
 // carry the deck's slot and color at removal, so a standalone deck that moved
 // since is rebuilt where the mark was painted.
 // shortcut: a deleted deck without a recorded group (a standalone deck, or a
@@ -61,7 +62,7 @@ function restoreGroup(decks, splitGroups, painted) {
 // shortcut: a variant that painted no child mark writes no row, so in a mixed
 // loss its copies come back through the variants with rows; record it if the
 // Freed sleeve's marks show wrong.
-function oneCardPrism(prism, normalizedName, allRows = []) {
+function rebuildCard(prism, normalizedName, allRows = []) {
   const parentRows = allRows.filter((r) => r.parentStripe);
   const rows = allRows.filter((r) => !r.parentStripe);
   const decks = prism.decks.map((d) => ({
@@ -98,7 +99,7 @@ function oneCardPrism(prism, normalizedName, allRows = []) {
       cards: [{ name: row.cardName, quantity, isCommander: false, isBasicLand: false }],
     });
   }
-  return { prism: { ...prism, decks, splitGroups }, parentCopies };
+  return { card: processCards({ ...prism, decks, splitGroups })[0], parentCopies };
 }
 
 // Batch keys (`<name>|#b|<deck ids>|<copies>`, #146) per card name, with the
@@ -131,21 +132,93 @@ function cost(fromMarks, toMarks) {
   return { marksToClear, marksToAdd, clear: marksToClear.length, add: marksToAdd.length };
 }
 
+// The marks on each old batch that is on painted sleeves. The player ticked them before any
+// sleeve was reused or cleared, and what is left can have other batches, which no tick
+// matches (#649). So the ticks are read on the card as it was then, and each batch left now
+// takes sleeves from those, with the most marks that enough of them carry. Sleeves gone since
+// come off the total: only painted ones are reused. `allRows` has the closed rows too, as a
+// reuse closes those it uses up.
+function paintedMarks(prism, normalizedName, allRows, rebuilt, markedSet) {
+  // Parent-only copies split a card that was one batch when its plain Done was set.
+  const tickedBatches = ({ card, parentCopies }) => card.batches
+    .filter((b) => (parentCopies && markedSet.has(card.name)) || batchDone(card, b, markedSet));
+  // When a batch was ticked; '' for a tick from before times were kept (#500).
+  const tickedAt = (card, b) => [b.key, card.name].filter((k) => markedSet.has(k)).map((k) => prism.markTimes?.[k] || '').sort().pop() || '';
+  // What the card's rows say of a mark: a sleeve ticked since was painted again.
+  const goneRecords = (mark) => allRows.map((row) => goneMarksOf(row)[paintKey(mark)]).filter(Boolean);
+  const goneSince = (mark, at) => goneRecords(mark).some((gone) => !(at > gone.at));
+  const asTicked = rebuildCard(prism, normalizedName, allRows.map((r) => ({ ...r, clearedQuantity: 0, reusedQuantity: 0 })));
+  const sleeves = tickedBatches(asTicked).map((b) => ({
+    decks: b.participantIds.join(),
+    marks: visibleMarks(b.stripes),
+    copies: b.copyCount,
+    at: tickedAt(asTicked.card, b),
+  }));
+  const copiesOf = (list) => list.reduce((n, s) => n + s.copies, 0);
+  const inBoth = (marks, sleeve) => marks.filter((m) => sleeve.marks.some((x) => x.id === m.id));
+  const carrying = (marks) => sleeves.filter((s) => inBoth(marks, s).length === marks.length);
+
+  // Copies still carrying each mark: the ticked ones, less those whose mark went after the tick.
+  // Marks this doesn't bear out are not claimed: a sleeve wrongly shown as blank costs a fresh
+  // sleeve, one shown with a mark it lacks goes into a deck without that mark.
+  const copiesLeft = new Map(sleeves.flatMap((s) => s.marks).map((m) => [m.id, copiesOf(carrying([m]))
+    - goneRecords(m).reduce((n, gone) => n + Math.min(gone.copies, copiesOf(carrying([m]).filter((s) => !(s.at > gone.at)))), 0)]));
+
+  const painted = new Map();
+  let unclaimed = copiesOf(sleeves) - (asTicked.card.totalQuantity - rebuilt.card.totalQuantity);
+  const claim = (batch, marks) => {
+    painted.set(batch, marks);
+    unclaimed -= batch.copyCount;
+    marks.forEach((m) => copiesLeft.set(m.id, copiesLeft.get(m.id) - batch.copyCount));
+    let need = batch.copyCount;
+    for (const s of carrying(marks).sort((x, y) => x.marks.length - y.marks.length)) {
+      const take = Math.min(need, s.copies);
+      s.copies -= take;
+      need -= take;
+    }
+  };
+  const isLeft = (batch) => (m) => copiesLeft.get(m.id) >= batch.copyCount;
+  for (const b of tickedBatches(rebuilt)) {
+    // A tick for this very batch is enough for a mark that hasn't gone since: the copies as
+    // ticked can be other batches than the ones it was set on.
+    const own = batchDone(rebuilt.card, b, markedSet);
+    const marks = visibleMarks(b.stripes).filter((m) => isLeft(b)(m) || (own && !goneSince(m, tickedAt(rebuilt.card, b))));
+    if (marks.length) claim(b, marks);
+  }
+  // Batches of decks ticked together go first: those sleeves are theirs. Then the claim that
+  // keeps the most marks.
+  const tickedTogether = (b) => sleeves.some((s) => s.decks === b.participantIds.join());
+  const nextClaim = () => rebuilt.card.batches
+    .filter((b) => !painted.has(b) && b.copyCount <= unclaimed)
+    .map((b) => ({
+      b,
+      marks: sleeves.map((s) => inBoth(visibleMarks(b.stripes), s).filter(isLeft(b)))
+        .sort((x, y) => y.length - x.length)
+        .find((shared) => shared.length && copiesOf(carrying(shared)) >= b.copyCount),
+    }))
+    .filter(({ marks }) => marks)
+    .sort((x, y) => tickedTogether(y.b) - tickedTogether(x.b)
+      || y.marks.length * y.b.copyCount - x.marks.length * x.b.copyCount
+      || y.marks.length - x.marks.length)[0];
+  for (let next = nextClaim(); next; next = nextClaim()) claim(next.b, next.marks);
+  return painted;
+}
+
 // Old sleeves of one card that no current copy needs. The copies still in the
 // PRISM keep the sleeves that cost them the fewest changes, so an ambiguous
 // multi-batch loss frees the sleeve with the most marks to clear. `clears`
 // counts the marks to clear on the sleeves that stay.
-function freedSleevesOf(prism, current, normalizedName, rows, markedSet) {
-  const rebuilt = oneCardPrism(prism, normalizedName, rows);
-  const [old] = processCards(rebuilt.prism);
+function freedSleevesOf(prism, current, normalizedName, allRows, markedSet) {
+  // shortcut: a variant's row closes once its own marked sleeves are reused, so its copies in
+  // the shared sleeve are forgotten, and paintedMarks can leave that sleeve blank. Reading
+  // closed rows brings back cleared ones; tell a reuse from a Clear if it misleads.
+  const rows = allRows.filter((r) => removalOpenCopies(r) > 0);
+  const rebuilt = rebuildCard(prism, normalizedName, rows);
+  const old = rebuilt.card;
   if (!old) return { sleeves: [], clears: 0 };
+  const painted = paintedMarks(prism, normalizedName, allRows, rebuilt, markedSet);
   const now = current.find((c) => c.normalizedName === normalizedName);
-  // Parent-only copies split a card that was one batch when its plain Done was set.
-  const plainDone = rebuilt.parentCopies && markedSet.has(old.name);
-  const sleeves = old.batches.map((b) => {
-    const done = plainDone || batchDone(old, b, markedSet);
-    return { batch: b, done, marks: done ? visibleMarks(b.stripes) : [], copiesLeft: b.copyCount };
-  });
+  const sleeves = old.batches.map((b) => ({ batch: b, done: painted.has(b), marks: painted.get(b) || [], copiesLeft: b.copyCount }));
   let clears = 0;
   for (const batch of now?.batches || []) {
     const need = visibleMarks(batch.stripes);
@@ -168,7 +241,7 @@ function freedSleevesOf(prism, current, normalizedName, rows, markedSet) {
     held -= take;
   }
   const freed = sleeves.filter((s) => s.copiesLeft > 0).map((s) => {
-    const names = visibleMarks(s.batch.stripes).map((m) => m.deckName);
+    const names = (s.done ? s.marks : visibleMarks(s.batch.stripes)).map((m) => m.deckName);
     return {
       id: `${old.name}|${s.batch.key}`,
       cardName: old.name,
@@ -249,13 +322,15 @@ export function planSleeveReuse(prism) {
     // A stillInDeck row (#423) is a stale mark on a sleeve still in use: nothing freed.
     // shortcut: a Pool (#548) or proxy (#549) mark row is matched by no deck mark, so a reused
     // sleeve keeps its row open; teach the matcher those marks if that misleads.
-    if (typeof row?.cardName !== 'string' || row.stillInDeck || row.poolMark || row.proxyMark || removalOpenCopies(row) === 0) continue;
+    if (typeof row?.cardName !== 'string' || row.stillInDeck || row.poolMark || row.proxyMark) continue;
     const name = normalizeCardName(row.cardName);
     if (plannedLands.has(name)) continue;
     if (!rowsByCard.has(name)) rowsByCard.set(name, []);
     rowsByCard.get(name).push(row);
   }
-  const perCard = [...rowsByCard].map(([name, rows]) => freedSleevesOf(prism, current, name, rows, markedSet));
+  const perCard = [...rowsByCard]
+    .filter(([, rows]) => rows.some((r) => removalOpenCopies(r) > 0))
+    .map(([name, rows]) => freedSleevesOf(prism, current, name, rows, markedSet));
   const stayClears = perCard.reduce((n, c) => n + c.clears, 0);
   const freed = perCard.flatMap((c) => c.sleeves).sort((a, b) => a.id.localeCompare(b.id));
   const freedSleeves = freed.filter((s) => !s.blank);
@@ -347,7 +422,8 @@ const unmarkedCopies = (row, copies) => (row.stillInDeck ? copies
 
 /**
  * Complete one Sleeve reuse in one step: the removedCards rows its Freed
- * sleeve covers count the copies as cleared, and the incoming batch is Done.
+ * sleeve covers count the copies as cleared, one of them records every mark that
+ * went with it (goneMarksOf), and the incoming batch is Done.
  * No undo here — the player unticks Done in Results like anywhere else.
  * @returns {{ prism: Object, unmarkedKeys: string[] }} unmarkedKeys: the
  *   stale batch keys a single-batch Done replaces (savePrism records the
@@ -359,10 +435,13 @@ export function completeReuse(prism, matchId, { now = new Date().toISOString() }
   const next = clonePrism(prism);
   for (const { cardName, deckIds, copies, marks } of match.freedSleeves) {
     const name = normalizeCardName(cardName);
-    for (const row of next.removedCards || []) {
-      if (normalizeCardName(row.cardName) !== name) continue;
-      // A parent-stripe row (#509) goes with the sleeve that carries its mark.
-      if (row.parentStripe ? !marks.some((m) => m.id === parentStripeId(row)) : !deckIds.includes(row.deckId)) continue;
+    // A parent-stripe row (#509) goes with the sleeve that carries its mark.
+    const rows = (next.removedCards || []).filter((row) => normalizeCardName(row.cardName) === name
+      && (row.parentStripe ? marks.some((m) => m.id === parentStripeId(row)) : deckIds.includes(row.deckId)));
+    // Every mark goes with the sleeve, one of a deck with no row too (#649): the first row keeps them all.
+    for (const row of rows) row.goneMarks = goneMarksOf(row);
+    if (rows.length) marks.forEach((m) => recordGoneMark(rows[0], paintKey(m), copies, now));
+    for (const row of rows) {
       const open = removalOpenCopies(row);
       const unmarked = row.splitGroup && open && !marks.some((m) => isRowMark(next, row, m)) ? unmarkedCopies(row, copies) : 0;
       if (unmarked) row.reusedQuantity = (row.reusedQuantity || 0) + unmarked;

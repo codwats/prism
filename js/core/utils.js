@@ -293,6 +293,11 @@ export function cleanRemovedCard(row) {
   for (const key of ['previousQuantity', 'newQuantity', 'clearedQuantity', 'deckQuantity', 'reusedQuantity']) {
     if (key in row) clean[key] = Number.isInteger(row[key]) ? Math.min(Math.max(row[key], 0), MAX_COPIES) : undefined;
   }
+  if ('goneMarks' in row) {
+    clean.goneMarks = Object.fromEntries(Object.entries(isObject(row.goneMarks) ? row.goneMarks : {})
+      .filter(([, gone]) => isObject(gone) && Number.isInteger(gone.copies) && gone.copies > 0)
+      .map(([mark, { copies, at }]) => [mark, { copies: Math.min(copies, MAX_COPIES), at }]));
+  }
   if (row.splitGroup) {
     clean.splitGroup = {
       ...row.splitGroup,

@@ -62,10 +62,17 @@ export function trackRemovedCard(prism, row, before) {
   }
   if (idx >= 0) {
     const old = list[idx];
-    if (removalOpenCopies(old) === 0) {
+    // Marks gone from the card's sleeves stay gone, whatever this row was closed for (#649).
+    if (old.goneMarks || old.clearedQuantity) row.goneMarks = { ...goneMarksOf(old) };
+    // More copies cut from a deck that got none back go on with the row they left (#649).
+    const goesOn = row.previousQuantity > 0 && row.previousQuantity <= (old.newQuantity || 0);
+    if (removalOpenCopies(old) === 0 && !goesOn) {
       // A closed row (#501) is done: this is a new removal, so a fresh row one
       // generation on, which mergeRemovedCards takes whole over the closed one.
       row.generation = (old.generation || 0) + 1;
+      // It counts none of the deck's earlier copies, so not their mark's going either. A
+      // parent stripe's copies are counted from its variants' rows, which may be older.
+      if (!row.parentStripe && row.goneMarks) delete row.goneMarks[rowMark(row)];
     } else {
       // An old row that counted the deck's copies doesn't compare with this one's marks:
       // only its open copies add up.
@@ -124,19 +131,54 @@ export function closeRemoval(row) {
   closeCopies(row, removalOpenCopies(row));
 }
 function closeCopies(row, copies) {
-  if (copies > 0) row.clearedQuantity = (row.clearedQuantity || 0) + copies;
+  if (copies <= 0) return;
+  row.goneMarks = goneMarksOf(row); // before the count changes: it reads an older row's
+  row.clearedQuantity = (row.clearedQuantity || 0) + copies;
 }
 
-// The mark a row records, as card + kind + slot + color. Not the side: a
-// variant's stripe and a standalone deck's on one slot are the same paint. A
-// dot shares its group stripe's slot, and often its color, so kind matters.
-const neededKey = (cardName, kind, position, color) =>
-  `${normalizeCardName(cardName)}|${kind}|${position}|${colorKey(color)}`;
+/**
+ * The marks no longer on a card's old sleeves (#649), as mark -> { copies, at }: a Clear took
+ * them off, or a Sleeve reuse took the sleeve. clearedQuantity can't say so: a card that came
+ * back closes its row with it too, and a reused sleeve can carry marks of decks with no row.
+ * `at` is the latest time, as a sleeve ticked later was painted since. A row from before this
+ * was recorded counts every closed copy as gone, from when it was removed.
+ */
+export const goneMarksOf = (row) => row.goneMarks
+  ?? (row.clearedQuantity ? { [rowMark(row)]: { copies: row.clearedQuantity, at: row.removedAt } } : {});
+
+/** Record on a row that `copies` old sleeves of its card no longer carry `mark` (paintKey). */
+export function recordGoneMark(row, mark, copies, now) {
+  const gone = goneMarksOf(row);
+  const at = gone[mark]?.at > now ? gone[mark].at : now;
+  row.goneMarks = { ...gone, [mark]: { copies: (gone[mark]?.copies || 0) + copies, at } };
+}
+
+/** Two devices' copies of a row: like clearedQuantity, each mark's count only goes up. */
+export function mergeGoneMarks(a, b) {
+  if (!a.goneMarks && !b.goneMarks) return undefined;
+  const merged = { ...goneMarksOf(a) };
+  for (const [mark, theirs] of Object.entries(goneMarksOf(b))) {
+    const ours = merged[mark];
+    merged[mark] = ours ? { copies: Math.max(ours.copies, theirs.copies), at: ours.at > theirs.at ? ours.at : theirs.at } : theirs;
+  }
+  return merged;
+}
+
+// A mark as paint: kind + slot + color. Not the side: a variant's stripe and a
+// standalone deck's on one slot are the same paint. A dot shares its group
+// stripe's slot, and often its color, so kind matters.
+export const paintKey = ({ markType, position, color }) => `${markType || 'stripe'}|${position}|${colorKey(color)}`;
+const rowMark = (row) => paintKey({
+  markType: row.markType || (row.splitGroup?.splitStyle === 'dots' ? 'dot' : 'stripe'),
+  position: row.stripePosition,
+  color: row.deckColor,
+});
+// The mark a row records, on its card.
+const neededKey = (cardName, mark) => `${normalizeCardName(cardName)}|${mark}`;
 function rowNeededKey(row) {
   // An Unsplit row from before markType was recorded: dot or stripe, no way to tell.
   if (row.stillInDeck && !row.splitGroup && !row.markType) return null;
-  const kind = row.markType || (row.splitGroup?.splitStyle === 'dots' ? 'dot' : 'stripe');
-  return neededKey(row.cardName, kind, row.stripePosition, row.deckColor);
+  return neededKey(row.cardName, rowMark(row));
 }
 
 // How many copies of a row's card need that row's mark, from processCards' cards.
@@ -146,7 +188,7 @@ function copiesNeeding(cards) {
     for (const batch of card.batches) {
       for (const s of batch.stripes) {
         if (s.markType === 'membership') continue;
-        const key = neededKey(card.name, s.markType || 'stripe', s.position, s.color);
+        const key = neededKey(card.name, paintKey(s));
         needed.set(key, (needed.get(key) || 0) + batch.copyCount);
       }
     }
@@ -468,13 +510,15 @@ export function trackStaleProxyMarks(prism, now = new Date().toISOString(), afte
 }
 
 /**
- * Close a row's listed copies, which the player cleared (#501). A cleared Pool mark row (#548) took
+ * Close a row's listed copies, which the player cleared (#501), and record a deck mark's
+ * as gone (goneMarksOf, #649). A cleared Pool mark row (#548) took
  * the mark off its sleeves, so the card's ticks for pool batches gone since
  * go too: one back with the same decks and copies reads as to add. A cleared
  * proxy mark row (#549) leaves a mark on each proxy still counted.
  */
-export function clearRemoval(prism, row, copies = removalOpenCopies(row)) {
+export function clearRemoval(prism, row, copies = removalOpenCopies(row), now = new Date().toISOString()) {
   closeCopies(row, copies);
+  if (!row.proxyMark && !row.poolMark) recordGoneMark(row, rowMark(row), copies, now);
   if (row.proxyMark) {
     // #549: a mark stays on each proxy still counted, so the tick says that many.
     prism.markedCards = (prism.markedCards || []).filter((k) => !isProxyTickOf(k, row.cardName));
@@ -484,7 +528,6 @@ export function clearRemoval(prism, row, copies = removalOpenCopies(row)) {
     // shortcut: up to the copies this device knows of, raise the bound if
     // another device's tick for more copies than that ever reopens a cleared row.
     const most = Math.min(MAX_COPIES, Math.max(row.previousQuantity || 0, findCard(processCards(prism), row.cardName)?.totalQuantity || 0));
-    const now = new Date().toISOString();
     prism.markTimes = { ...prism.markTimes };
     for (let n = 1; n <= most; n++) prism.markTimes[proxyMarkKey(row.cardName, n)] = now;
     return;
