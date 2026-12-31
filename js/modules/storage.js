@@ -5,7 +5,7 @@
 
 import { DEFAULT_COLORS, formatSlotLabel, getNextStripePosition, getNextVariantPosition, isDotVariant, processCards } from './processor.js';
 import { cleanBaseList, fullCards, likelyBase, moveToBase, ownCards, runsWholeBase } from './base-list.js';
-import { copiesOf, countsDeckCopies, removalKey, removalOpenCopies, rowDeckCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
+import { copiesOf, countsDeckCopies, mergeGoneMarks, removalKey, removalOpenCopies, rowDeckCopies, unsplitWithRemovals, clearReturnedRemovals, trackStaleProxyMarks } from './swap.js';
 import { renamedAs, shareFullNames } from './card-names.js';
 import { cleanLandPlans } from './land-plan.js';
 import { TOKEN_CHOICE_FIELDS, tokenChoiceKey } from './tokens.js';
@@ -1867,7 +1867,8 @@ export function mergeRemovedCards(localArr, cloudArr) {
       // but a Clear made on the other device since still counts.
       if (countsDeckCopies(older) && !countsDeckCopies(newer)) {
         const cleared = Math.max(newer.clearedQuantity || 0, older.clearedQuantity || 0);
-        map.set(key, newer.deckQuantity != null && cleared ? { ...newer, clearedQuantity: cleared } : newer);
+        const gone = mergeGoneMarks(newer, older);
+        map.set(key, newer.deckQuantity != null && cleared ? { ...newer, clearedQuantity: cleared, ...(gone && { goneMarks: gone }) } : newer);
         continue;
       }
       const maxPrev = Math.max(entry.previousQuantity || 0, existing.previousQuantity || 0);
@@ -1876,8 +1877,10 @@ export function mergeRemovedCards(localArr, cloudArr) {
       const maxCleared = Math.max(entry.clearedQuantity || 0, existing.clearedQuantity || 0);
       // So does sleeveSwappedQuantity (#401).
       const maxSwapped = Math.max(entry.sleeveSwappedQuantity || 0, existing.sleeveSwappedQuantity || 0);
+      const goneMarks = mergeGoneMarks(entry, existing); // #649
       map.set(key, {
         ...newer,
+        ...(goneMarks && { goneMarks }),
         ...(maxPrev > 0 && { previousQuantity: maxPrev }),
         ...((entry.deckQuantity != null || existing.deckQuantity != null) && { deckQuantity: Math.max(rowDeckCopies(entry), rowDeckCopies(existing)) }),
         ...(maxCleared > 0 && { clearedQuantity: maxCleared }),

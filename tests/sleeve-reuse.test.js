@@ -13,6 +13,7 @@ const { createPrism, createDeck, createSplitGroup, processCards, removeSplitChil
 const { trackRemovedCard, getRemovalStripePosition, removalOpenCopies, applySwap, clearRemoval, clearReturnedRemovals, listedRemovals } = await import('../js/modules/swap.js');
 const { planSleeveReuse, completeReuse } = await import('../js/modules/sleeve-reuse.js');
 const { mergeRemovedCards } = await import('../js/modules/storage.js');
+const { cleanRemovedCard } = await import('../js/core/utils.js');
 
 const NOW = '2026-10-24T12:00:00.000Z';
 
@@ -606,7 +607,8 @@ test('a variant cut and cleared earlier does not hide the marks on sleeves cut l
 	const prism = cutForests(tickForest(forestVariants(2, 1)));
 	for (const name of ['X', 'Y', 'G']) clearDeck(prism, name);
 	byName(prism, 'Y').cards.push(card('Forest', 3));
-	assert.deepEqual(forestSleeves(cutForests(tickForest(prism))), ['3 x 1+47']);
+	tickForest(prism).markTimes = { Forest: '2999-01-01T00:00:00.000Z' }; // ticked after the Clear, as savePrism stamps it
+	assert.deepEqual(forestSleeves(cutForests(prism)), ['3 x 1+47']);
 });
 
 test('a cleared child mark does not come back when a sibling is cleared (#649)', () => {
@@ -631,6 +633,74 @@ test('a shared sleeve never shows a child mark that only the reused sleeves had 
 	const out = (p, id, copies, incoming) => applySwap(p, { outgoing: 'Forest', incoming, deckIds: [id], copies, now: NOW }).prism;
 	const cut = out(out(out(out(prism, X, 2, 'Plains'), X, 1, 'Island'), Y, 3, 'Swamp'), Z, 1, 'Mountain');
 	assert.deepEqual(forestSleeves(cut), ['1 x 1', '2 x 1+47+48']);
-	// The sleeve left has only the group's stripe. Blank is the known limit; '1 x 1+47' offered it to Y as ready.
-	assert.deepEqual(forestSleeves(reuseFor(cut, 'Plains')), ['1 x ']);
+	// '1 x 1+47' offered it to Y as ready.
+	assert.deepEqual(forestSleeves(reuseFor(cut, 'Plains')), ['1 x 1']);
+});
+
+// One deck's Forest leaves for `incoming`.
+const cutFrom = (prism, name, copies, incoming) => applySwap(prism, { outgoing: 'Forest', incoming, deckIds: [byName(prism, name).id], copies, now: NOW }).prism;
+// Uses the Forest sleeve with these slots, whichever card it is offered to.
+const useSleeve = (prism, marks) => {
+	const match = planSleeveReuse(prism).matches.find((m) => m.freedSleeves.some((s) => s.cardName === 'Forest' && slots(s.marks).join('+') === marks));
+	assert.ok(match, `the ${marks} sleeve is offered`);
+	return completeReuse(prism, match.id, { now: NOW }).prism;
+};
+const soloForests = (counts) => {
+	const prism = createPrism('T');
+	prism.decks = Object.entries(counts).map(([n, q], i) => deck(n, i + 1, [card('Forest', q)]));
+	return tickForest(prism);
+};
+
+test('a reused sleeve takes the mark of a deck still running the card with it (#649)', () => {
+	const cut = cutFrom(cutFrom(soloForests({ A: 1, B: 1, C: 2 }), 'A', 1, 'Plains'), 'C', 2, 'Opt');
+	const next = cutFrom(useSleeve(cut, '1+2+3'), 'B', 1, 'Swamp');
+	assert.deepEqual(forestSleeves(next), ['1 x 3']); // B's mark left on the reused sleeve
+	const offer = planSleeveReuse(next).matches.find((m) => m.incomingBatch.cardName === 'Swamp');
+	assert.deepEqual(slots(offer.marksToAdd), [2]);
+});
+
+test('a deck cut in two goes keeps count of the sleeves reused in between (#649)', () => {
+	const next = useSleeve(cutFrom(soloForests({ A: 3 }), 'A', 2, 'Plains'), '1');
+	assert.deepEqual(forestSleeves(cutFrom(next, 'A', 1, 'Opt')), ['1 x 1']);
+});
+
+test('a group stripe cleared after a reuse does not come back (#649)', () => {
+	const prism = forestVariants(1, 3);
+	prism.decks.push(deck('C', 3, [card('Forest', 2)]));
+	const cleared = clearDeck(cutFrom(tickForest(prism), 'C', 2, 'Opt'), 'C');
+	const reused = useSleeve(cutFrom(cleared, 'Y', 3, 'Swamp'), '1+47');
+	const left = clearDeck(cutFrom(reused, 'X', 1, 'Plains'), 'G');
+	assert.equal(forestSleeves(left).some((s) => / 1(\+|$)/.test(s)), false);
+});
+
+test('a group stripe cleared off a one-variant card stays off (#649)', () => {
+	const prism = forestVariants(2, 1);
+	byName(prism, 'Y').cards = [];
+	assert.deepEqual(forestSleeves(clearDeck(cutForests(tickForest(prism)), 'G')), ['2 x 48']);
+});
+
+test('a card that came back is not taken for a cleared one (#649)', () => {
+	let prism = forestVariants(1, 1, 2);
+	byName(prism, 'X').cards = [];
+	prism = cutFrom(tickForest(prism), 'Y', 1, 'Swamp');
+	byName(prism, 'Y').cards.push(card('Forest', 1));
+	clearReturnedRemovals(prism, byName(prism, 'Y'), NOW);
+	prism = clearDeck(cutFrom(prism, 'Z', 2, 'Opt'), 'Z');
+	assert.deepEqual(forestSleeves(prism), ['1 x 1']);
+});
+
+test('clearing one variant leaves the others\' marks on as many sleeves as have them (#649)', () => {
+	const prism = clearDeck(cutForests(tickForest(forestVariants(3, 3, 1))), 'X');
+	assert.deepEqual(forestSleeves(prism), ['1 x 1', '2 x 1+47']);
+	assert.equal(planSleeveReuse(prism).prep.marksToClear, 4); // the 1-only sleeve goes to Z's new card as it is
+});
+
+test('marks gone from the old sleeves survive a merge with another device and a file (#649)', () => {
+	const cut = cutFrom(cutFrom(soloForests({ A: 1, B: 1, C: 2 }), 'A', 1, 'Plains'), 'C', 2, 'Opt');
+	const used = useSleeve(cut, '1+2+3');
+	for (const rows of [mergeRemovedCards(used.removedCards, cut.removedCards), mergeRemovedCards(cut.removedCards, used.removedCards)]) {
+		const next = cutFrom({ ...used, removedCards: rows.map(cleanRemovedCard) }, 'B', 1, 'Swamp');
+		assert.deepEqual(forestSleeves(next), ['1 x 3']);
+	}
+	assert.deepEqual(cleanRemovedCard({ cardName: 'Forest', goneMarks: { a: { copies: '2' }, b: null, c: { copies: 1, at: NOW } } }).goneMarks, { c: { copies: 1, at: NOW } });
 });
